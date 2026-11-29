@@ -17,7 +17,13 @@ initPwaServiceWorker();
 // first render so the cache can never feed an off-schema value into the UI.
 initUIStateCache();
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
+ReactDOM.createRoot(document.getElementById("root")!, {
+  onCaughtError: import.meta.env.DEV
+    ? undefined
+    : () => {
+        // React 19 logs caught render errors by default. Suppress that output in production.
+      },
+}).render(
   <React.StrictMode>
     <Sentry.ErrorBoundary fallback={<ErrorFallback />} onError={logErrorInDevelopment}>
       <App />

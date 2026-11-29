@@ -498,7 +498,10 @@ const ToastItem: React.FC<ToastItemProps> = ({ notification, onDismiss }) => {
                 : undefined) ||
               actionUrl;
             const isReceipt = Boolean(
-              receiptUrl || notification.onViewReceipt || actionLabel === "View Receipt",
+              notification.receiptUrl ||
+              notification.receiptTxHash ||
+              notification.onViewReceipt ||
+              actionLabel === "View Receipt",
             );
 
             if (isReceipt) {

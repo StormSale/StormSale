@@ -196,7 +196,7 @@ function verifyLocally(
       id,
       success: true,
       isValid: verifyMerkleProof(leafHash, proof, request.expectedRoot),
-      root: tree.root,
+      root: tree.root.replace(/^0x/, ""),
       proofLength: proof.length,
     };
   } catch (error) {
@@ -209,6 +209,7 @@ export async function verifyMerkleProofInWorker(
   options: MerkleProofWorkerOptions = {},
 ): Promise<MerkleProofWorkerResponse> {
   const id = `merkle_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+  await new Promise<void>((resolveYield) => setTimeout(resolveYield, 0));
 
   if (options.forceFallback || typeof Worker === "undefined") {
     return verifyLocally(request, id);
@@ -221,7 +222,12 @@ export async function verifyMerkleProofInWorker(
     return await new Promise<MerkleProofWorkerResponse>((resolve, reject) => {
       worker.onmessage = (event: MessageEvent) => {
         const response = event.data as MerkleProofWorkerResponse;
-        if (response?.id === id) resolve(response);
+        if (response?.id === id) {
+          resolve({
+            ...response,
+            root: response.root ? response.root.replace(/^0x/, "") : response.root,
+          });
+        }
       };
       worker.onerror = () => reject(new Error("Merkle proof worker failed"));
       worker.postMessage({ id, ...request });

@@ -710,6 +710,5 @@ export function filterBatchesForOrg(
     ...b,
     saleId: b.orders[0]?.campaignId.replace(/^camp-/i, "") || "",
   }));
-  const scoped = recordsScopedToOrg(orgId, batchesWithSaleId);
-  return scoped.length > 0 ? scoped : batches;
+  return recordsScopedToOrg(orgId, batchesWithSaleId);
 }

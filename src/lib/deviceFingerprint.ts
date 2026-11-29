@@ -42,7 +42,9 @@ export async function sha256Hex(data: string | Uint8Array): Promise<string> {
   const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
 
   if (typeof globalThis !== "undefined" && globalThis.crypto?.subtle) {
-    const hashBuf = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+    const digestInput = new Uint8Array(bytes.byteLength);
+    digestInput.set(bytes);
+    const hashBuf = await globalThis.crypto.subtle.digest("SHA-256", digestInput);
     return Array.from(new Uint8Array(hashBuf), (b) => b.toString(16).padStart(2, "0")).join("");
   }
 
@@ -162,15 +164,15 @@ export async function generateAudioFingerprint(
 
     const oscillator = context.createOscillator();
     oscillator.type = "triangle";
-    oscillator.frequency.value = 10000;
+    (oscillator.frequency as AudioParam).value = 10000;
 
     const compressor = context.createDynamicsCompressor();
-    compressor.threshold.value = -50;
-    compressor.knee.value = 40;
-    compressor.ratio.value = 12;
-    compressor.reduction.value = -20;
-    compressor.attack.value = 0;
-    compressor.release.value = 0.25;
+    (compressor.threshold as unknown as AudioParam).value = -50;
+    (compressor.knee as unknown as AudioParam).value = 40;
+    (compressor.ratio as unknown as AudioParam).value = 12;
+    (compressor.reduction as unknown as AudioParam).value = -20;
+    (compressor.attack as unknown as AudioParam).value = 0;
+    (compressor.release as unknown as AudioParam).value = 0.25;
 
     oscillator.connect(compressor);
     compressor.connect(context.destination);

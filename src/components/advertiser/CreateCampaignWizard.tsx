@@ -289,7 +289,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
                 onClick={() => setCurrentStep(2)}
                 className="h-11 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-sm flex items-center gap-2"
               >
-                <span>Next: Budget & Allocation</span>
+                <span>Next: Budget & Rules</span>
                 <ChevronRight className="w-4 h-4" />
               </Button>
             </div>
@@ -307,7 +307,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
               </div>
               <div>
                 <CardTitle className="text-xl font-bold text-zinc-900 dark:text-white">
-                  Step 2: Budget & Referral Rewards
+                  Step 2: Budget & Rewards
                 </CardTitle>
                 <CardDescription className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
                   Configure budget (1,000 USDC), commission per sale (10%), and max referral depth (2 tiers).
@@ -358,8 +358,8 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
                   Commission per Sale (%)
                 </Label>
                 <Input
-                  id="wizard-commission"
-                  data-testid="wizard-commission"
+                  id="wizard-commission-rate"
+                  data-testid="wizard-commission-rate"
                   type="number"
                   min="1"
                   max="50"
@@ -376,17 +376,17 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
                   <Layers className="w-3.5 h-3.5 text-indigo-500" />
                   Max Referral Depth
                 </Label>
-                <select
+                <Input
                   id="wizard-referral-depth"
                   data-testid="wizard-referral-depth"
+                  type="number"
+                  min="1"
+                  max="3"
                   value={maxReferralDepth}
                   onChange={(e) => setMaxReferralDepth(e.target.value)}
-                  className="w-full h-12 px-4 appearance-none border border-slate-200 dark:border-zinc-800 rounded-xl bg-slate-50 dark:bg-zinc-950 text-zinc-900 dark:text-white font-medium text-sm focus:ring-2 focus:ring-indigo-600"
-                >
-                  <option value="1">1 tier (Direct referrals only)</option>
-                  <option value="2">2 tiers (Multi-tier affiliate tree)</option>
-                  <option value="3">3 tiers (Extended recruiter network)</option>
-                </select>
+                  placeholder="2"
+                  className="h-12 rounded-xl"
+                />
               </div>
             </div>
 
@@ -406,7 +406,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
                 onClick={() => setCurrentStep(3)}
                 className="h-11 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-sm flex items-center gap-2"
               >
-                <span>Next: Escrow Funding</span>
+                <span>Next: Escrow Deposit</span>
                 <ChevronRight className="w-4 h-4" />
               </Button>
             </div>
@@ -424,7 +424,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
               </div>
               <div>
                 <CardTitle className="text-xl font-bold text-zinc-900 dark:text-white">
-                  Step 3: Escrow Funding & Signature
+                  Step 3: Soroban Escrow Funding
                 </CardTitle>
                 <CardDescription className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
                   Authorize Soroban token approval and lock initial escrow budget.
@@ -473,7 +473,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
                   className="h-12 px-8 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-bold text-sm shadow-md"
                 >
                   <Zap className="w-4 h-4 mr-2" />
-                  {isSigning ? "Signing via Wallet..." : "Sign & Confirm Escrow Deposit"}
+                  {isSigning ? "Signing via Wallet..." : "Sign & Deposit Escrow"}
                 </Button>
               </div>
             )}
@@ -495,7 +495,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
                 onClick={() => setCurrentStep(4)}
                 className="h-11 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-sm flex items-center gap-2"
               >
-                <span>Next: Review Campaign</span>
+                <span>Next: Review Active Campaign</span>
                 <ChevronRight className="w-4 h-4" />
               </Button>
             </div>
@@ -582,7 +582,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
                 onClick={() => setCurrentStep(5)}
                 className="h-11 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-sm flex items-center gap-2"
               >
-                <span>Next: Generate Affiliate Link</span>
+                <span>Next: Generate Shareable Link</span>
                 <ChevronRight className="w-4 h-4" />
               </Button>
             </div>
@@ -616,6 +616,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
               </Label>
               <div className="flex items-center gap-2">
                 <Input
+                  id="wizard-share-link"
                   data-testid="shareable-affiliate-link"
                   readOnly
                   value={shareableLink}

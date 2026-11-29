@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { getExportAuditHistory } from "../../lib/auditor/exportService";
 import { readAuditLedger } from "../../lib/auditLedger";
+import { SAMPLE_SETTLEMENT_BATCHES } from "../../utils/merkle";
 
 type AuditStatus = "Verified" | "Denied" | "Pending";
 
@@ -159,9 +160,14 @@ export const AuditHistory: React.FC<AuditHistoryProps> = ({
       : dynamicRecords;
   }, [dynamicRecords, walletFilter]);
 
-  const verified = filteredRecords.filter((r) => r.status === "Verified").length;
-  const denied = filteredRecords.filter((r) => r.status === "Denied").length;
-  const pending = filteredRecords.filter((r) => r.status === "Pending").length;
+  const statusCounts = useMemo(() => {
+    const counts = { Verified: 0, Denied: 0, Pending: 0 };
+    for (const record of filteredRecords) {
+      counts[record.status] += 1;
+    }
+    return counts;
+  }, [filteredRecords]);
+  const { Verified: verified, Denied: denied, Pending: pending } = statusCounts;
   const firstVisible = Math.max(0, Math.floor(scrollTop / AUDIT_ROW_HEIGHT) - AUDIT_OVERSCAN);
   const visibleCount = Math.ceil(AUDIT_VIEWPORT_HEIGHT / AUDIT_ROW_HEIGHT) + AUDIT_OVERSCAN * 2;
   const visibleRecords = filteredRecords.slice(firstVisible, firstVisible + visibleCount);
@@ -260,6 +266,8 @@ export const AuditHistory: React.FC<AuditHistoryProps> = ({
             <div
               role="table"
               aria-label="Platform audit records"
+              aria-rowcount={filteredRecords.length + 1}
+              aria-colcount={2}
               onScroll={(event) =>
                 setScrollState({ orgId: org.id, top: event.currentTarget.scrollTop })
               }
@@ -276,9 +284,10 @@ export const AuditHistory: React.FC<AuditHistoryProps> = ({
                   <div
                     key={`${record.saleId}-${record.walletAddress ?? record.campaign}-${index + firstVisible}`}
                     role="row"
+                    aria-rowindex={index + firstVisible + 2}
                     className="flex h-24 items-center justify-between gap-4 overflow-hidden px-4 hover:bg-slate-50/50 dark:hover:bg-zinc-900/30 sm:px-8"
                   >
-                    <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+                    <div role="cell" className="flex min-w-0 items-center gap-3 sm:gap-4">
                       <div
                         className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
                           record.status === "Verified"
@@ -311,7 +320,7 @@ export const AuditHistory: React.FC<AuditHistoryProps> = ({
                         </div>
                       </div>
                     </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1">
+                    <div role="cell" className="flex shrink-0 flex-col items-end gap-1">
                       <span
                         className={`inline-flex rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-wider ${cfg.badge}`}
                       >
@@ -320,7 +329,15 @@ export const AuditHistory: React.FC<AuditHistoryProps> = ({
                       <div className="text-xs font-medium text-zinc-400 dark:text-zinc-500">
                         {record.timestamp}
                       </div>
-                      {record.status === "Verified" && (onViewMerkleProof || onTabChange) && (
+                      {record.status === "Verified" &&
+                        SAMPLE_SETTLEMENT_BATCHES.some((batch) =>
+                          batch.orders.some(
+                            (order) =>
+                              order.campaignId.replace(/^camp-/i, "") === record.saleId ||
+                              order.orderId.replace(/^ord-/i, "") === record.saleId,
+                          ),
+                        ) &&
+                        (onViewMerkleProof || onTabChange) && (
                         <Button
                           size="sm"
                           variant="ghost"
