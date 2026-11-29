@@ -354,7 +354,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
               <div className="space-y-2">
-                <Label htmlFor="wizard-commission" className="text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
+                <Label htmlFor="wizard-commission-rate" className="text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
                   Commission per Sale (%)
                 </Label>
                 <Input
@@ -455,7 +455,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
               >
                 <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-bold text-sm">
                   <CheckCircle2 className="w-5 h-5 shrink-0" />
-                  <span>Soroban escrow deposit confirmation received!</span>
+                  <span>Escrow Deposit Confirmed — Soroban escrow deposit confirmation received!</span>
                 </div>
                 {txHash && (
                   <p className="text-xs font-mono text-zinc-600 dark:text-zinc-400 truncate">
