@@ -226,7 +226,7 @@ export async function executeRpcPing(
     let target = url;
     let method = "GET";
     let body: string | undefined = undefined;
-    let headers: Record<string, string> = {};
+    const headers: Record<string, string> = {};
 
     if (endpointType === "soroban") {
       target = url;

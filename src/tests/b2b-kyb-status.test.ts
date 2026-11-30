@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 import { KybStatusBadge } from "../components/advertiser/KybStatusBadge";
 import { KybDocumentUploader } from "../components/advertiser/KybDocumentUploader";
 import { KybRestrictedBanner } from "../components/advertiser/KybRestrictedBanner";
@@ -15,6 +15,7 @@ describe("b2b KYB compliance", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   describe("status badge", () => {
@@ -193,7 +194,7 @@ describe("b2b KYB compliance", () => {
       expect(banner.textContent).toContain("Action is required");
     });
 
-    it("banner appears when KYB is expired", () => {
+    it("banner appears when KYB is expired", async () => {
       const pastDate = new Date(Date.now() - 86400000).toISOString();
       render(
         React.createElement(KybRestrictedBanner, {
@@ -201,13 +202,14 @@ describe("b2b KYB compliance", () => {
           expiresAt: pastDate,
         }),
       );
-      const banner = screen.getByTestId("kyb-restricted-banner");
+      const banner = await screen.findByTestId("kyb-restricted-banner");
       expect(banner).toBeDefined();
       expect(banner.textContent).toContain("Restricted Functionality");
       expect(banner.textContent).toContain("Expired");
     });
 
     it("banner does not appear when KYB is VERIFIED and not expired", () => {
+      vi.useFakeTimers();
       const futureDate = new Date(Date.now() + 86400000 * 30).toISOString();
       render(
         React.createElement(KybRestrictedBanner, {
@@ -215,6 +217,7 @@ describe("b2b KYB compliance", () => {
           expiresAt: futureDate,
         }),
       );
+      act(() => vi.advanceTimersByTime(1));
       expect(screen.queryByTestId("kyb-restricted-banner")).toBeNull();
     });
 

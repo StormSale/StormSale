@@ -83,7 +83,7 @@ describe("Client Rate Limiter & Burst Request Backoff Interceptor Suite (#472)",
     });
 
     it("correctly calculates wait time in milliseconds for needed tokens", () => {
-      let currentTime = 1000;
+      const currentTime = 1000;
       const bucket = new TokenBucket({
         capacity: 10,
         refillRate: 10,

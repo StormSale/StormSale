@@ -14,7 +14,7 @@ if (typeof TextEncoder !== "undefined") {
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
-import { Keypair, Networks } from "@stellar/stellar-sdk";
+import { Keypair, Networks, Transaction } from "@stellar/stellar-sdk";
 import {
   buildSep10ChallengeTransaction,
   verifySep10SignedChallenge,
@@ -114,7 +114,6 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
       const challenge = buildSep10ChallengeTransaction(clientAddress, SEP10_DEFAULT_HOME_DOMAIN);
 
       // Client signs the challenge transaction
-      const { Transaction } = require("@stellar/stellar-sdk");
       const tx = new Transaction(challenge.transactionXdr, challenge.networkPassphrase);
       tx.sign(testClient);
       const signedXdr = tx.toXDR();
@@ -155,7 +154,6 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
       const rogueKey = Keypair.random();
       const challenge = buildSep10ChallengeTransaction(clientAddress, SEP10_DEFAULT_HOME_DOMAIN);
 
-      const { Transaction } = require("@stellar/stellar-sdk");
       const tx = new Transaction(challenge.transactionXdr, challenge.networkPassphrase);
       tx.sign(rogueKey);
       const signedXdr = tx.toXDR();
@@ -255,7 +253,6 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
 
     it("completes Freighter SEP-0010 authentication flow when signed", async () => {
       mockSignFreighter.mockImplementationOnce(async (xdr: string, opts: any) => {
-        const { Transaction } = require("@stellar/stellar-sdk");
         const tx = new Transaction(xdr, opts.networkPassphrase);
         tx.sign(testClient);
         return tx.toXDR();

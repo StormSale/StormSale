@@ -449,7 +449,9 @@ export class EarningsStreamListener {
         if (typeof this.activeWs.close === "function") {
           this.activeWs.close();
         }
-      } catch {}
+      } catch {
+        // Closing a socket during teardown is best-effort.
+      }
       this.activeWs = null;
     }
 
@@ -458,7 +460,9 @@ export class EarningsStreamListener {
         if (typeof this.activeEventSource.close === "function") {
           this.activeEventSource.close();
         }
-      } catch {}
+      } catch {
+        // Closing an event source during teardown is best-effort.
+      }
       this.activeEventSource = null;
     }
 

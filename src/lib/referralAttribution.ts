@@ -383,7 +383,7 @@ export function clearReferralAttribution(): void {
 export function getStoredReferralAttribution(
   currentTimeMs: number = Date.now(),
 ): StoredAttributionData | null {
-  let raw: string | null = null;
+  let raw: string | null;
 
   // 1. Try localStorage
   const storage = getLocalStorage();

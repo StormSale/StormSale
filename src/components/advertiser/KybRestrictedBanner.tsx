@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import type { KybStatus } from "../../types/kyb";
 
@@ -13,9 +13,33 @@ export const KybRestrictedBanner: React.FC<KybRestrictedBannerProps> = ({
   expiresAt,
   className = "",
 }) => {
-  const isExpired = Boolean(
-    expiresAt && new Date(expiresAt).getTime() <= Date.now()
-  );
+  const [expiredAt, setExpiredAt] = useState<KybRestrictedBannerProps["expiresAt"]>(null);
+
+  useEffect(() => {
+    if (!expiresAt) return;
+
+    const expiresAtMs = new Date(expiresAt).getTime();
+    if (!Number.isFinite(expiresAtMs)) return;
+
+    const maxTimeoutMs = 2_147_483_647;
+    let timeoutId: number;
+    const checkExpiry = () => {
+      const remainingMs = expiresAtMs - Date.now();
+      if (remainingMs <= 0) {
+        setExpiredAt(expiresAt);
+        return;
+      }
+      timeoutId = window.setTimeout(checkExpiry, Math.min(remainingMs, maxTimeoutMs));
+    };
+
+    timeoutId = window.setTimeout(
+      checkExpiry,
+      Math.min(Math.max(expiresAtMs - Date.now(), 0), maxTimeoutMs),
+    );
+    return () => window.clearTimeout(timeoutId);
+  }, [expiresAt]);
+
+  const isExpired = Boolean(expiresAt && expiredAt === expiresAt);
   const isActionRequired = status === "ACTION_REQUIRED";
 
   const shouldShow = isActionRequired || isExpired;

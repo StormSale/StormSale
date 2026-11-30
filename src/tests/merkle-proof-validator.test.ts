@@ -171,6 +171,20 @@ describe("Client-side Merkle proof generator and tree validator (#459)", () => {
   describe("4. Web Worker verification of a 10,000-leaf tree", () => {
     const createWorker = () => new NodeThreadMerkleWorker() as unknown as Worker;
 
+    it("returns a prefixed Merkle root when verification falls back locally", async () => {
+      const leaves = ["a", "b", "c"].map(sha256);
+      const tree = computeMerkleTree(leaves);
+
+      const result = await verifyMerkleProofInWorker(
+        { leaves, targetIndex: 0, expectedRoot: tree.root },
+        { forceFallback: true },
+      );
+
+      expect(result.success).toBe(true);
+      expect(result.isValid).toBe(true);
+      expect(result.root).toBe(tree.root);
+    });
+
     it("verifies a real claim and rejects a modified claim on a separate thread", async () => {
       expect(largeTree.totalValidSales).toBe(LEAF_COUNT);
 

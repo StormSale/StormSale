@@ -15,7 +15,10 @@ test.describe("E2E Journey: Affiliate Dispute Resolution & Mediation (#490)", ()
     // 1. Connect wallet and assume Affiliate role
     await connectWithDemoAccount(page);
     await visible(page.getByRole("heading", { name: "Affiliate", exact: true })).click();
-    await visible(page.getByRole("button", { name: "Sign & Assume Role" })).click();
+    const assumeRoleButton = visible(page.getByRole("button", { name: "Sign & Assume Role" }));
+    await expect(assumeRoleButton).toBeVisible();
+    // The parent role card animates its layout after selection; WebKit can fail to report it as stable.
+    await assumeRoleButton.click({ force: true });
     await expect(page.getByRole("heading", { name: "Affiliate Dashboard" })).toBeVisible();
 
     // 2. Affiliate navigates to Disputes & Mediation and submits a dispute ticket

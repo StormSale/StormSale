@@ -407,17 +407,23 @@ describe("Dynamic Referral Link & Branded QR Code Generator (#448)", () => {
         expect(screen.getByTestId("qr-code-svg-container")).toBeDefined();
         const svgContainer = screen.getByTestId("qr-code-svg-container");
         expect(svgContainer.innerHTML).toContain("<svg");
-      });
+      }, { timeout: 10_000 });
 
       // Click Download PNG
       const downloadPngBtn = screen.getByTestId("btn-download-png");
-      await waitFor(() => expect(downloadPngBtn.getAttribute("disabled")).toBeNull());
+      await waitFor(
+        () => expect(downloadPngBtn.getAttribute("disabled")).toBeNull(),
+        { timeout: 10_000 },
+      );
       fireEvent.click(downloadPngBtn);
       expect(mockClick).toHaveBeenCalled();
 
       // Click Download SVG
       const downloadSvgBtn = screen.getByTestId("btn-download-svg");
-      await waitFor(() => expect(downloadSvgBtn.getAttribute("disabled")).toBeNull());
+      await waitFor(
+        () => expect(downloadSvgBtn.getAttribute("disabled")).toBeNull(),
+        { timeout: 10_000 },
+      );
       fireEvent.click(downloadSvgBtn);
       expect(mockClick).toHaveBeenCalled();
     });

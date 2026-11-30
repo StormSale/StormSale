@@ -15,14 +15,13 @@ import {
   Clock,
   Download,
   Eye,
+  FileText,
   GitFork,
   History,
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
 import { getExportAuditHistory } from "../../lib/auditor/exportService";
-import { readAuditLedger } from "../../lib/auditLedger";
-import { SAMPLE_SETTLEMENT_BATCHES } from "../../utils/merkle";
 
 type AuditStatus = "Verified" | "Denied" | "Pending";
 type StepStatus = "complete" | "current" | "denied";
@@ -53,10 +52,6 @@ interface AuditRecord {
   notes: string;
   steps?: AuditLifecycleStep[];
 }
-
-const AUDIT_ROW_HEIGHT = 96;
-const AUDIT_VIEWPORT_HEIGHT = 480;
-const AUDIT_OVERSCAN = 6;
 
 const ALL_AUDIT_RECORDS: AuditRecord[] = [
   {

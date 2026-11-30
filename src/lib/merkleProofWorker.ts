@@ -148,7 +148,7 @@ function handleRequest(data) {
       id: data.id,
       success: true,
       isValid: verifyProof(leafHash, proof, data.expectedRoot),
-      root: levels[levels.length - 1][0],
+      root: "0x" + levels[levels.length - 1][0],
       proofLength: proof.length
     });
   } catch (error) {
@@ -196,7 +196,7 @@ function verifyLocally(
       id,
       success: true,
       isValid: verifyMerkleProof(leafHash, proof, request.expectedRoot),
-      root: tree.root.replace(/^0x/, ""),
+      root: tree.root,
       proofLength: proof.length,
     };
   } catch (error) {
@@ -223,10 +223,7 @@ export async function verifyMerkleProofInWorker(
       worker.onmessage = (event: MessageEvent) => {
         const response = event.data as MerkleProofWorkerResponse;
         if (response?.id === id) {
-          resolve({
-            ...response,
-            root: response.root ? response.root.replace(/^0x/, "") : response.root,
-          });
+          resolve(response);
         }
       };
       worker.onerror = () => reject(new Error("Merkle proof worker failed"));
