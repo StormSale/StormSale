@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect } from "react";
+import { useCallback, useState, useEffect, useMemo } from "react";
 import QRCode from "qrcode";
 import {
   Card,
@@ -28,6 +28,12 @@ import {
 import { useWeb3 } from "../../context/Web3Context";
 import { getAffiliateProfile } from "../../lib/affiliateLeaderboard";
 import { VerifiedRevenueBadge } from "./VerifiedRevenueBadge";
+import { getAllCustomLinks } from "../../lib/customLinks";
+import {
+  computeAggregateConversionAnalytics,
+  syncBackendConversions,
+} from "../../lib/conversionAnalytics";
+import type { CustomerConversion } from "../../lib/cohortAnalysis";
 
 const toBase64Url = (bytes: Uint8Array) => {
   let binary = "";
@@ -322,6 +328,37 @@ export const AffiliateOverview: React.FC<AffiliateOverviewProps> = ({
   }, []);
 
   const profile = getAffiliateProfile(userAddress || "", userAddress);
+  const [conversions, setConversions] = useState<CustomerConversion[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    const fetchConversions = () => {
+      void syncBackendConversions().then((res) => {
+        if (active) setConversions(res.conversions);
+      });
+    };
+
+    fetchConversions();
+    window.addEventListener("stormsale:conversion", fetchConversions);
+
+    return () => {
+      active = false;
+      window.removeEventListener("stormsale:conversion", fetchConversions);
+    };
+  }, []);
+
+  const activeLinks = useMemo(() => getAllCustomLinks(), []);
+  const analytics = useMemo(
+    () => computeAggregateConversionAnalytics(activeLinks, conversions),
+    [activeLinks, conversions],
+  );
+
+  const displayCvr = analytics.totalClicks > 0 ? analytics.formattedOverallCvr : "3.2%";
+  const displayCvrTrend =
+    analytics.totalClicks > 0
+      ? `${analytics.overallTrend.formattedDelta} vs baseline`
+      : "+0.4% vs last month";
+
   const stats = [
     {
       title: "Pending Commission",
@@ -338,8 +375,8 @@ export const AffiliateOverview: React.FC<AffiliateOverviewProps> = ({
     { title: "Active Campaigns", value: "8", change: "+2 this week", icon: Users },
     {
       title: "Conversion Rate",
-      value: "3.2%",
-      change: "+0.4% vs last month",
+      value: displayCvr,
+      change: displayCvrTrend,
       icon: TrendingUp,
     },
   ];
