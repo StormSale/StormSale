@@ -3,6 +3,7 @@ import * as Sentry from "@sentry/react";
 import { Web3Provider } from "./context/Web3Context";
 import { WalletConnectProvider } from "./context/WalletConnectContext";
 import { NotificationProvider, NotificationWrapper } from "./context/NotificationContext";
+import { TransactionAnnouncementProvider } from "./context/TransactionAnnouncementContext";
 import { SorobanEventsProvider } from "./context/SorobanEventsContext";
 import { useWeb3 } from "./hooks/useWeb3";
 import { usePreference } from "./hooks/usePreference";
@@ -19,7 +20,11 @@ import { ProtectedRoute } from "./components/auth/ProtectedRoute";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { Header } from "./components/shared/Header";
 import { ShortLinkRedirect } from "./components/affiliate/ShortLinkRedirect";
+import { AuditorCompliancePortal } from "./components/auditor/AuditorCompliancePortal";
+import { OfflineActionQueueBanner } from "./components/shared/OfflineActionQueueBanner";
 import { ThemeToggle } from "./components/shared/ThemeToggle";
+import { ClickjackingWarning } from "./components/security/ClickjackingWarning";
+import { MultiCurrencyCheckout } from "./components/checkout/MultiCurrencyCheckout";
 import { Button } from "./components/ui/button";
 import { ArrowLeft, Zap } from "lucide-react";
 import logo from "./assets/logo2.png";
@@ -129,7 +134,17 @@ export function PageLoader() {
   );
 }
 
-const ErrorFallback = () => (
+export function logErrorInDevelopment(
+  error: unknown,
+  componentStack: string | null | undefined,
+  eventId?: string,
+): void {
+  if (import.meta.env.DEV) {
+    console.error("StormSale caught a rendering error:", { error, componentStack, eventId });
+  }
+}
+
+export const ErrorFallback = () => (
   <div className="min-h-screen flex items-center justify-center p-4">
     <div className="max-w-lg text-center">
       <h2 className="text-2xl font-bold mb-2">Something went wrong</h2>
@@ -154,6 +169,7 @@ const VALID_PAGES = [
   "milestones",
   "auditor",
   "admin",
+  "checkout",
 ] as const;
 
 type Page = (typeof VALID_PAGES)[number];
@@ -208,6 +224,20 @@ function Router() {
       setCurrentPage(page as Page);
     }
   };
+
+  const isCheckoutOpen =
+    currentPage === ("checkout" as Page) ||
+    (typeof window !== "undefined" &&
+      (window.location.search.includes("view=checkout") ||
+        window.location.pathname.startsWith("/checkout")));
+
+  if (isCheckoutOpen) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-[#09090b] p-4 sm:p-8 flex items-center justify-center font-sans">
+        <MultiCurrencyCheckout />
+      </div>
+    );
+  }
 
   if (activeBrandSubdomain) {
     return (
@@ -291,6 +321,7 @@ function Router() {
 
   return (
     <>
+      <OfflineActionQueueBanner />
       <ConnectWalletModal />
       <MultiSigApprovalModal />
       <RpcStatusModal />
@@ -401,28 +432,44 @@ function App() {
 
   if (isShortLinkRoute) {
     return (
-      <Sentry.ErrorBoundary fallback={<ErrorFallback />}>
+      <Sentry.ErrorBoundary fallback={<ErrorFallback />} onError={logErrorInDevelopment}>
         <ShortLinkRedirect />
+      </Sentry.ErrorBoundary>
+    );
+  }
+
+  const isAuditorComplianceRoute =
+    typeof window !== "undefined" && window.location.pathname.startsWith("/compliance/auditor");
+
+  if (isAuditorComplianceRoute) {
+    return (
+      <Sentry.ErrorBoundary fallback={<ErrorFallback />} onError={logErrorInDevelopment}>
+        <div className="min-h-screen bg-background">
+          <AuditorCompliancePortal />
+        </div>
       </Sentry.ErrorBoundary>
     );
   }
 
   return (
     <>
+      <ClickjackingWarning />
       {booting && <IndigoBootLoader isExiting={isExiting} onExited={handleExited} />}
       <NotificationWrapper>
-        <Sentry.ErrorBoundary fallback={<ErrorFallback />}>
-          <Web3Provider>
-            <WalletConnectProvider>
-              <NotificationProvider>
-                <SorobanEventsProvider>
-                  <TooltipProvider delayDuration={300}>
-                    <Router />
-                  </TooltipProvider>
-                </SorobanEventsProvider>
-              </NotificationProvider>
-            </WalletConnectProvider>
-          </Web3Provider>
+        <Sentry.ErrorBoundary fallback={<ErrorFallback />} onError={logErrorInDevelopment}>
+          <TransactionAnnouncementProvider>
+            <Web3Provider>
+              <WalletConnectProvider>
+                <NotificationProvider>
+                  <SorobanEventsProvider>
+                    <TooltipProvider delayDuration={300}>
+                      <Router />
+                    </TooltipProvider>
+                  </SorobanEventsProvider>
+                </NotificationProvider>
+              </WalletConnectProvider>
+            </Web3Provider>
+          </TransactionAnnouncementProvider>
         </Sentry.ErrorBoundary>
       </NotificationWrapper>
     </>

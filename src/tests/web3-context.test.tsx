@@ -19,7 +19,12 @@ vi.mock("../config/stellar", () => ({
     nativeDecimals: 7,
   },
   SUPPORTED_ESCROW_ASSETS: {
-    XLM: { code: "XLM", name: "Stellar Lumens", decimals: 7, contractAddress: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC" },
+    XLM: {
+      code: "XLM",
+      name: "Stellar Lumens",
+      decimals: 7,
+      contractAddress: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    },
     USDC: { code: "USDC", name: "USD Coin", decimals: 7, contractAddress: "CUSDC" },
     EURC: { code: "EURC", name: "Euro Coin", decimals: 7, contractAddress: "CEURC" },
   },
@@ -35,18 +40,34 @@ vi.mock("../lib/stellar", async (importOriginal) => {
   return {
     ...actual,
     checkFreighterInstalled: vi.fn().mockResolvedValue(true),
-    connectFreighterWallet: vi.fn().mockResolvedValue("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
-    connectAlbedoWallet: vi.fn().mockResolvedValue("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
-    connectXbullWallet: vi.fn().mockResolvedValue("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
+    connectFreighterWallet: vi
+      .fn()
+      .mockResolvedValue("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
+    connectAlbedoWallet: vi
+      .fn()
+      .mockResolvedValue("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
+    connectXbullWallet: vi
+      .fn()
+      .mockResolvedValue("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
     fetchXlmBalance: vi.fn().mockResolvedValue("1500.5"),
     fetchAssetBalances: vi.fn().mockResolvedValue({ XLM: "1500.5", USDC: "250.0", EURC: "0.0" }),
     getTokenAllowanceQuery: vi.fn().mockResolvedValue(5000),
-    approveTokenContractCall: vi.fn().mockResolvedValue({ success: true, allowance: 5000, txHash: "tx_mock_hash" }),
-    approveTokenAllowance: vi.fn().mockResolvedValue({ success: true, txHash: "tx_allowance_call" }),
-    createCampaignContractCall: vi.fn().mockResolvedValue({ success: true, campaignId: 101, txHash: "tx_create_campaign" }),
+    approveTokenContractCall: vi
+      .fn()
+      .mockResolvedValue({ success: true, allowance: 5000, txHash: "tx_mock_hash" }),
+    approveTokenAllowance: vi
+      .fn()
+      .mockResolvedValue({ success: true, txHash: "tx_allowance_call" }),
+    createCampaignContractCall: vi
+      .fn()
+      .mockResolvedValue({ success: true, campaignId: 101, txHash: "tx_create_campaign" }),
     logSaleContractCall: vi.fn().mockResolvedValue({ success: true, txHash: "tx_log_sale" }),
-    claimPayoutContractCall: vi.fn().mockResolvedValue({ success: true, txHash: "tx_claim_payout", claimedAmount: 75 }),
-    refundCampaignEscrowContractCall: vi.fn().mockResolvedValue({ success: true, txHash: "tx_refund_mock" }),
+    claimPayoutContractCall: vi
+      .fn()
+      .mockResolvedValue({ success: true, txHash: "tx_claim_payout", claimedAmount: 75 }),
+    refundCampaignEscrowContractCall: vi
+      .fn()
+      .mockResolvedValue({ success: true, txHash: "tx_refund_mock" }),
     fundTestnetAccount: vi.fn().mockResolvedValue(true),
     getCurrentNetwork: vi.fn().mockResolvedValue("TESTNET"),
   };
@@ -72,8 +93,77 @@ vi.mock("../lib/escrowTopUp", async (importOriginal) => {
   };
 });
 
+vi.mock("../lib/rpcFallback", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/rpcFallback")>();
+  // Prevent real network calls that would cause the checkRpcHealth test to time out.
+  const mockManager = {
+    ...actual.rpcFallbackManager,
+    checkAllHealth: vi.fn().mockResolvedValue([]),
+    getActiveEndpoint: vi.fn().mockReturnValue({
+      id: "sdf-testnet",
+      name: "Stellar SDF Testnet (Primary)",
+      url: "https://soroban-testnet.stellar.org",
+      type: "primary",
+      isLocal: false,
+      priority: 1,
+      status: "healthy",
+      latencyMs: 42,
+      lastCheckedAt: new Date().toISOString(),
+      consecutiveFailures: 0,
+      totalRequests: 150,
+      failedRequests: 0,
+    }),
+    getAllEndpoints: vi.fn().mockReturnValue([]),
+    getFailoverHistory: vi.fn().mockReturnValue([
+      {
+        id: "failover_1",
+        timestamp: new Date().toISOString(),
+        fromEndpointId: "sdf-testnet",
+        fromUrl: "https://soroban-testnet.stellar.org",
+        toEndpointId: "sdf-testnet",
+        toUrl: "https://soroban-testnet.stellar.org",
+        reason: "Test failover",
+        durationMs: 120,
+      },
+    ]),
+    failoverToNext: vi.fn().mockReturnValue({
+      id: "sdf-testnet",
+      name: "Stellar SDF Testnet (Primary)",
+      url: "https://soroban-testnet.stellar.org",
+      type: "primary",
+      isLocal: false,
+      priority: 1,
+      status: "healthy",
+      latencyMs: 42,
+      lastCheckedAt: new Date().toISOString(),
+      consecutiveFailures: 0,
+      totalRequests: 150,
+      failedRequests: 0,
+    }),
+    setActiveEndpoint: vi.fn().mockReturnValue({
+      id: "sdf-testnet",
+      name: "Stellar SDF Testnet (Primary)",
+      url: "https://soroban-testnet.stellar.org",
+      type: "primary",
+      isLocal: false,
+      priority: 1,
+      status: "healthy",
+      latencyMs: 42,
+      lastCheckedAt: new Date().toISOString(),
+      consecutiveFailures: 0,
+      totalRequests: 150,
+      failedRequests: 0,
+    }),
+    addEndpoint: vi.fn(),
+    subscribe: vi.fn().mockReturnValue(() => {}),
+    getTimeoutMs: vi.fn().mockReturnValue(5000),
+  };
+  return { ...actual, rpcFallbackManager: mockManager };
+});
 vi.mock("../utils/api", () => ({
-  registerUser: vi.fn().mockImplementation((_addr, role) => Promise.resolve({ success: true, role })),
+  registerUser: vi
+    .fn()
+    .mockImplementation((_addr, role) => Promise.resolve({ success: true, role })),
 }));
 
 describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#107)", () => {
@@ -81,15 +171,6 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
 
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { status: "healthy" } }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      ),
-    );
     localStorageMock = {};
     const mockStorage = {
       getItem: (key: string) => localStorageMock[key] ?? null,
@@ -143,7 +224,10 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
     await act(async () => {
-      await result.current.connectWallet("mock", "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777");
+      await result.current.connectWallet(
+        "mock",
+        "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777",
+      );
     });
 
     expect(result.current.isConnected).toBe(true);
@@ -170,7 +254,10 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
     await act(async () => {
-      await result.current.connectWallet("readonly", "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777");
+      await result.current.connectWallet(
+        "readonly",
+        "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777",
+      );
     });
 
     expect(result.current.connectorType).toBe("readonly");
@@ -207,7 +294,10 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
     await act(async () => {
-      await result.current.connectWallet("mock", "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777");
+      await result.current.connectWallet(
+        "mock",
+        "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777",
+      );
     });
     expect(result.current.isConnected).toBe(true);
 
@@ -234,7 +324,10 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     expect(result.current.isWalletModalOpen).toBe(false);
 
     await act(async () => {
-      await result.current.connectWallet("mock", "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777");
+      await result.current.connectWallet(
+        "mock",
+        "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777",
+      );
     });
 
     await act(async () => {
@@ -276,7 +369,9 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
 
     let info: any;
     await act(async () => {
-      info = await result.current.refreshMultiSigInfo("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5");
+      info = await result.current.refreshMultiSigInfo(
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      );
     });
     expect(info?.isMultiSig).toBe(true);
   });
@@ -384,7 +479,10 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
 
     // Mock mode
     await act(async () => {
-      await result.current.connectWallet("mock", "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777");
+      await result.current.connectWallet(
+        "mock",
+        "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777",
+      );
     });
 
     let mockRes: any;
@@ -423,7 +521,10 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
 
     // Mock mode
     await act(async () => {
-      await result.current.connectWallet("mock", "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777");
+      await result.current.connectWallet(
+        "mock",
+        "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777",
+      );
     });
 
     let mockSaleRes: any;

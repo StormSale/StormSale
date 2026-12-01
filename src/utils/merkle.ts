@@ -381,8 +381,7 @@ export async function verifyMerkleProofStepByStep(
   // Respect explicit empty string without falling back to proof.leafHash
   const startingLeafHash = customLeafHash !== undefined ? customLeafHash : proof.leafHash;
   const leafBindsOrder =
-    proof.leafOrder === undefined ||
-    (await hashOrderLeaf(proof.leafOrder)) === proof.leafHash;
+    proof.leafOrder === undefined || (await hashOrderLeaf(proof.leafOrder)) === proof.leafHash;
   let runningHash = startingLeafHash;
   const verifiedSteps: MerkleProofStep[] = [];
 
@@ -710,6 +709,5 @@ export function filterBatchesForOrg(
     ...b,
     saleId: b.orders[0]?.campaignId.replace(/^camp-/i, "") || "",
   }));
-  const scoped = recordsScopedToOrg(orgId, batchesWithSaleId);
-  return scoped.length > 0 ? scoped : batches;
+  return recordsScopedToOrg(orgId, batchesWithSaleId);
 }

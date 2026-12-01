@@ -60,29 +60,46 @@ class VoucherService {
     const voucher = this.getVoucher(code);
 
     if (!voucher) {
-      return { success: false, discountAmount: 0, finalTotal: this.getCartTotal(cartItems), error: "Invalid voucher code" };
+      return {
+        success: false,
+        discountAmount: 0,
+        finalTotal: this.getCartTotal(cartItems),
+        error: "Invalid voucher code",
+      };
     }
 
     if (this.isInactive(voucher)) {
-      return { success: false, discountAmount: 0, finalTotal: this.getCartTotal(cartItems), error: "Voucher code is not active" };
+      return {
+        success: false,
+        discountAmount: 0,
+        finalTotal: this.getCartTotal(cartItems),
+        error: "Voucher code is not active",
+      };
     }
 
     if (this.isExpired(voucher)) {
-      return { success: false, discountAmount: 0, finalTotal: this.getCartTotal(cartItems), error: "Voucher code has expired" };
+      return {
+        success: false,
+        discountAmount: 0,
+        finalTotal: this.getCartTotal(cartItems),
+        error: "Voucher code has expired",
+      };
     }
 
     if (this.isExhausted(voucher)) {
-      return { success: false, discountAmount: 0, finalTotal: this.getCartTotal(cartItems), error: "Voucher code usage limit exceeded" };
+      return {
+        success: false,
+        discountAmount: 0,
+        finalTotal: this.getCartTotal(cartItems),
+        error: "Voucher code usage limit exceeded",
+      };
     }
 
     const subtotal = this.getCartTotal(cartItems);
-    let discountAmount = 0;
-
-    if (voucher.type === "fixed") {
-      discountAmount = Math.min(voucher.value, subtotal);
-    } else {
-      discountAmount = Math.min((subtotal * voucher.value) / 100, subtotal);
-    }
+    const discountAmount =
+      voucher.type === "fixed"
+        ? Math.min(voucher.value, subtotal)
+        : Math.min((subtotal * voucher.value) / 100, subtotal);
 
     const finalTotal = Math.max(0, subtotal - discountAmount);
 
