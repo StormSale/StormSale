@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Account, Keypair, Networks, Operation, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 
@@ -58,8 +59,11 @@ class JwtAuthManager {
   private expiresAt: number = 0;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private onUnauthorizedCallback: (() => void) | null = null;
+  private fetchFn: typeof fetch;
 
-  constructor(private fetchFn: typeof fetch = fetch) {}
+  constructor(fetchFn: typeof fetch = fetch) {
+    this.fetchFn = fetchFn;
+  }
 
   public setUnauthorizedCallback(cb: () => void) {
     this.onUnauthorizedCallback = cb;

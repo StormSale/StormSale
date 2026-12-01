@@ -99,7 +99,7 @@ describe("Multi-Signature Transaction Approval and Status Tracking (#425)", () =
     const merged = mergeTransactionSignatures(partialXdr, coSignedXdr, PASSPHRASE);
     const mergedTx = TransactionBuilder.fromXDR(merged, PASSPHRASE);
     expect(mergedTx.signatures).toHaveLength(2);
-    expect(mergedTx.hash().toString("hex")).toBe(tx.hash().toString("hex"));
+    expect(Buffer.from(mergedTx.hash()).toString("hex")).toBe(Buffer.from(tx.hash()).toString("hex"));
     expect(analyzeTransactionSignatures(merged, accountInfo, PASSPHRASE).isThresholdMet).toBe(true);
   });
 
