@@ -20,10 +20,10 @@ export const VoucherInput: React.FC<VoucherInputProps> = ({
 }) => {
   const [code, setCode] = useState("");
   const [lockoutState, setLockoutState] = useState<VoucherLockoutState>(() =>
-    getVoucherLockoutState(storageKey)
+    getVoucherLockoutState(storageKey),
   );
   const [feedback, setFeedback] = useState<{ message: string; type: "success" | "error" } | null>(
-    null
+    null,
   );
 
   // Sync state and handle countdown timer when locked

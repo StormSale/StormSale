@@ -20,7 +20,9 @@ describe("Issue #480: Anomalous transaction volume threshold warning tests", () 
       expect(evaluation.isAnomalous).toBe(true);
       expect(evaluation.reason).toBe("ABSOLUTE_THRESHOLD_EXCEEDED");
       expect(evaluation.thresholdXlm).toBe(ABSOLUTE_VOLUME_THRESHOLD_XLM);
-      expect(evaluation.warningMessage).toContain("55,000 XLM exceeds the high-value safety threshold of 50,000 XLM");
+      expect(evaluation.warningMessage).toContain(
+        "55,000 XLM exceeds the high-value safety threshold of 50,000 XLM",
+      );
     });
 
     it("flags transactions exceeding 10x normal volume baseline as anomalous", () => {
@@ -42,7 +44,9 @@ describe("Issue #480: Anomalous transaction volume threshold warning tests", () 
       const evaluation = evaluateTransactionVolume(amount, baseline);
       expect(evaluation.isAnomalous).toBe(true);
       expect(evaluation.reason).toBe("BOTH");
-      expect(evaluation.warningMessage).toContain("exceeds both the 50,000 XLM safety threshold and 10x your average volume");
+      expect(evaluation.warningMessage).toContain(
+        "exceeds both the 50,000 XLM safety threshold and 10x your average volume",
+      );
     });
 
     it("does not flag normal transactions below 50,000 XLM and within 10x normal volume", () => {
@@ -99,7 +103,7 @@ describe("Issue #480: Anomalous transaction volume threshold warning tests", () 
           asset: "XLM",
           onConfirm: vi.fn(),
           onCancel: vi.fn(),
-        })
+        }),
       );
 
       expect(screen.getByRole("dialog")).toBeTruthy();
@@ -118,11 +122,15 @@ describe("Issue #480: Anomalous transaction volume threshold warning tests", () 
           amount: 52000,
           onConfirm: handleConfirm,
           onCancel: handleCancel,
-        })
+        }),
       );
 
-      const confirmButton = screen.getByRole("button", { name: /Confirm & Proceed/i }) as HTMLButtonElement;
-      const checkbox = screen.getByLabelText("I understand this is a high-value transaction") as HTMLInputElement;
+      const confirmButton = screen.getByRole("button", {
+        name: /Confirm & Proceed/i,
+      }) as HTMLButtonElement;
+      const checkbox = screen.getByLabelText(
+        "I understand this is a high-value transaction",
+      ) as HTMLInputElement;
 
       // Initially disabled
       expect(confirmButton.disabled).toBe(true);
@@ -161,7 +169,7 @@ describe("Issue #480: Anomalous transaction volume threshold warning tests", () 
               setAmount(0); // Clean transaction reset
               handleCancel();
             },
-          })
+          }),
         );
       };
 

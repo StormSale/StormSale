@@ -136,7 +136,7 @@ describe("Issue #477: Proof-of-work client challenge modal for abnormal traffic"
           timeoutMs: 10000,
           onSuccess: handleSuccess,
           onClose: handleClose,
-        })
+        }),
       );
 
       expect(screen.getByRole("dialog")).toBeTruthy();
@@ -155,13 +155,16 @@ describe("Issue #477: Proof-of-work client challenge modal for abnormal traffic"
           timeoutMs: 10000,
           onSuccess: handleSuccess,
           onClose: handleClose,
-        })
+        }),
       );
 
       // Wait for async solve to trigger onSuccess
-      await vi.waitFor(() => {
-        expect(handleSuccess).toHaveBeenCalledTimes(1);
-      }, { timeout: 4000 });
+      await vi.waitFor(
+        () => {
+          expect(handleSuccess).toHaveBeenCalledTimes(1);
+        },
+        { timeout: 4000 },
+      );
 
       const [proof, nonce] = handleSuccess.mock.calls[0];
       expect(proof.nonce).toBeGreaterThanOrEqual(0);
@@ -180,7 +183,7 @@ describe("Issue #477: Proof-of-work client challenge modal for abnormal traffic"
           timeoutMs: 5000,
           onSuccess: handleSuccess,
           onClose: handleClose,
-        })
+        }),
       );
 
       // Fast forward past timeout

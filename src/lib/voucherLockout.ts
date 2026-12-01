@@ -65,7 +65,9 @@ function removeStorageItem(key: string): void {
  * Retrieves the current voucher lockout state from persistent sessionStorage.
  * Clears lockout automatically if the 60-second cooldown period has elapsed.
  */
-export function getVoucherLockoutState(storageKey = DEFAULT_VOUCHER_STORAGE_KEY): VoucherLockoutState {
+export function getVoucherLockoutState(
+  storageKey = DEFAULT_VOUCHER_STORAGE_KEY,
+): VoucherLockoutState {
   const raw = getStorageItem(storageKey);
   if (!raw) {
     return {
@@ -129,7 +131,9 @@ export function getVoucherLockoutState(storageKey = DEFAULT_VOUCHER_STORAGE_KEY)
  * Records a failed voucher verification attempt.
  * If 5 failed attempts are reached within the rolling window, activates a 60-second lockout.
  */
-export function recordFailedVoucherAttempt(storageKey = DEFAULT_VOUCHER_STORAGE_KEY): VoucherLockoutState {
+export function recordFailedVoucherAttempt(
+  storageKey = DEFAULT_VOUCHER_STORAGE_KEY,
+): VoucherLockoutState {
   const current = getVoucherLockoutState(storageKey);
   const now = Date.now();
 
@@ -177,7 +181,7 @@ export function clearVoucherLockout(storageKey = DEFAULT_VOUCHER_STORAGE_KEY): v
 export function validateVoucherCode(
   code: string,
   validCodes: string[] = ["STORMSALE2025", "DISCOUNT10", "WELCOME"],
-  storageKey = DEFAULT_VOUCHER_STORAGE_KEY
+  storageKey = DEFAULT_VOUCHER_STORAGE_KEY,
 ): { valid: boolean; error?: string; lockoutState: VoucherLockoutState } {
   const currentState = getVoucherLockoutState(storageKey);
 

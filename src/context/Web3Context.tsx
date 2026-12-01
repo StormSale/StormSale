@@ -40,7 +40,24 @@ import {
 import { recordReferralSale } from "../lib/referralTree";
 import type { TwoTierCommissionSplit } from "../types/referral";
 import { txQueueManager, type TxQueueStatusSummary } from "../lib/txQueue";
+import {
+  addBlockdagChain,
+  createSigner,
+  getInjectedProvider,
+  isBlockdagChain,
+  lookupPrimaryName,
+  truncateAddress,
+  type Eip1193Provider,
+  type EvmSigner,
+} from "../utils/web3";
 import { useTransactionAnnouncer } from "./TransactionAnnouncementContext";
+import {
+  authenticateWithSep10,
+  getActiveSep10Session,
+  clearSep10Session,
+  type Sep10AuthSession,
+  type Sep10AuthResult,
+} from "../lib/sep10Auth";
 
 export interface OptimisticAction {
   id: string;
@@ -189,9 +206,17 @@ export interface Web3ContextType {
   // Compatibility helpers for legacy form callers
   factoryContract: any;
   getCampaignContract: (address: string) => any;
-  provider: any;
-  signer: any;
+  provider: Eip1193Provider | null;
+  signer: EvmSigner | null;
+  evmChainId: string | null;
+  isBlockdagNetwork: boolean;
+  walletLabel: string;
+  addBlockdagNetwork: () => Promise<boolean>;
   switchToStellarNetwork: () => Promise<boolean>;
+
+  // Stellar SEP-0010 Challenge-Response Authentication (#112)
+  sep10Session: Sep10AuthSession | null;
+  authenticateSep10: (role?: string) => Promise<Sep10AuthResult>;
 }
 
 export const Web3Context = createContext<Web3ContextType | undefined>(undefined);
@@ -225,6 +250,10 @@ export function Web3Provider({
   const [connectorType, setConnectorType] = useState<WalletType | null>(null);
   const [ledgerBipPath, setLedgerBipPath] = useState<string>("44'/148'/0'");
   const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
+  const [evmProvider, setEvmProvider] = useState<Eip1193Provider | null>(null);
+  const [evmSigner, setEvmSigner] = useState<EvmSigner | null>(null);
+  const [evmChainId, setEvmChainId] = useState<string | null>(null);
+  const [walletLabel, setWalletLabel] = useState("");
 
   // Stellar SEP-0030 Multi-Sig State
   const [multiSigInfo, setMultiSigInfo] = useState<MultiSigAccountInfo | null>(null);
@@ -364,6 +393,28 @@ export function Web3Provider({
       }
     })();
   };
+
+  // Stellar SEP-0010 Authentication Session State (#112)
+  const [sep10Session, setSep10Session] = useState<Sep10AuthSession | null>(() =>
+    getActiveSep10Session(),
+  );
+
+  const authenticateSep10 = useCallback(
+    async (roleOverride?: string): Promise<Sep10AuthResult> => {
+      if (!userAddress) throw new Error("Wallet not connected");
+      const targetRole = roleOverride || userRole || "affiliate";
+      const isMock = connectorType === "mock";
+      const result = await authenticateWithSep10(userAddress, targetRole, isMock);
+      if (result.success && result.session) {
+        setSep10Session(result.session);
+        if (result.session.role) {
+          setUserRole(result.session.role);
+        }
+      }
+      return result;
+    },
+    [userAddress, userRole, connectorType],
+  );
 
   const openWalletModal = () => setIsWalletModalOpen(true);
   const closeWalletModal = () => setIsWalletModalOpen(false);
@@ -655,6 +706,8 @@ export function Web3Provider({
     setActiveMultiSigDescription(null);
     setOptimisticActions([]);
     txQueueManager.clear();
+    setSep10Session(null);
+    clearSep10Session();
     void purgeOnLogout();
   };
 
@@ -1203,6 +1256,49 @@ export function Web3Provider({
     return true;
   };
 
+  const bindEvmProvider = useCallback(async (provider: Eip1193Provider) => {
+    setEvmProvider(provider);
+    const chainId = await provider.request({ method: "eth_chainId" }).catch(() => null);
+    setEvmChainId(typeof chainId === "string" ? chainId : null);
+    const accounts = await provider.request({ method: "eth_accounts" }).catch(() => []);
+    const account = Array.isArray(accounts) && typeof accounts[0] === "string" ? accounts[0] : null;
+    setEvmSigner(account ? createSigner(provider, account) : null);
+    if (!account) return;
+    const name = await lookupPrimaryName(account, provider.request.bind(provider));
+    setWalletLabel(name ?? truncateAddress(account));
+  }, []);
+
+  useEffect(() => {
+    const provider = getInjectedProvider();
+    if (!provider) return;
+    void bindEvmProvider(provider);
+    const onChainChanged = () => {
+      void bindEvmProvider(provider);
+    };
+    const onAccountsChanged = () => {
+      void bindEvmProvider(provider);
+    };
+    provider.on?.("chainChanged", onChainChanged);
+    provider.on?.("accountsChanged", onAccountsChanged);
+    return () => {
+      provider.removeListener?.("chainChanged", onChainChanged);
+      provider.removeListener?.("accountsChanged", onAccountsChanged);
+    };
+  }, [bindEvmProvider]);
+
+  useEffect(() => {
+    if (!userAddress || userAddress.startsWith("0x")) return;
+    setWalletLabel(truncateAddress(userAddress));
+  }, [userAddress]);
+
+  const addBlockdagNetwork = useCallback(async () => {
+    const provider = evmProvider ?? getInjectedProvider();
+    if (!provider) return false;
+    const chainId = await addBlockdagChain(provider);
+    await bindEvmProvider(provider);
+    return isBlockdagChain(chainId);
+  }, [bindEvmProvider, evmProvider]);
+
   return (
     <Web3Context.Provider
       value={{
@@ -1249,8 +1345,12 @@ export function Web3Provider({
         isOptimisticActive,
         txQueueStatus,
         isTxQueueBusy,
-        provider: null,
-        signer: null,
+        provider: evmProvider,
+        signer: evmSigner,
+        evmChainId,
+        isBlockdagNetwork: isBlockdagChain(evmChainId),
+        walletLabel,
+        addBlockdagNetwork,
         switchToStellarNetwork,
         activeRpcEndpoint,
         rpcEndpoints,
@@ -1263,6 +1363,8 @@ export function Web3Provider({
         simulateRpcFailover,
         checkRpcHealth,
         addCustomRpcEndpoint,
+        sep10Session,
+        authenticateSep10,
       }}
     >
       {children}

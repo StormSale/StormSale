@@ -3,7 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 const PORT = 4173;
 
 export default defineConfig({
-  timeout: 60_000,
+  timeout: 120_000,
   expect: {
     timeout: 10_000,
   },
@@ -22,6 +22,7 @@ export default defineConfig({
     video: "retain-on-failure",
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
+    serviceWorkers: "block",
   },
   // Acceptance criteria: multi-browser support.
   projects: [

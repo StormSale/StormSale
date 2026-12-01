@@ -15,11 +15,13 @@ import {
   Network,
   LoaderCircle,
   CheckCircle2,
+  Building2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import logo from "../../assets/logo2.png";
 import { UserMenu } from "./UserMenu";
+import { useOrganization } from "../../context/OrganizationContext";
 import { verifyFreighterNetwork } from "../../lib/networkVerification";
 import {
   checkContractIntegrity,
@@ -71,7 +73,11 @@ export const Header = ({ onNavigate }: HeaderProps) => {
     connectorType,
     txQueueStatus,
     isTxQueueBusy,
+    isBlockdagNetwork,
+    walletLabel,
+    addBlockdagNetwork,
   } = useWeb3();
+  const { organization, currentRole } = useOrganization();
   const { isTelegram, user, platform } = useTelegram();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSwitchingNetwork, setIsSwitchingNetwork] = useState(false);
@@ -146,6 +152,29 @@ export const Header = ({ onNavigate }: HeaderProps) => {
   };
 
   const formatAddress = (address: string) => `${address.slice(0, 4)}...${address.slice(-4)}`;
+  const walletText =
+    walletLabel && walletLabel.includes(".")
+      ? walletLabel
+      : userAddress
+        ? formatAddress(userAddress)
+        : walletLabel;
+
+  const handleAddBlockdag = async () => {
+    setIsSwitchingNetwork(true);
+    setNetworkSwitchMessage(null);
+    try {
+      const added = await addBlockdagNetwork();
+      setNetworkSwitchMessage(
+        added
+          ? "BlockDAG network added. Status: Connected."
+          : "BlockDAG was not selected. Status: Wrong Network.",
+      );
+    } catch {
+      setNetworkSwitchMessage("Could not add the BlockDAG network in this wallet.");
+    } finally {
+      setIsSwitchingNetwork(false);
+    }
+  };
 
   const navLinks = [
     { label: "Home", href: "/" },
@@ -195,6 +224,22 @@ export const Header = ({ onNavigate }: HeaderProps) => {
         {/* Desktop Actions */}
         <div className="hidden sm:flex items-center space-x-3">
           <TerminologyGuideButton />
+          <button
+            type="button"
+            onClick={() => void handleAddBlockdag()}
+            disabled={isSwitchingNetwork}
+            aria-label="Add BlockDAG network"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white/70 px-2.5 text-xs font-semibold text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-200"
+          >
+            <Network className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>BlockDAG</span>
+            <span
+              role="status"
+              className={isBlockdagNetwork ? "text-emerald-600" : "text-amber-600"}
+            >
+              {isBlockdagNetwork ? "Connected" : "Wrong Network"}
+            </span>
+          </button>
           {isConnected && (
             <button
               type="button"
@@ -332,6 +377,31 @@ export const Header = ({ onNavigate }: HeaderProps) => {
 
           {isConnected ? (
             <div className="flex items-center space-x-2.5">
+              {/* Organization Switcher (#489) */}
+              <div
+                data-testid="organization-switcher"
+                className="hidden md:flex items-center space-x-2 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/70 text-xs font-semibold cursor-pointer shadow-sm hover:border-indigo-500/40 transition-colors"
+                title={`Active Enterprise Organization: ${organization?.name || "StormSale Enterprise"}`}
+              >
+                <Building2 className="w-3.5 h-3.5 text-indigo-500" />
+                <span
+                  className="font-bold text-zinc-800 dark:text-zinc-200 truncate max-w-[140px]"
+                  data-testid="org-switcher-name"
+                >
+                  {organization?.name || "Enterprise"}
+                </span>
+                <span
+                  className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 uppercase"
+                  data-testid="org-switcher-role"
+                >
+                  {currentRole === "CAMPAIGN_MANAGER"
+                    ? "Campaign Manager"
+                    : currentRole === "ADMIN"
+                      ? "Admin"
+                      : currentRole || "Member"}
+                </span>
+              </div>
+
               <UserMenu onNavigate={onNavigate} />
 
               {isMultiSigAccount && (
@@ -484,7 +554,7 @@ export const Header = ({ onNavigate }: HeaderProps) => {
                   <div>
                     <div className="text-[11px] font-bold text-zinc-400">CONNECTED WALLET</div>
                     <div className="text-xs font-mono font-bold text-zinc-900 dark:text-white">
-                      {userAddress && formatAddress(userAddress)}
+                      {walletText}
                     </div>
                   </div>
                 </div>

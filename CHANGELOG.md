@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.4.2](https://github.com/StormSale/StormSale/compare/v1.4.1...v1.4.2) (2026-11-26)
+
+
+### Bug Fixes
+
+* **e2e:** repair wallet journey tests ([d12cda5](https://github.com/StormSale/StormSale/commit/d12cda5edce1e81c8b418a09f58c2220eb75415c))
+* resolve build errors and test failures ([57c4c61](https://github.com/StormSale/StormSale/commit/57c4c61a39d9c50067cd7cfe5175d2b82b633962))
+
+## [1.4.1](https://github.com/StormSale/StormSale/compare/v1.4.0...v1.4.1) (2026-11-25)
+
+
+### Bug Fixes
+
+* use current Stellar SDK signature APIs ([5b99e96](https://github.com/StormSale/StormSale/commit/5b99e9687d9b5f924a1c0a6aaba541e1aba1cace))
+
+# [1.4.0](https://github.com/StormSale/StormSale/compare/v1.3.0...v1.4.0) (2026-11-22)
+
+
+### Features
+
+* test(b2c): affiliate instant commission claim and micro-payout test suite ([#449](https://github.com/StormSale/StormSale/issues/449)) ([cb73577](https://github.com/StormSale/StormSale/commit/cb7357702f2c3b725ab6a6589164d036550f37f7))
+
 # [1.3.0](https://github.com/StormSale/StormSale/compare/v1.2.0...v1.3.0) (2026-11-21)
 
 

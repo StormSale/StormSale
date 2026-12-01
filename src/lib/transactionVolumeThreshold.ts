@@ -24,7 +24,7 @@ export interface VolumeAnomalyCheckResult {
  */
 export function evaluateTransactionVolume(
   amount: number,
-  baselineVolume?: number
+  baselineVolume?: number,
 ): VolumeAnomalyCheckResult {
   const isAbsolute = amount > ABSOLUTE_VOLUME_THRESHOLD_XLM;
   const hasBaseline = typeof baselineVolume === "number" && baselineVolume > 0;
@@ -64,7 +64,8 @@ export function evaluateTransactionVolume(
   };
 }
 
-export type TransactionGuardStatus = "idle" | "evaluating" | "warning_required" | "confirmed" | "cancelled";
+export type TransactionGuardStatus =
+  "idle" | "evaluating" | "warning_required" | "confirmed" | "cancelled";
 
 export class TransactionVolumeGuard {
   private status: TransactionGuardStatus = "idle";
@@ -72,7 +73,10 @@ export class TransactionVolumeGuard {
   private pendingBaseline?: number;
   private isCheckboxConfirmed: boolean = false;
 
-  public initiate(amount: number, baselineVolume?: number): { requiresWarning: boolean; evaluation: VolumeAnomalyCheckResult } {
+  public initiate(
+    amount: number,
+    baselineVolume?: number,
+  ): { requiresWarning: boolean; evaluation: VolumeAnomalyCheckResult } {
     this.pendingAmount = amount;
     this.pendingBaseline = baselineVolume;
     this.isCheckboxConfirmed = false;

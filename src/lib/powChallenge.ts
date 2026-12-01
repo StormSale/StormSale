@@ -93,7 +93,7 @@ export function sha256Sync(ascii: string): string {
   words[words[lengthProperty]] = (asciiBitLength / maxWord) | 0;
   words[words[lengthProperty]] = asciiBitLength | 0;
 
-  for (j = 0; j < words[lengthProperty]; ) {
+  for (j = 0; j < words[lengthProperty];) {
     const w = words.slice(j, (j += 16));
     const oldHash = hash.slice(0);
 
@@ -108,9 +108,16 @@ export function sha256Sync(ascii: string): string {
                 w[i - 16]) |
               0);
 
-      const s1 = rightRotate(oldHash[0], 2) ^ rightRotate(oldHash[0], 13) ^ rightRotate(oldHash[0], 22);
+      const s1 =
+        rightRotate(oldHash[0], 2) ^ rightRotate(oldHash[0], 13) ^ rightRotate(oldHash[0], 22);
       const ch = (oldHash[0] & oldHash[1]) ^ (~oldHash[0] & oldHash[2]);
-      const temp1 = (oldHash[7] + (rightRotate(oldHash[4], 6) ^ rightRotate(oldHash[4], 11) ^ rightRotate(oldHash[4], 25)) + ((oldHash[4] & oldHash[5]) ^ (~oldHash[4] & oldHash[6])) + k[i] + s0) | 0;
+      const temp1 =
+        (oldHash[7] +
+          (rightRotate(oldHash[4], 6) ^ rightRotate(oldHash[4], 11) ^ rightRotate(oldHash[4], 25)) +
+          ((oldHash[4] & oldHash[5]) ^ (~oldHash[4] & oldHash[6])) +
+          k[i] +
+          s0) |
+        0;
       const temp2 = (s1 + ch) | 0;
 
       oldHash[7] = oldHash[6];
@@ -141,11 +148,13 @@ export function sha256Sync(ascii: string): string {
 /**
  * Creates a new PoW challenge with a 15-second default validity window.
  */
-export function createPoWChallenge(options: {
-  difficulty?: number;
-  timeoutMs?: number;
-  prefix?: string;
-} = {}): PoWChallenge {
+export function createPoWChallenge(
+  options: {
+    difficulty?: number;
+    timeoutMs?: number;
+    prefix?: string;
+  } = {},
+): PoWChallenge {
   const difficulty = options.difficulty ?? 3;
   const timeoutMs = options.timeoutMs ?? 15000;
   const now = Date.now();
@@ -172,7 +181,7 @@ export function createPoWChallenge(options: {
  */
 export function verifyPoWProof(
   challenge: PoWChallenge,
-  proof: { nonce: number; hash: string; challengeId?: string }
+  proof: { nonce: number; hash: string; challengeId?: string },
 ): PoWVerificationResult {
   if (proof.challengeId && proof.challengeId !== challenge.id) {
     return { valid: false, reason: "Challenge ID mismatch" };
@@ -189,7 +198,10 @@ export function verifyPoWProof(
 
   const targetPrefix = "0".repeat(challenge.difficulty);
   if (!proof.hash.startsWith(targetPrefix)) {
-    return { valid: false, reason: `Hash does not meet difficulty requirement (${challenge.difficulty} zeroes)` };
+    return {
+      valid: false,
+      reason: `Hash does not meet difficulty requirement (${challenge.difficulty} zeroes)`,
+    };
   }
 
   return { valid: true };
@@ -200,7 +212,7 @@ export function verifyPoWProof(
  */
 export function solvePoWChallenge(
   challenge: PoWChallenge,
-  options: { maxIterations?: number; signal?: AbortSignal } = {}
+  options: { maxIterations?: number; signal?: AbortSignal } = {},
 ): Promise<PoWProof> {
   return new Promise((resolve, reject) => {
     const startTime = Date.now();
@@ -295,7 +307,7 @@ self.onmessage = function(e) {
  */
 export function solvePoWChallengeInWorker(
   challenge: PoWChallenge,
-  options: { timeoutMs?: number; signal?: AbortSignal } = {}
+  options: { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<PoWProof> {
   const timeoutMs = options.timeoutMs ?? challenge.timeoutMs;
 
@@ -346,7 +358,11 @@ export function solvePoWChallengeInWorker(
         });
     };
 
-    if (typeof Worker === "undefined" || typeof Blob === "undefined" || typeof URL === "undefined") {
+    if (
+      typeof Worker === "undefined" ||
+      typeof Blob === "undefined" ||
+      typeof URL === "undefined"
+    ) {
       runFallback();
       return;
     }

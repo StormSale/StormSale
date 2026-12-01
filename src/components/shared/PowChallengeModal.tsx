@@ -131,7 +131,10 @@ export const PowChallengeModal: React.FC<PowChallengeModalProps> = ({
               <ShieldCheck className="w-6 h-6" />
             </div>
             <div>
-              <h3 id="pow-modal-title" className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+              <h3
+                id="pow-modal-title"
+                className="text-lg font-bold text-zinc-900 dark:text-zinc-100"
+              >
                 Security Verification
               </h3>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
@@ -209,9 +212,7 @@ export const PowChallengeModal: React.FC<PowChallengeModalProps> = ({
                   <h4 className="text-base font-semibold text-rose-600 dark:text-rose-400">
                     Verification Error
                   </h4>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                    {errorMessage}
-                  </p>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">{errorMessage}</p>
                 </div>
                 <button
                   type="button"

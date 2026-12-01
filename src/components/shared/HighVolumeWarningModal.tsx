@@ -55,7 +55,10 @@ export const HighVolumeWarningModal: React.FC<HighVolumeWarningModalProps> = ({
               <ShieldAlert className="w-6 h-6" />
             </div>
             <div>
-              <h3 id="volume-warning-title" className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+              <h3
+                id="volume-warning-title"
+                className="text-lg font-bold text-zinc-900 dark:text-zinc-100"
+              >
                 High-Value Transaction Warning
               </h3>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
@@ -95,7 +98,9 @@ export const HighVolumeWarningModal: React.FC<HighVolumeWarningModalProps> = ({
             )}
             <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
               <span>Threshold Standard:</span>
-              <span className="text-zinc-900 dark:text-zinc-100 font-mono">50,000 XLM or 10x baseline</span>
+              <span className="text-zinc-900 dark:text-zinc-100 font-mono">
+                50,000 XLM or 10x baseline
+              </span>
             </div>
           </div>
 

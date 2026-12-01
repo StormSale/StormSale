@@ -148,7 +148,9 @@ describe("Issue #479: Rapid coupon enumeration and brute-force lockout tests", (
 
       expect(input.disabled).toBe(true);
       expect(button.disabled).toBe(true);
-      expect(screen.getByRole("alert").textContent).toContain("Input locked after 5 failed attempts");
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Input locked after 5 failed attempts",
+      );
     });
 
     it("increments error and disables field interactively after 5 UI submissions", () => {
@@ -156,7 +158,7 @@ describe("Issue #479: Rapid coupon enumeration and brute-force lockout tests", (
         React.createElement(VoucherInput, {
           storageKey: TEST_STORAGE_KEY,
           validCodes: ["VALID123"],
-        })
+        }),
       );
 
       const input = screen.getByLabelText("Voucher Code Input") as HTMLInputElement;
@@ -171,7 +173,9 @@ describe("Issue #479: Rapid coupon enumeration and brute-force lockout tests", (
       // Now the input should be locked and disabled
       expect(input.disabled).toBe(true);
       expect(button.disabled).toBe(true);
-      expect(screen.getByText(/Brute-force protection: Input locked after 5 failed attempts/i)).toBeTruthy();
+      expect(
+        screen.getByText(/Brute-force protection: Input locked after 5 failed attempts/i),
+      ).toBeTruthy();
     });
   });
 });
