@@ -2,17 +2,22 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import { BrandedCampaignView } from "../components/shared/BrandedCampaignView";
+import type { AdvertiserBrandConfig } from "../lib/branding";
 
 describe("B2C Social Share Card Preview & Web Share API Integration Suite", () => {
-  const mockBrandConfig = {
+  const mockBrandConfig: AdvertiserBrandConfig = {
+    subdomain: "genesis",
     brandName: "StormSale Genesis",
+    tagline: "15% Commission on Sales",
     logoUrl: "https://example.com/logo.png",
     bannerUrl: "https://images.unsplash.com/photo-1639762681485-074b7f938ba0",
     primaryColor: "#2ea6ff",
-    accentColor: "#10b981",
-    welcomeMessage: "Join the decentralized affiliate revolution!",
-    rewardRateText: "15% Commission on Sales",
-    campaignTitle: "StormSale Genesis Community Booster",
+    secondaryColor: "#10b981",
+    heroHeadline: "StormSale Genesis Community Booster",
+    heroSubtitle: "Join the decentralized affiliate revolution!",
+    ctaText: "Start Earning",
+    contactEmail: "partners@genesis.example.com",
+    updatedAt: 1_764_000_000_000,
   };
 
   const mockReferralUrl = "https://stormsale.xyz/r/gen-123?ref=GUSERABC123";
@@ -27,27 +32,27 @@ describe("B2C Social Share Card Preview & Web Share API Integration Suite", () =
 
   describe("1. Formatted Intent URLs & Referral Encoding", () => {
     it("generates correct Twitter/X share intent URL with encoded referral link", () => {
-      const text = encodeURIComponent(`Join ${mockBrandConfig.campaignTitle} and earn ${mockBrandConfig.rewardRateText}!`);
+      const text = encodeURIComponent(`Join ${mockBrandConfig.heroHeadline} and earn ${mockBrandConfig.tagline}!`);
       const url = encodeURIComponent(mockReferralUrl);
       const twitterIntent = `https://twitter.com/intent/tweet?text=${text}&url=${url}`;
 
       expect(twitterIntent).toContain("https://twitter.com/intent/tweet?");
       expect(twitterIntent).toContain(encodeURIComponent(mockReferralUrl));
-      expect(twitterIntent).toContain(encodeURIComponent(mockBrandConfig.campaignTitle));
+      expect(twitterIntent).toContain(encodeURIComponent(mockBrandConfig.heroHeadline));
     });
 
     it("generates correct Telegram share intent URL with encoded referral link", () => {
-      const text = encodeURIComponent(`Check out ${mockBrandConfig.campaignTitle}! Reward: ${mockBrandConfig.rewardRateText}`);
+      const text = encodeURIComponent(`Check out ${mockBrandConfig.heroHeadline}! Reward: ${mockBrandConfig.tagline}`);
       const url = encodeURIComponent(mockReferralUrl);
       const telegramIntent = `https://t.me/share/url?url=${url}&text=${text}`;
 
       expect(telegramIntent).toContain("https://t.me/share/url?");
       expect(telegramIntent).toContain(`url=${encodeURIComponent(mockReferralUrl)}`);
-      expect(telegramIntent).toContain(encodeURIComponent(mockBrandConfig.campaignTitle));
+      expect(telegramIntent).toContain(encodeURIComponent(mockBrandConfig.heroHeadline));
     });
 
     it("generates correct WhatsApp share intent URL with encoded referral link", () => {
-      const text = encodeURIComponent(`Join ${mockBrandConfig.campaignTitle} (${mockBrandConfig.rewardRateText}): ${mockReferralUrl}`);
+      const text = encodeURIComponent(`Join ${mockBrandConfig.heroHeadline} (${mockBrandConfig.tagline}): ${mockReferralUrl}`);
       const whatsappIntent = `https://api.whatsapp.com/send?text=${text}`;
 
       expect(whatsappIntent).toContain("https://api.whatsapp.com/send?text=");
@@ -65,8 +70,8 @@ describe("B2C Social Share Card Preview & Web Share API Integration Suite", () =
       });
 
       const shareData = {
-        title: mockBrandConfig.campaignTitle,
-        text: mockBrandConfig.welcomeMessage,
+        title: mockBrandConfig.heroHeadline,
+        text: mockBrandConfig.heroSubtitle,
         url: mockReferralUrl,
       };
 
@@ -103,7 +108,7 @@ describe("B2C Social Share Card Preview & Web Share API Integration Suite", () =
 
   describe("3. Preview Card Dynamic Display", () => {
     it("renders dynamic campaign title, reward rate, and banner correctly", async () => {
-      render(
+      const { container } = render(
         React.createElement(BrandedCampaignView, {
           brandConfig: mockBrandConfig,
           onClose: () => {},
@@ -111,12 +116,13 @@ describe("B2C Social Share Card Preview & Web Share API Integration Suite", () =
         })
       );
 
-      expect(screen.getByText(mockBrandConfig.campaignTitle)).toBeDefined();
-      expect(screen.getByText(mockBrandConfig.rewardRateText)).toBeDefined();
-      expect(screen.getByText(mockBrandConfig.welcomeMessage)).toBeDefined();
+      expect(screen.getByText(mockBrandConfig.heroHeadline)).toBeDefined();
+      expect(screen.getByText(mockBrandConfig.tagline)).toBeDefined();
+      expect(screen.getByText(mockBrandConfig.heroSubtitle)).toBeDefined();
 
-      const images = screen.getAllByRole("img");
-      expect(images.length).toBeGreaterThan(0);
+      const logo = screen.getByRole("img", { name: mockBrandConfig.brandName });
+      expect(logo.getAttribute("src")).toBe(mockBrandConfig.logoUrl);
+      expect(container.innerHTML).toContain(mockBrandConfig.bannerUrl);
     });
   });
 });
