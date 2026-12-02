@@ -1,0 +1,574 @@
+import type { Dispatch, SetStateAction } from "react";
+import {
+  approveTokenAllowance as approveTokenAllowanceCall,
+  createCampaignContractCall,
+  logSaleContractCall,
+  claimPayoutContractCall,
+  refundCampaignEscrowContractCall,
+  type WalletType,
+} from "../../../lib/stellar";
+import { topUpCampaignEscrowContractCall } from "../../../lib/escrowTopUp";
+import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../../../config/stellar";
+import type { SupportedEscrowAssetCode } from "../../../config/stellar";
+import { dispatchWebhookEvent } from "../../../lib/webhookEngine";
+import { assertNotSanctioned } from "../../../lib/sanctions";
+import type { ClaimableCampaignItem } from "../../../lib/batchClaim";
+import type { SplitPlan } from "../../../lib/commissionSplit";
+import type { AutoSwapConfig } from "../../../lib/sorobanDex";
+import { isAffiliatePaused } from "../../../lib/fraudRiskEngine";
+import { recordReferralSale } from "../../../lib/referralTree";
+import type { TransactionAnnouncementAmount } from "./types";
+
+interface UseSorobanOperationsParams {
+  userAddress: string | null;
+  connectorType: WalletType | null;
+  xlmBalance: string;
+  assetBalances: Record<SupportedEscrowAssetCode, string>;
+  tokenAllowance: number;
+  setXlmBalance: Dispatch<SetStateAction<string>>;
+  setAssetBalances: Dispatch<SetStateAction<Record<SupportedEscrowAssetCode, string>>>;
+  setTokenAllowance: Dispatch<SetStateAction<number>>;
+  refreshBalance: (address: string, overrideConnector?: WalletType) => Promise<void>;
+  refreshTokenAllowance: (
+    spender?: string,
+    assetCode?: SupportedEscrowAssetCode,
+    ownerAddress?: string,
+  ) => Promise<number>;
+  executeWithOptimismAndQueue: <T>(
+    actionType: string,
+    description: string,
+    optimisticMutator: () => {
+      previousSnapshot: {
+        xlmBalance: string;
+        assetBalances: Record<SupportedEscrowAssetCode, string>;
+        tokenAllowance: number;
+      };
+    },
+    operation: (sequence: string) => Promise<T>,
+    amount?: TransactionAnnouncementAmount<T>,
+  ) => Promise<T>;
+}
+
+const isWalletExtensionConnector = (
+  connector: WalletType | null,
+): connector is "freighter" | "albedo" | "xbull" =>
+  connector === "freighter" || connector === "albedo" || connector === "xbull";
+
+export function useSorobanOperations({
+  userAddress,
+  connectorType,
+  xlmBalance,
+  assetBalances,
+  tokenAllowance,
+  setXlmBalance,
+  setAssetBalances,
+  setTokenAllowance,
+  refreshBalance,
+  refreshTokenAllowance,
+  executeWithOptimismAndQueue,
+}: UseSorobanOperationsParams) {
+  const createCampaignOnChain = (
+    name: string,
+    budgetAmount: number,
+    commissionRatePercent: number,
+    clearingPeriodSecs: number,
+    assetCode: SupportedEscrowAssetCode = "XLM",
+  ) => {
+    if (!userAddress) throw new Error("Wallet not connected");
+
+    return executeWithOptimismAndQueue(
+      "create_campaign",
+      `Create campaign "${name}" (${budgetAmount} ${assetCode})`,
+      () => {
+        const snapshot = {
+          xlmBalance,
+          assetBalances: { ...assetBalances },
+          tokenAllowance,
+        };
+        if (assetCode === "XLM") {
+          const current = parseFloat(xlmBalance) || 0;
+          setXlmBalance(Math.max(0, current - budgetAmount).toFixed(2));
+        } else {
+          const current = parseFloat(assetBalances[assetCode]) || 0;
+          setAssetBalances((prev) => ({
+            ...prev,
+            [assetCode]: Math.max(0, current - budgetAmount).toFixed(2),
+          }));
+        }
+        setTokenAllowance((prev) => Math.max(0, prev - budgetAmount));
+        return { previousSnapshot: snapshot };
+      },
+      async () => {
+        await assertNotSanctioned(userAddress, "create-campaign");
+        console.log(
+          `[Soroban] Creating campaign "${name}": Budget=${budgetAmount} ${assetCode}, Rate=${commissionRatePercent}%, Clearing=${clearingPeriodSecs}s`,
+        );
+
+        if (assetCode !== "XLM" && isWalletExtensionConnector(connectorType)) {
+          const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode];
+          if (assetConfig) {
+            console.log(
+              `[Soroban SAC] Authorizing ${budgetAmount} ${assetCode} allowance on SAC contract ${assetConfig.contractAddress} for escrow ${STELLAR_CONFIG.contractId}`,
+            );
+            await approveTokenAllowanceCall(
+              userAddress,
+              assetConfig.contractAddress,
+              STELLAR_CONFIG.contractId,
+              budgetAmount,
+              connectorType,
+              assetConfig.decimals,
+            );
+          }
+        }
+
+        if (isWalletExtensionConnector(connectorType)) {
+          const res = await createCampaignContractCall(
+            userAddress,
+            commissionRatePercent,
+            clearingPeriodSecs,
+            budgetAmount,
+            connectorType,
+            assetCode,
+          );
+          if (res.success) {
+            void dispatchWebhookEvent("campaign.created", {
+              id: `campaign_${res.campaignId}`,
+              event: "campaign.created",
+              created_at: new Date().toISOString(),
+              campaign_id: res.campaignId,
+              campaign_name: name,
+              advertiser_address: userAddress,
+              budget: budgetAmount,
+              currency: assetCode || "XLM",
+              commission_rate_percent: commissionRatePercent,
+              clearing_period_seconds: clearingPeriodSecs,
+              tx_hash: res.txHash,
+              status: "created",
+            });
+          }
+          setTimeout(() => {
+            refreshBalance(userAddress);
+            refreshTokenAllowance(undefined, assetCode);
+          }, 1000);
+          return res;
+        }
+
+        const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
+        const newCampaignId = Math.floor(Math.random() * 9000) + 1000;
+        if (typeof window !== "undefined" && window.localStorage) {
+          const stored = window.localStorage.getItem(
+            `mock_allowance_${userAddress}_${STELLAR_CONFIG.contractId}`,
+          );
+          if (stored) {
+            const updated = Math.max(0, parseFloat(stored) - budgetAmount);
+            window.localStorage.setItem(
+              `mock_allowance_${userAddress}_${STELLAR_CONFIG.contractId}`,
+              updated.toString(),
+            );
+          }
+        }
+        return {
+          success: true,
+          campaignId: newCampaignId,
+          txHash: mockTxHash,
+          asset: assetCode,
+        };
+      },
+      `${budgetAmount} ${assetCode}`,
+    );
+  };
+
+  const logSaleOnChain = async (
+    campaignId: number,
+    affiliateAddress: string,
+    amountXlm: number,
+    recruiterAddress?: string,
+    commissionRatePercent?: number,
+  ) => {
+    if (!userAddress) throw new Error("Wallet not connected");
+
+    return executeWithOptimismAndQueue(
+      "log_sale",
+      `Log sale for Campaign #${campaignId}: Affiliate=${affiliateAddress}, Amount=${amountXlm} XLM`,
+      () => ({
+        previousSnapshot: {
+          xlmBalance,
+          assetBalances: { ...assetBalances },
+          tokenAllowance,
+        },
+      }),
+      async () => {
+        console.log(
+          `[Soroban] Logging sale for Campaign #${campaignId}: Affiliate=${affiliateAddress}, Amount=${amountXlm} XLM`,
+        );
+
+        if (isWalletExtensionConnector(connectorType)) {
+          const res = await logSaleContractCall(
+            userAddress,
+            campaignId,
+            affiliateAddress,
+            amountXlm,
+            connectorType,
+            recruiterAddress,
+            commissionRatePercent,
+          );
+          if (!res.success) {
+            return res;
+          }
+
+          const split = recordReferralSale({
+            campaignId,
+            saleAmountXlm: amountXlm,
+            sellingAffiliateAddress: affiliateAddress,
+            totalCommissionRatePercent: commissionRatePercent ?? 10.0,
+            txHash: res.txHash,
+          });
+
+          void dispatchWebhookEvent("conversion.confirmed", {
+            id: `sale_${res.txHash}`,
+            event: "conversion.confirmed",
+            created_at: new Date().toISOString(),
+            campaign_id: campaignId,
+            affiliate_address: affiliateAddress,
+            sale_amount_xlm: amountXlm,
+            commission_earned_xlm: split.sellingAffiliateCommissionXlm,
+            recruiter_address: split.recruiterAddress,
+            recruiter_override_xlm: split.recruiterOverrideCommissionXlm,
+            tx_hash: res.txHash,
+          });
+
+          return { ...res, split };
+        }
+
+        const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
+        const split = recordReferralSale({
+          campaignId,
+          saleAmountXlm: amountXlm,
+          sellingAffiliateAddress: affiliateAddress,
+          totalCommissionRatePercent: commissionRatePercent ?? 10.0,
+          txHash: mockTxHash,
+        });
+        void dispatchWebhookEvent("conversion.confirmed", {
+          id: `sale_${mockTxHash}`,
+          event: "conversion.confirmed",
+          created_at: new Date().toISOString(),
+          campaign_id: campaignId,
+          affiliate_address: affiliateAddress,
+          sale_amount_xlm: amountXlm,
+          commission_earned_xlm: split.sellingAffiliateCommissionXlm,
+          recruiter_address: split.recruiterAddress,
+          recruiter_override_xlm: split.recruiterOverrideCommissionXlm,
+          tx_hash: mockTxHash,
+        });
+        return {
+          success: true,
+          txHash: mockTxHash,
+          split,
+        };
+      },
+      `${amountXlm} XLM`,
+    );
+  };
+
+  const claimPayoutOnChain = async (
+    campaignId: number,
+    assetCode?: SupportedEscrowAssetCode,
+    payoutAmount?: number,
+  ) => {
+    if (!userAddress) throw new Error("Wallet not connected");
+    if (isAffiliatePaused(userAddress)) {
+      throw new Error(
+        `Payout claim rejected: Affiliate address ${userAddress} is paused due to fraud risk review.`,
+      );
+    }
+    if (typeof window !== "undefined" && window.__SIMULATE_LOW_GAS__) {
+      throw new Error(
+        "Transaction failed: tx_insufficient_fee (Insufficient gas / resource fee for Soroban contract invocation)",
+      );
+    }
+    await assertNotSanctioned(userAddress, "claim-payout");
+
+    return executeWithOptimismAndQueue(
+      "claim_payout",
+      `Claim payout for Campaign #${campaignId}${assetCode ? ` in ${assetCode}` : ""}`,
+      () => ({
+        previousSnapshot: {
+          xlmBalance,
+          assetBalances: { ...assetBalances },
+          tokenAllowance,
+        },
+      }),
+      async () => {
+        console.log(
+          `[Soroban] Claiming payout for Campaign #${campaignId}${assetCode ? ` in ${assetCode}` : ""} by ${userAddress}`,
+        );
+
+        if (isWalletExtensionConnector(connectorType)) {
+          const res = await claimPayoutContractCall(
+            userAddress,
+            campaignId,
+            connectorType,
+            assetCode,
+          );
+          if (res.success) {
+            void dispatchWebhookEvent("payout.created", {
+              id: `payout_${res.txHash}`,
+              event: "payout.created",
+              created_at: new Date().toISOString(),
+              payout_id: res.txHash,
+              campaign_id: campaignId,
+              affiliate_address: userAddress,
+              currency: (res.asset as string) || (assetCode as string) || "XLM",
+              tx_hash: res.txHash,
+              status: "claimed",
+            });
+          }
+          setTimeout(() => refreshBalance(userAddress), 1000);
+          return res;
+        }
+
+        const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
+        if (connectorType === "mock") {
+          try {
+            const { fetchAffiliateMaturedClaims } = await import("../../../lib/batchClaim");
+            const camps = await fetchAffiliateMaturedClaims(userAddress);
+            const targetCamp = camps.find((c) => c.campaignId === campaignId);
+            if (targetCamp?.claimableXlm) {
+              setXlmBalance((prev) =>
+                (parseFloat(prev || "0") + targetCamp.claimableXlm).toFixed(2),
+              );
+            }
+          } catch (err) {
+            console.warn("Could not update mock claim balance:", err);
+          }
+        }
+        return {
+          success: true,
+          txHash: mockTxHash,
+          ...(assetCode ? { asset: assetCode } : {}),
+        };
+      },
+      (result) => {
+        const receipt = (result && typeof result === "object" ? result : {}) as {
+          asset?: unknown;
+          claimedAmount?: unknown;
+          amount?: unknown;
+        };
+        const receiptAmount = receipt.claimedAmount ?? receipt.amount;
+        const quantity =
+          payoutAmount ?? (typeof receiptAmount === "number" ? receiptAmount : undefined);
+        const resolvedAsset =
+          (typeof receipt.asset === "string" ? receipt.asset : "") || assetCode || "XLM";
+
+        return quantity !== undefined ? `${quantity} ${resolvedAsset}` : undefined;
+      },
+    );
+  };
+
+  const refundCampaignEscrow = async (campaignId: number) => {
+    if (!userAddress) throw new Error("Wallet not connected");
+
+    return executeWithOptimismAndQueue(
+      "refund_escrow",
+      `Refund unused escrow for Campaign #${campaignId}`,
+      () => ({
+        previousSnapshot: {
+          xlmBalance,
+          assetBalances: { ...assetBalances },
+          tokenAllowance,
+        },
+      }),
+      async () => {
+        console.log(
+          `[Soroban] Refunding unused escrow for Campaign #${campaignId} by ${userAddress}`,
+        );
+
+        if (isWalletExtensionConnector(connectorType)) {
+          const res = await refundCampaignEscrowContractCall(
+            userAddress,
+            campaignId,
+            connectorType,
+          );
+          setTimeout(() => refreshBalance(userAddress), 1000);
+          return res;
+        }
+
+        const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
+        return {
+          success: true,
+          txHash: mockTxHash,
+        };
+      },
+    );
+  };
+
+  const topUpCampaignEscrow = async (
+    campaignId: number,
+    amount: number,
+    assetCode: SupportedEscrowAssetCode = "XLM",
+  ) => {
+    if (!userAddress) throw new Error("Wallet not connected");
+
+    return executeWithOptimismAndQueue(
+      "topup_escrow",
+      `Top up escrow for Campaign #${campaignId} with ${amount} ${assetCode}`,
+      () => {
+        const snapshot = {
+          xlmBalance,
+          assetBalances: { ...assetBalances },
+          tokenAllowance,
+        };
+        if (assetCode === "XLM") {
+          const current = parseFloat(xlmBalance) || 0;
+          setXlmBalance(Math.max(0, current - amount).toFixed(2));
+        } else {
+          const current = parseFloat(assetBalances[assetCode]) || 0;
+          setAssetBalances((prev) => ({
+            ...prev,
+            [assetCode]: Math.max(0, current - amount).toFixed(2),
+          }));
+        }
+        setTokenAllowance((prev) => Math.max(0, prev - amount));
+        return { previousSnapshot: snapshot };
+      },
+      async () => {
+        console.log(
+          `[Soroban] Topping up escrow for Campaign #${campaignId} by ${userAddress} with ${amount} ${assetCode}`,
+        );
+
+        if (isWalletExtensionConnector(connectorType)) {
+          const res = await topUpCampaignEscrowContractCall(
+            userAddress,
+            campaignId,
+            amount,
+            connectorType,
+            assetCode,
+          );
+          setTimeout(() => {
+            refreshBalance(userAddress);
+            refreshTokenAllowance(undefined, assetCode);
+          }, 1000);
+          return res;
+        }
+
+        if (connectorType !== "mock") {
+          throw new Error(`Escrow top-up is not supported for ${connectorType} wallets.`);
+        }
+        const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
+        if (typeof window !== "undefined" && window.localStorage) {
+          const stored = window.localStorage.getItem(
+            `mock_allowance_${userAddress}_${STELLAR_CONFIG.contractId}`,
+          );
+          if (stored) {
+            const updated = Math.max(0, parseFloat(stored) - amount);
+            window.localStorage.setItem(
+              `mock_allowance_${userAddress}_${STELLAR_CONFIG.contractId}`,
+              updated.toString(),
+            );
+          }
+        }
+        return {
+          success: true,
+          txHash: mockTxHash,
+          toppedUpAmount: amount,
+        };
+      },
+      `${amount} ${assetCode}`,
+    );
+  };
+
+  const batchClaimPayoutsOnChain = async (
+    campaigns: ClaimableCampaignItem[],
+    splitPlan?: SplitPlan | null,
+    autoSwap?: AutoSwapConfig | null,
+  ) => {
+    if (!userAddress) throw new Error("Wallet not connected");
+    if (isAffiliatePaused(userAddress)) {
+      throw new Error(
+        `Payout claim rejected: Affiliate address ${userAddress} is paused due to fraud risk review.`,
+      );
+    }
+    if (typeof window !== "undefined" && window.__SIMULATE_LOW_GAS__) {
+      throw new Error(
+        "Transaction failed: tx_insufficient_fee (Insufficient gas / resource fee for Soroban contract invocation)",
+      );
+    }
+    await assertNotSanctioned(userAddress, "batch-claim-payout");
+    const { executeBatchCommissionClaim } = await import("../../../lib/batchClaim");
+    const res = await executeBatchCommissionClaim(
+      userAddress,
+      campaigns,
+      connectorType || "freighter",
+      splitPlan,
+      autoSwap,
+    );
+    if (connectorType === "mock") {
+      setXlmBalance((prev) => (parseFloat(prev || "0") + res.totalClaimedXlm).toFixed(2));
+    } else {
+      setTimeout(() => refreshBalance(userAddress), 1000);
+    }
+    return res;
+  };
+
+  const factoryContract = {
+    createCampaign: async (rate: string, period: string) => {
+      const res = await createCampaignOnChain(
+        "Campaign",
+        1000,
+        parseFloat(rate) || 10,
+        parseInt(period) || 604800,
+        "XLM",
+      );
+      return {
+        wait: async () => res,
+      };
+    },
+    joinCampaign: async (campaignAddr: string) => {
+      console.log(`[Soroban] Joined campaign: ${campaignAddr}`);
+      return {
+        wait: async () => ({ success: true }),
+      };
+    },
+  };
+
+  const getCampaignContract = (address: string) => ({
+    logEncryptedSale: async (
+      affiliate: string,
+      amount: string,
+      _payload: unknown,
+      _advKey: unknown,
+      _affKey: unknown,
+      commissionRate?: number,
+    ) => {
+      const parsedId = parseInt(address, 10);
+      const campaignId = Number.isFinite(parsedId) && parsedId > 0 ? parsedId : 1;
+      const res = await logSaleOnChain(
+        campaignId,
+        affiliate,
+        parseFloat(amount) || 0,
+        undefined,
+        commissionRate,
+      );
+      return {
+        wait: async () => res,
+      };
+    },
+    grantAuditAccess: async (saleId: string, auditor: string, _key: unknown) => {
+      console.log(`[Soroban] Granted audit access for sale ${saleId} to ${auditor}`);
+      return {
+        wait: async () => ({ success: true }),
+      };
+    },
+  });
+
+  return {
+    createCampaignOnChain,
+    logSaleOnChain,
+    claimPayoutOnChain,
+    refundCampaignEscrow,
+    topUpCampaignEscrow,
+    batchClaimPayoutsOnChain,
+    factoryContract,
+    getCampaignContract,
+  };
+}
