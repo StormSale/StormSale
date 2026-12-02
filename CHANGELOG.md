@@ -1,5 +1,12 @@
 # Changelog
 
+# [1.6.0](https://github.com/StormSale/StormSale/compare/v1.5.2...v1.6.0) (2026-12-02)
+
+
+### Features
+
+* **onboarding:** streamline role entry and focus sidebar on core transaction flow ([1b6ff1e](https://github.com/StormSale/StormSale/commit/1b6ff1eddea0f7648a18d4664d0f04845fdb52b0))
+
 ## [1.5.2](https://github.com/StormSale/StormSale/compare/v1.5.1...v1.5.2) (2026-12-02)
 
 
