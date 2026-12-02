@@ -11,13 +11,13 @@
  */
 import { randomBytes } from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { getRedisClient } from "../_lib/redis";
+import { getRedisClient } from "../redis";
 import {
   claimOwnershipProof,
   consumeRateLimit,
   createConnectToken,
   verifyOwnership,
-} from "../../src/lib/telegramAlerts";
+} from "../../../src/lib/telegramAlerts";
 
 const CONNECT_LIMIT = 5;
 const CONNECT_WINDOW_SECONDS = 15 * 60;

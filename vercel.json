@@ -8,6 +8,8 @@
     { "source": "/api/affiliate/click-stream", "destination": "/api/affiliate/click-stream" },
     { "source": "/api/affiliate/issues", "destination": "/api/affiliate/issues" },
     { "source": "/api/telemetry/web-vitals", "destination": "/api/telemetry/web-vitals" },
+    { "source": "/api/branding/cname", "destination": "/api/branding/cname" },
+    { "source": "/api/telegram/:action", "destination": "/api/telegram/:action" },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
   "headers": [

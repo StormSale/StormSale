@@ -19,10 +19,10 @@ import {
   getTelegramSender,
   secretsMatch,
 } from "../../api/_lib/telegram";
-import connect from "../../api/telegram/connect";
-import notify from "../../api/telegram/notify";
-import settings from "../../api/telegram/settings";
-import webhook from "../../api/telegram/webhook";
+import connect from "../../api/_lib/telegramHandlers/connect";
+import notify from "../../api/_lib/telegramHandlers/notify";
+import settings from "../../api/_lib/telegramHandlers/settings";
+import webhook from "../../api/_lib/telegramHandlers/webhook";
 import { buildOwnershipMessage, linkKey, sep53Digest } from "../lib/telegramAlerts";
 
 const data = new Map<string, unknown>();

@@ -11,21 +11,21 @@
  * Each hash produces at most one alert, and callers are rate limited.
  */
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { getRedisClient } from "../_lib/redis";
+import { getRedisClient } from "../redis";
 import {
   clientIp,
   fetchCommissionRateBps,
   fetchConfirmedTransaction,
   getContractId,
   getTelegramSender,
-} from "../_lib/telegram";
+} from "../telegram";
 import {
   commissionForSale,
   consumeRateLimit,
   formatStroops,
   parseLogSaleTransaction,
   sendConversionAlert,
-} from "../../src/lib/telegramAlerts";
+} from "../../../src/lib/telegramAlerts";
 
 const NOTIFY_LIMIT_PER_MINUTE = 30;
 

@@ -7,8 +7,8 @@
  * /mute, /unmute and /stop.
  */
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { getRedisClient } from "../_lib/redis";
-import { clientIp } from "../_lib/telegram";
+import { getRedisClient } from "../redis";
+import { clientIp } from "../telegram";
 import {
   claimOwnershipProof,
   consumeRateLimit,
@@ -18,7 +18,7 @@ import {
   setMuted,
   verifyOwnership,
   type OwnershipProof,
-} from "../../src/lib/telegramAlerts";
+} from "../../../src/lib/telegramAlerts";
 
 const STATUS_LIMIT_PER_MINUTE = 60;
 
@@ -30,7 +30,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     const store = getRedisClient();
     if (req.method === "GET") {
-      const wallet = req.query.wallet;
+      const wallet = typeof req.query.wallet === "string" ? req.query.wallet : "";
       if (!isValidWallet(wallet)) {
         return res.status(400).json({ error: "A valid Stellar wallet address is required." });
       }

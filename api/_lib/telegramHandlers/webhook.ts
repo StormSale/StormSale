@@ -9,9 +9,9 @@
  * are logged instead.
  */
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { getRedisClient } from "../_lib/redis";
-import { getTelegramSender, secretsMatch } from "../_lib/telegram";
-import { handleBotCommand } from "../../src/lib/telegramAlerts";
+import { getRedisClient } from "../redis";
+import { getTelegramSender, secretsMatch } from "../telegram";
+import { handleBotCommand } from "../../../src/lib/telegramAlerts";
 
 interface TelegramUpdate {
   message?: { chat?: { id?: number | string; type?: string }; text?: string };
