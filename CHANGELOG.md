@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.2](https://github.com/StormSale/StormSale/compare/v1.5.1...v1.5.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **e2e:** remove AnimatePresence mode=wait stall in Affiliate and stabilize dispute flow spec ([1c91c6d](https://github.com/StormSale/StormSale/commit/1c91c6dffa339b9d015dd85871b1c262e562c704))
+
 ## [1.5.1](https://github.com/StormSale/StormSale/compare/v1.5.0...v1.5.1) (2026-12-02)
 
 
