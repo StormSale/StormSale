@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.1](https://github.com/StormSale/StormSale/compare/v1.5.0...v1.5.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **deploy:** consolidate telegram endpoints to stay under Vercel 12-function limit ([fe0a9b5](https://github.com/StormSale/StormSale/commit/fe0a9b55a18ab93f008a5dd54982ffc259d147a6))
+
 # [1.5.0](https://github.com/StormSale/StormSale/compare/v1.4.2...v1.5.0) (2026-12-02)
 
 
