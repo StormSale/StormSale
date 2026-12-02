@@ -33,7 +33,7 @@ import { NotificationProvider } from "../context/NotificationContext";
 import { ReferralTreeProvider } from "../context/ReferralTreeContext";
 import { ZKProofProvider } from "../context/ZKProofContext";
 import { usePreference } from "../hooks/usePreference";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import { isTelegramMiniApp } from "../lib/telegram";
 import { AffiliateSettings } from "../components/affiliate/AffiliateSettings";
 import { TelegramAlertsCard } from "../components/affiliate/TelegramAlertsCard";
@@ -197,17 +197,14 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
             </div>
           </div>
 
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.3 }}
-            >
-              {renderContent()}
-            </motion.div>
-          </AnimatePresence>
+          <motion.div
+            key={activeTab}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2 }}
+          >
+            {renderContent()}
+          </motion.div>
         </div>
       </div>
     </div>
