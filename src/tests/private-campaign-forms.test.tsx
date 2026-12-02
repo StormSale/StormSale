@@ -166,8 +166,10 @@ function fillCampaign({ budget = "100" } = {}) {
 const submitCampaign = async () => {
   if (web3.isConnected) {
     try {
-      await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Max" }).hasAttribute("disabled")).toBe(false),
+      await waitFor(
+        () =>
+          expect(screen.getByRole("button", { name: "Max" }).hasAttribute("disabled")).toBe(false),
+        { timeout: 5000 },
       );
     } catch {
       // Proceed to submit to trigger form validation

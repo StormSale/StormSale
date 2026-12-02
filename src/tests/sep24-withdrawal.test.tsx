@@ -77,10 +77,14 @@ vi.mock("../context/NotificationContext", () => ({
   useNotification: () => ({ showNotification: mocks.showNotification }),
 }));
 
-vi.mock("../lib/batchClaim", () => ({
-  fetchAffiliateMaturedClaims: mocks.fetchAffiliateMaturedClaims,
-  calculateTotalClaimableXlm: mocks.calculateTotalClaimableXlm,
-}));
+vi.mock("../lib/batchClaim", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/batchClaim")>();
+  return {
+    ...actual,
+    fetchAffiliateMaturedClaims: mocks.fetchAffiliateMaturedClaims,
+    calculateTotalClaimableXlm: mocks.calculateTotalClaimableXlm,
+  };
+});
 
 vi.mock("../components/affiliate/AffiliateSettings", () => ({
   loadAffiliatePreferences: mocks.loadAffiliatePreferences,

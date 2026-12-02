@@ -112,7 +112,7 @@ describe("ClaimPayouts instant claim & micro-payout UI", () => {
 
     fireEvent.click(screen.getByTestId("btn-claim-single-101"));
 
-    await waitFor(() => expect(mockClaimPayoutOnChain).toHaveBeenCalledWith(101, undefined));
+    await waitFor(() => expect(mockClaimPayoutOnChain).toHaveBeenCalledWith(101, undefined, 45.5));
     await waitFor(() => expect(pending()).toContain("110.25 XLM")); // 155.75 - 45.50
     expect(await screen.findByText("Commission Paid Out!")).toBeTruthy();
     expect(screen.getByTestId("toast-confetti-animation")).toBeTruthy();

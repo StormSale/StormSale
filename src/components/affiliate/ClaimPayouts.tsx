@@ -289,6 +289,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
           type: "success",
           title: "Batch Commission Claim Settled!",
           message: `Claimed ${resultReceipt.totalClaimedXlm} XLM across ${resultReceipt.itemizedClaims.length} campaigns in 1 transaction.${swapNote}`,
+          confetti: true,
         });
       }
     } catch (err: any) {
@@ -358,6 +359,8 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
           type: "success",
           title: "Commission Paid Out!",
           message: `Settled on Stellar ledger. Tx: ${res.txHash ? res.txHash.slice(0, 10) + "..." : "Confirmed"}`,
+          confetti: true,
+          receiptTxHash: res.txHash || undefined,
         });
       }
     } catch (err: any) {
