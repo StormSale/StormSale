@@ -1,5 +1,20 @@
 # Changelog
 
+# [1.5.0](https://github.com/StormSale/StormSale/compare/v1.4.2...v1.5.0) (2026-12-02)
+
+
+### Bug Fixes
+
+* **ci:** sync package-lock.json and repair affiliate/campaign tests ([272f87b](https://github.com/StormSale/StormSale/commit/272f87be57d2de7420f1198ceff502a32bc5b33c))
+* **ui:** harden persistent UI state cache on current dev ([#73](https://github.com/StormSale/StormSale/issues/73)) ([588131c](https://github.com/StormSale/StormSale/commit/588131caaa7058240ba3075b1136d64a07394f9d))
+
+
+### Features
+
+* **b2c:** affiliate sub-network tree visualization component ([#451](https://github.com/StormSale/StormSale/issues/451)) ([d906b81](https://github.com/StormSale/StormSale/commit/d906b81352a7b2291575bb08dfac827bb7ed3d10)), closes [Hi#performance](https://github.com/Hi/issues/performance)
+* **dev:** batch features, performance optimizations, and test stabilization on dev ([071f6a1](https://github.com/StormSale/StormSale/commit/071f6a1aa313ccd522202a12b98a0303725ebd1c))
+* **security:** proof-of-work challenge, voucher lockout, volume warning, and telemetry schema ([#477](https://github.com/StormSale/StormSale/issues/477), [#479](https://github.com/StormSale/StormSale/issues/479), [#480](https://github.com/StormSale/StormSale/issues/480), [#482](https://github.com/StormSale/StormSale/issues/482)) ([8f3d73f](https://github.com/StormSale/StormSale/commit/8f3d73f4f7f34544071d9e075ffa89f66b975c3a))
+
 ## [1.4.2](https://github.com/StormSale/StormSale/compare/v1.4.1...v1.4.2) (2026-11-26)
 
 
