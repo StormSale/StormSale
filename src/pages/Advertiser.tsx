@@ -78,14 +78,14 @@ const AdvertiserContent: React.FC<AdvertiserProps> = ({ onBack }) => {
   );
 
   const tabs = [
-    { id: "overview", label: "Dashboard Overview", icon: BarChart3 },
-    { id: "create-campaign", label: "Create Campaign", icon: Plus },
-    { id: "my-campaigns", label: "My Campaigns", icon: Users },
+    { id: "overview", label: "Dashboard Overview", icon: BarChart3, core: true },
+    { id: "create-campaign", label: "Create Campaign", icon: Plus, core: true },
+    { id: "my-campaigns", label: "My Campaigns", icon: Users, core: true },
+    { id: "log-sale", label: "Log Encrypted Sale", icon: Shield, core: true },
     { id: "affiliate-applications", label: "Affiliate Applications", icon: ClipboardList },
     { id: "team-management", label: "Team & Permissions", icon: ShieldCheck },
     { id: "fraud-risk", label: "Fraud & Partner Risk (Demo)", icon: ShieldAlert },
     { id: "brand-customizer", label: "Storefront & Branding", icon: Palette },
-    { id: "log-sale", label: "Log Encrypted Sale", icon: Shield },
     { id: "batch-sales", label: "Batch Sales (CSV/JSON)", icon: FileSpreadsheet },
     { id: "cohort-analysis", label: "Cohort & LTV Analysis", icon: Layers },
     { id: "webhooks", label: "Postback Webhooks", icon: Radio },

@@ -64,7 +64,7 @@ test.describe("Automated Wallet Connect E2E & Dashboard Entry (#92)", () => {
 
     // Click Admin role card
     await page.getByRole("heading", { name: "Admin", exact: true }).click();
-    await page.getByRole("button", { name: "Sign & Assume Role" }).click();
+    await page.getByRole("button", { name: "Enter Admin" }).click();
 
     // Verify Admin Command Center loads
     await expect(

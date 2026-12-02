@@ -18,17 +18,17 @@ test.describe("E2E Journey: Affiliate Onboarding, Link Sharing & Reward Claim (#
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     }
 
-    // 1. Connect affiliate wallet and accept terms of service
+    // 1. Connect affiliate wallet and enter workspace
     await connectWithDemoAccount(page);
-    await page.getByRole("heading", { name: "Affiliate", exact: true }).click();
-    await expect(
-      page.getByText(/agree to receive encrypted tracking IDs and claim authorized XLM payouts/i),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Sign & Assume Role" }).click();
+    await page.getByRole("button", { name: /Enter Affiliate/ }).click();
 
     await expect(page.getByRole("heading", { name: "Affiliate Dashboard" })).toBeVisible();
 
-    // 2. Browse active campaigns, filter by commission rate (>10%), and select campaign
+    // 2. Expand full tools and browse active campaigns
+    const showAllBtn = visible(page.getByRole("button", { name: /Show all tools/i }));
+    if (await showAllBtn.isVisible().catch(() => false)) {
+      await showAllBtn.click();
+    }
     await expect(nav(page, "Telegram Campaigns")).toBeVisible();
     await nav(page, "Telegram Campaigns").click();
     await expect(

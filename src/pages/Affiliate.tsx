@@ -82,7 +82,11 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
   );
 
   const tabs = [
-    { id: "overview", label: "Dashboard Overview", icon: LayoutDashboard },
+    { id: "overview", label: "Dashboard Overview", icon: LayoutDashboard, core: true },
+    { id: "join-campaign", label: "Join Campaign", icon: Users, core: true },
+    { id: "apply-links", label: "Apply & Tracking Links", icon: Link2, core: true },
+    { id: "my-sales", label: "My Sales & Commissions", icon: DollarSign, core: true },
+    { id: "claim-payouts", label: "Claim Payouts", icon: TrendingUp, core: true },
     { id: "earnings-history", label: "Earnings & Performance", icon: BarChart3 },
     { id: "heatmap", label: "Click Heatmap", icon: Globe2 },
     { id: "referral-tree", label: "Referral Network (2% Override)", icon: GitBranch },
@@ -91,12 +95,8 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
     { id: "custom-links", label: "Custom Short Links", icon: Link2 },
     { id: "leaderboard", label: "Leaderboards", icon: Trophy },
     { id: "milestones", label: "Milestone Badges", icon: Award },
-    { id: "join-campaign", label: "Join Campaign", icon: Users },
-    { id: "apply-links", label: "Apply & Tracking Links", icon: Link2 },
-    { id: "my-sales", label: "My Sales & Commissions", icon: DollarSign },
     { id: "tier-calculator", label: "Tier & Commission Calculator", icon: TrendingUp },
     { id: "issue-reports", label: "Report an Issue", icon: Shield },
-    { id: "claim-payouts", label: "Claim Payouts", icon: TrendingUp },
     { id: "disputes", label: "Disputes & Mediation", icon: Shield },
     { id: "settings", label: "Personalized Settings", icon: Sliders },
     { id: "security", label: "Security & Keys", icon: Shield },

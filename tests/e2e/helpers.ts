@@ -171,6 +171,8 @@ export async function connectWithDemoAccount(page: Page) {
 }
 
 export async function assumeRole(page: Page, title: "Advertiser" | "Affiliate" | "Auditor") {
-  await page.getByRole("heading", { name: title, exact: true }).click();
-  await page.getByRole("button", { name: "Sign & Assume Role" }).click();
+  if (title === "Auditor") {
+    await page.getByRole("heading", { name: title, exact: true }).click();
+  }
+  await page.getByRole("button", { name: new RegExp(`Enter ${title}`) }).click();
 }

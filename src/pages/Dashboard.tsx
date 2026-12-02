@@ -275,7 +275,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 max-w-7xl">
           {roles.map((role, index) => {
             const IconComponent = role.icon;
-            const isExpanded = expandedRole === role.id;
+            const isQuickEntry = role.id === "advertiser" || role.id === "affiliate";
+            const isExpanded = !isQuickEntry && expandedRole === role.id;
 
             return (
               <motion.div
@@ -287,7 +288,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               >
                 <Card
                   className={`group relative h-full flex flex-col overflow-hidden border transition-all duration-500 bg-white dark:bg-zinc-900/80 rounded-[2rem] shadow-sm hover:shadow-2xl cursor-pointer ${isExpanded ? `${role.colorClasses.border} ${role.colorClasses.shadow}` : "border-slate-200 dark:border-zinc-800"}`}
-                  onClick={() => !isExpanded && setExpandedRole(role.id)}
+                  onClick={() => {
+                    if (isQuickEntry) {
+                      void handleConfirmRole(role.id);
+                    } else if (!isExpanded) {
+                      setExpandedRole(role.id);
+                    }
+                  }}
                   onMouseEnter={() => setHoveredRole(role.id)}
                   onMouseLeave={() => setHoveredRole(null)}
                 >
@@ -336,49 +343,63 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                       ))}
                     </ul>
 
-                    {/* Inline Expansion Area */}
-                    <AnimatePresence>
-                      {isExpanded && (
-                        <motion.div
-                          initial={{ opacity: 0, height: 0 }}
-                          animate={{ opacity: 1, height: "auto" }}
-                          exit={{ opacity: 0, height: 0 }}
-                          className="overflow-hidden"
-                        >
-                          <div className="pt-6 border-t border-slate-100 dark:border-zinc-800">
-                            <div className="flex items-start space-x-3 p-4 bg-slate-50 dark:bg-zinc-950 rounded-2xl border border-slate-200 dark:border-zinc-800 mb-6">
-                              <Shield className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-                              <p className="text-xs font-medium text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                                {role.consentText}
-                              </p>
-                            </div>
+                    {/* Direct 1-click entry for core testing personas; confirmation box for privileged roles */}
+                    {isQuickEntry ? (
+                      <Button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleConfirmRole(role.id);
+                        }}
+                        disabled={isSigning}
+                        className={`w-full h-12 rounded-xl font-bold text-white shadow-lg ${role.colorClasses.bgHover} ${role.colorClasses.shadowBtn}`}
+                      >
+                        {isSigning ? "Opening..." : `Enter ${role.title}`}
+                        <ArrowRight className="w-4 h-4 ml-2" />
+                      </Button>
+                    ) : (
+                      <AnimatePresence>
+                        {isExpanded && (
+                          <motion.div
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: "auto" }}
+                            exit={{ opacity: 0, height: 0 }}
+                            className="overflow-hidden"
+                          >
+                            <div className="pt-6 border-t border-slate-100 dark:border-zinc-800">
+                              <div className="flex items-start space-x-3 p-4 bg-slate-50 dark:bg-zinc-950 rounded-2xl border border-slate-200 dark:border-zinc-800 mb-6">
+                                <Shield className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                                <p className="text-xs font-medium text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                                  {role.consentText}
+                                </p>
+                              </div>
 
-                            <div className="flex space-x-3">
-                              <Button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setExpandedRole(null);
-                                }}
-                                variant="outline"
-                                className="flex-1 h-12 rounded-xl font-bold"
-                              >
-                                Cancel
-                              </Button>
-                              <Button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleConfirmRole(role.id);
-                                }}
-                                disabled={isSigning}
-                                className={`flex-[2] h-12 rounded-xl font-bold text-white shadow-lg ${role.colorClasses.bgHover} ${role.colorClasses.shadowBtn}`}
-                              >
-                                {isSigning ? "Signing..." : "Sign & Assume Role"}
-                              </Button>
+                              <div className="flex space-x-3">
+                                <Button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setExpandedRole(null);
+                                  }}
+                                  variant="outline"
+                                  className="flex-1 h-12 rounded-xl font-bold"
+                                >
+                                  Cancel
+                                </Button>
+                                <Button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleConfirmRole(role.id);
+                                  }}
+                                  disabled={isSigning}
+                                  className={`flex-[2] h-12 rounded-xl font-bold text-white shadow-lg ${role.colorClasses.bgHover} ${role.colorClasses.shadowBtn}`}
+                                >
+                                  {isSigning ? "Opening..." : `Enter ${role.title}`}
+                                </Button>
+                              </div>
                             </div>
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    )}
                   </CardContent>
                 </Card>
               </motion.div>

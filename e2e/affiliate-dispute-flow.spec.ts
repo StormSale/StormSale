@@ -12,20 +12,18 @@ test.describe("E2E Journey: Affiliate Dispute Resolution & Mediation (#490)", ()
   test("affiliate submits dispute, advertiser views 48h SLA badge, accepts dispute and resolves escrow", async ({
     page,
   }) => {
-    // 1. Connect wallet and assume Affiliate role
+    // 1. Connect wallet and enter Affiliate workspace
     await connectWithDemoAccount(page);
-    await visible(page.getByRole("heading", { name: "Affiliate", exact: true })).click();
-    await expect(
-      page.getByText(/agree to receive encrypted tracking IDs and claim authorized XLM payouts/i),
-    ).toBeVisible();
-    const assumeRoleButton = visible(page.getByRole("button", { name: "Sign & Assume Role" }));
-    await expect(assumeRoleButton).toBeVisible();
-    await assumeRoleButton.click();
+    await visible(page.getByRole("button", { name: /Enter Affiliate/ })).click();
     await expect(page.getByRole("heading", { name: "Affiliate Dashboard" })).toBeVisible({
       timeout: 20_000,
     });
 
-    // 2. Affiliate navigates to Disputes & Mediation and submits a dispute ticket
+    // 2. Affiliate expands full tools, navigates to Disputes & Mediation and submits a dispute ticket
+    const showAllBtn = visible(page.getByRole("button", { name: /Show all tools/i }));
+    if (await showAllBtn.isVisible().catch(() => false)) {
+      await showAllBtn.click();
+    }
     await expect(nav(page, "Disputes & Mediation")).toBeVisible();
     await nav(page, "Disputes & Mediation").click();
     await expect(
@@ -51,8 +49,7 @@ test.describe("E2E Journey: Affiliate Dispute Resolution & Mediation (#490)", ()
     await visible(page.getByRole("button", { name: "Role Selector" })).click();
     await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeVisible();
 
-    await page.getByRole("heading", { name: "Advertiser", exact: true }).click();
-    await page.getByRole("button", { name: "Sign & Assume Role" }).click();
+    await page.getByRole("button", { name: /Enter Advertiser/ }).click();
     await expect(page.getByRole("heading", { name: "Advertiser Command Center" })).toBeVisible();
 
     // 4. Advertiser dashboard displays dispute badge with 48h resolution SLA counter
@@ -79,8 +76,7 @@ test.describe("E2E Journey: Affiliate Dispute Resolution & Mediation (#490)", ()
     await visible(page.getByRole("button", { name: "Role Selector" })).click();
     await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeVisible();
 
-    await visible(page.getByRole("heading", { name: "Affiliate", exact: true })).click();
-    await visible(page.getByRole("button", { name: "Sign & Assume Role" })).click();
+    await visible(page.getByRole("button", { name: /Enter Affiliate/ })).click();
 
     // 8. Verify dispute status updates to RESOLVED on Affiliate dashboard
     const isDisputesHub = await page

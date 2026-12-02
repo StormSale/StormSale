@@ -1,18 +1,9 @@
-
 import React, { useState } from "react";
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
 import type { LucideIcon } from "lucide-react";
-import {
-  ChevronLeft,
-  ChevronRight,
-  Shield,
-  LogOut,
-  Menu,
-  X,
-  Layers,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, Shield, LogOut, Menu, X, Layers } from "lucide-react";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { usePreference } from "../../hooks/usePreference";
 import { ThemeToggle } from "./ThemeToggle";
@@ -20,7 +11,7 @@ import { ThemeToggle } from "./ThemeToggle";
 interface SidebarProps {
   activeTab: string;
   onTabChange: (tab: string) => void;
-  tabs: { id: string; label: string; icon: LucideIcon }[];
+  tabs: { id: string; label: string; icon: LucideIcon; core?: boolean }[];
   className?: string;
   onBack?: () => void;
   roleName: string;
@@ -39,9 +30,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
     false,
     (v) => typeof v === "boolean",
   );
+  const [showAllTools, setShowAllTools] = usePreference<boolean>(
+    "stormsale.sidebar.showAllTools",
+    false,
+    (v) => typeof v === "boolean",
+  );
 
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const { disconnectWallet } = useWeb3();
+
+  const hasCorePartition = tabs.some((tab) => tab.core !== undefined);
+  const extraToolsCount = hasCorePartition ? tabs.filter((tab) => !tab.core).length : 0;
+  const visibleTabs =
+    hasCorePartition && !showAllTools
+      ? tabs.filter((tab) => tab.core || tab.id === activeTab)
+      : tabs;
 
   const activeTabObject = tabs.find((tab) => tab.id === activeTab) || tabs[0];
   const ActiveIcon = activeTabObject ? activeTabObject.icon : Layers;
@@ -119,7 +122,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {tabs.map((tab) => {
+                {visibleTabs.map((tab) => {
                   const IconComp = tab.icon;
                   const isActive = activeTab === tab.id;
 
@@ -148,6 +151,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   );
                 })}
               </div>
+
+              {hasCorePartition && extraToolsCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllTools(!showAllTools)}
+                  className="w-full mt-2 px-3 py-2 rounded-xl text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 text-left transition-colors"
+                >
+                  {showAllTools ? "Core flow only" : `Show all tools (+${extraToolsCount})`}
+                </button>
+              )}
 
               <div className="pt-3 mt-3 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between">
                 {onBack && (
@@ -198,11 +211,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           className="absolute -right-3 top-20 w-6 h-6 rounded-full bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 shadow-sm z-50 hover:bg-slate-100 dark:hover:bg-zinc-800"
           aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
         >
-          {isCollapsed ? (
-            <ChevronRight className="w-3 h-3" />
-          ) : (
-            <ChevronLeft className="w-3 h-3" />
-          )}
+          {isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronLeft className="w-3 h-3" />}
         </Button>
 
         <div className="p-6 border-b border-slate-200 dark:border-zinc-800">
@@ -254,7 +263,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <div className="flex-1 p-4 overflow-y-auto overflow-x-hidden">
           <div className="space-y-1.5">
-            {tabs.map((tab) => {
+            {visibleTabs.map((tab) => {
               const IconComponent = tab.icon;
               const isActive = activeTab === tab.id;
 
@@ -275,9 +284,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className={cn(
                       "w-5 h-5 shrink-0 transition-transform duration-200",
                       !isCollapsed && "mr-3",
-                      isActive
-                        ? "opacity-100"
-                        : "opacity-70 group-hover:scale-110",
+                      isActive ? "opacity-100" : "opacity-70 group-hover:scale-110",
                     )}
                   />
 
@@ -300,6 +307,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </Button>
               );
             })}
+
+            {hasCorePartition && extraToolsCount > 0 && !isCollapsed && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setShowAllTools(!showAllTools)}
+                className="w-full h-10 mt-2 justify-start px-4 rounded-xl text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30"
+              >
+                {showAllTools ? "Core flow only" : `Show all tools (+${extraToolsCount})`}
+              </Button>
+            )}
           </div>
         </div>
 

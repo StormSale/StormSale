@@ -258,6 +258,14 @@ export const Landing: React.FC<LandingProps> = ({ onViewLeaderboard }) => {
               className="flex flex-col sm:flex-row flex-wrap gap-3.5 w-full sm:w-auto"
             >
               <Button
+                onClick={() => connectWallet("mock")}
+                size="lg"
+                className="w-full sm:w-auto rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white shadow-xl shadow-emerald-500/25 transition-all transform hover:-translate-y-1 h-14 px-6 text-base md:text-lg font-bold border-0 flex items-center justify-center space-x-2"
+              >
+                <Zap className="w-5 h-5 mr-1" />
+                <span>Quick Start (Testnet Demo)</span>
+              </Button>
+              <Button
                 onClick={() => connectWallet("passkey")}
                 size="lg"
                 className="w-full sm:w-auto rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-sky-500 hover:from-blue-500 hover:to-indigo-400 text-white shadow-xl shadow-blue-500/25 transition-all transform hover:-translate-y-1 h-14 px-6 text-base md:text-lg font-bold border-0 flex items-center justify-center space-x-2"
