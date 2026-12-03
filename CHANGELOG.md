@@ -1,5 +1,12 @@
 # Changelog
 
+# [1.7.0](https://github.com/StormSale/StormSale/compare/v1.6.0...v1.7.0) (2026-12-03)
+
+
+### Features
+
+* **auth:** replace Connect Wallet with cryptographic Passkey Sign Up/Log In and simplify UX ([ace7c7d](https://github.com/StormSale/StormSale/commit/ace7c7da4c5228d4200cb93c9e9407b5c688346f))
+
 # [1.6.0](https://github.com/StormSale/StormSale/compare/v1.5.2...v1.6.0) (2026-12-02)
 
 
