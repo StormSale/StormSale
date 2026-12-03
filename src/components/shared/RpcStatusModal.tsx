@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   RotateCcw,
-  Zap,
   Globe,
   Radio,
   Plus,
@@ -222,13 +221,6 @@ export const RpcStatusModal: React.FC = () => {
             Local Node
           </span>
         );
-      case "blockdag":
-        return (
-          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-100 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 flex items-center space-x-1">
-            <Zap className="w-2.5 h-2.5 mr-0.5" />
-            BlockDAG
-          </span>
-        );
       default:
         return (
           <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-slate-200 dark:border-zinc-700">
@@ -288,7 +280,7 @@ export const RpcStatusModal: React.FC = () => {
                 id="rpc-status-modal-title"
                 className="text-xl sm:text-2xl font-black text-zinc-900 dark:text-white tracking-tight mt-1 flex items-center space-x-2"
               >
-                <span>Soroban & BlockDAG RPC Health</span>
+                <span>Soroban RPC Health</span>
               </h2>
               <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
                 Local node fallback logic with automatic silent failover across distributed nodes.
@@ -475,13 +467,7 @@ export const RpcStatusModal: React.FC = () => {
                           : "bg-slate-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
                       }`}
                     >
-                      {ep.isLocal ? (
-                        <Cpu className="w-4 h-4" />
-                      ) : ep.type === "blockdag" ? (
-                        <Zap className="w-4 h-4" />
-                      ) : (
-                        <Globe className="w-4 h-4" />
-                      )}
+                      {ep.isLocal ? <Cpu className="w-4 h-4" /> : <Globe className="w-4 h-4" />}
                     </div>
 
                     <div className="min-w-0">

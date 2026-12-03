@@ -27,7 +27,7 @@ describe("RpcStatusModal Component & Accessibility (#109)", () => {
     },
     {
       id: "local-node",
-      name: "Local Node RPC (BlockDAG / Standalone)",
+      name: "Local Node RPC (Standalone)",
       url: "http://localhost:8000/soroban/rpc",
       type: "local",
       isLocal: true,
@@ -88,7 +88,7 @@ describe("RpcStatusModal Component & Accessibility (#109)", () => {
     expect(html).toContain('aria-modal="true"');
     expect(html).toContain('aria-labelledby="rpc-status-modal-title"');
     expect(html).toContain('id="rpc-status-modal-title"');
-    expect(html).toContain("Soroban &amp; BlockDAG RPC Health");
+    expect(html).toContain("Soroban RPC Health");
   });
 
   it("provides accessible close button with type='button' and aria-label", () => {

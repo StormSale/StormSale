@@ -22,7 +22,7 @@ const mockWeb3: {
   activeRpcEndpoint: {
     name: string;
     status: "healthy" | "degraded" | "unreachable";
-    type: "primary" | "local" | "blockdag";
+    type: "primary" | "local" | "backup";
     latencyMs: number | null;
   };
   network: string;

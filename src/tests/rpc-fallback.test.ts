@@ -20,19 +20,11 @@ describe("RpcFallbackManager & Silent Node Redundancy (#109)", () => {
     },
     {
       id: "local-node",
-      name: "Local Node (BlockDAG / Standalone)",
+      name: "Local Node (Standalone)",
       url: "http://localhost:8000/soroban/rpc",
       type: "local",
       isLocal: true,
       priority: 2,
-    },
-    {
-      id: "blockdag-gateway",
-      name: "BlockDAG Gateway",
-      url: "https://rpc.blockdag.network",
-      type: "blockdag",
-      isLocal: false,
-      priority: 3,
     },
     {
       id: "backup-publicnode",
@@ -40,7 +32,7 @@ describe("RpcFallbackManager & Silent Node Redundancy (#109)", () => {
       url: "https://stellar-testnet.publicnode.com",
       type: "backup",
       isLocal: false,
-      priority: 4,
+      priority: 3,
     },
   ];
 
@@ -56,14 +48,14 @@ describe("RpcFallbackManager & Silent Node Redundancy (#109)", () => {
   });
 
   describe("Initialization & Default Pools", () => {
-    it("loads default endpoints including Local Node and BlockDAG", () => {
+    it("loads default endpoints including Local Node and Backup nodes", () => {
       expect(DEFAULT_RPC_NODES.length).toBeGreaterThanOrEqual(4);
       const defaultMgr = new RpcFallbackManager();
       const endpoints = defaultMgr.getAllEndpoints();
 
       expect(endpoints.length).toBeGreaterThanOrEqual(4);
       expect(endpoints.some((e) => e.isLocal && e.url.includes("localhost:8000"))).toBe(true);
-      expect(endpoints.some((e) => e.type === "blockdag")).toBe(true);
+      expect(endpoints.some((e) => e.type === "backup")).toBe(true);
       expect(endpoints.some((e) => e.type === "primary")).toBe(true);
     });
 
@@ -86,9 +78,9 @@ describe("RpcFallbackManager & Silent Node Redundancy (#109)", () => {
     });
 
     it("switches active endpoint by URL", () => {
-      const switched = manager.setActiveEndpoint("https://rpc.blockdag.network");
-      expect(switched.id).toBe("blockdag-gateway");
-      expect(manager.getActiveEndpoint().id).toBe("blockdag-gateway");
+      const switched = manager.setActiveEndpoint("https://stellar-testnet.publicnode.com");
+      expect(switched.id).toBe("backup-publicnode");
+      expect(manager.getActiveEndpoint().id).toBe("backup-publicnode");
     });
 
     it("throws when switching to an unknown endpoint", () => {
@@ -174,7 +166,7 @@ describe("RpcFallbackManager & Silent Node Redundancy (#109)", () => {
       expect(manager.getActiveEndpoint().status).toBe("healthy");
     });
 
-    it("silently fails over to Local Node / BlockDAG when primary node times out or fails", async () => {
+    it("silently fails over to Local Node when primary node times out or fails", async () => {
       let callCount = 0;
       const op = vi.fn().mockImplementation(async (_server, endpoint) => {
         callCount++;
@@ -201,10 +193,10 @@ describe("RpcFallbackManager & Silent Node Redundancy (#109)", () => {
       const failingOp = vi.fn().mockRejectedValue(new Error("Global network partition"));
 
       await expect(manager.executeWithFallback(failingOp)).rejects.toThrow(
-        /All 4 RPC endpoints failed/,
+        /All 3 RPC endpoints failed/,
       );
 
-      expect(failingOp).toHaveBeenCalledTimes(4);
+      expect(failingOp).toHaveBeenCalledTimes(3);
     });
 
     it("fails over to next node when operation hangs and exceeds timeoutMs", async () => {
@@ -293,7 +285,7 @@ describe("RpcFallbackManager & Silent Node Redundancy (#109)", () => {
       vi.stubGlobal("fetch", mockFetch);
 
       const all = await manager.checkAllHealth();
-      expect(all.length).toBe(4);
+      expect(all.length).toBe(3);
       all.forEach((ep) => {
         expect(ep.status).toBe("healthy");
         expect(ep.lastCheckedAt).toBeDefined();

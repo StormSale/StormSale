@@ -73,9 +73,7 @@ export const Header = ({ onNavigate }: HeaderProps) => {
     connectorType,
     txQueueStatus,
     isTxQueueBusy,
-    isBlockdagNetwork,
     walletLabel,
-    addBlockdagNetwork,
   } = useWeb3();
   const { organization, currentRole } = useOrganization();
   const { isTelegram, user, platform } = useTelegram();
@@ -161,23 +159,6 @@ export const Header = ({ onNavigate }: HeaderProps) => {
         ? formatAddress(userAddress)
         : walletLabel;
 
-  const handleAddBlockdag = async () => {
-    setIsSwitchingNetwork(true);
-    setNetworkSwitchMessage(null);
-    try {
-      const added = await addBlockdagNetwork();
-      setNetworkSwitchMessage(
-        added
-          ? "BlockDAG network added. Status: Connected."
-          : "BlockDAG was not selected. Status: Wrong Network.",
-      );
-    } catch {
-      setNetworkSwitchMessage("Could not add the BlockDAG network in this wallet.");
-    } finally {
-      setIsSwitchingNetwork(false);
-    }
-  };
-
   const navLinks = [
     { label: "Home", href: "/" },
     { label: "About Us", href: "#about-us" },
@@ -228,22 +209,6 @@ export const Header = ({ onNavigate }: HeaderProps) => {
           {showDevHud && (
             <>
               <TerminologyGuideButton />
-              <button
-                type="button"
-                onClick={() => void handleAddBlockdag()}
-                disabled={isSwitchingNetwork}
-                aria-label="Add BlockDAG network"
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white/70 px-2.5 text-xs font-semibold text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-200"
-              >
-                <Network className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>BlockDAG</span>
-                <span
-                  role="status"
-                  className={isBlockdagNetwork ? "text-emerald-600" : "text-amber-600"}
-                >
-                  {isBlockdagNetwork ? "Connected" : "Wrong Network"}
-                </span>
-              </button>
               {isConnected && (
                 <button
                   type="button"
@@ -277,7 +242,7 @@ export const Header = ({ onNavigate }: HeaderProps) => {
                 type="button"
                 onClick={openRpcModal}
                 className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-100/70 dark:bg-zinc-900/70 hover:bg-slate-200/60 dark:hover:bg-zinc-800 transition-colors text-xs font-semibold cursor-pointer"
-                title={`Active Soroban & BlockDAG RPC: ${activeRpcEndpoint?.name || "Primary"} (${activeRpcEndpoint?.status || "healthy"}). Click to inspect fallbacks.`}
+                title={`Active Soroban RPC: ${activeRpcEndpoint?.name || "Primary"} (${activeRpcEndpoint?.status || "healthy"}). Click to inspect fallbacks.`}
               >
                 <span
                   className={`w-2 h-2 rounded-full ${
@@ -292,11 +257,7 @@ export const Header = ({ onNavigate }: HeaderProps) => {
                 />
                 <Activity className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
                 <span className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300">
-                  {activeRpcEndpoint?.type === "local"
-                    ? "Local Node"
-                    : activeRpcEndpoint?.type === "blockdag"
-                      ? "BlockDAG"
-                      : "RPC"}
+                  {activeRpcEndpoint?.type === "local" ? "Local Node" : "RPC"}
                 </span>
                 {activeRpcEndpoint?.latencyMs !== null && (
                   <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono hidden md:inline">
@@ -451,7 +412,7 @@ export const Header = ({ onNavigate }: HeaderProps) => {
             type="button"
             onClick={openRpcModal}
             className="p-2 rounded-xl text-zinc-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 relative"
-            title="Soroban & BlockDAG RPC Health"
+            title="Soroban RPC Health"
             aria-label="RPC Status"
           >
             <span

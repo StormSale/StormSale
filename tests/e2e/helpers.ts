@@ -113,14 +113,6 @@ export async function mockBackend(page: Page) {
       body: healthyRpc,
     }),
   );
-  await page.route("**/*blockdag.network/**", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      headers: corsHeaders,
-      body: healthyRpc,
-    }),
-  );
   await page.route("**/telegram.org/**", (route) =>
     route.fulfill({
       status: 200,

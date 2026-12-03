@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  addBlockdagChain,
   createSigner,
   getInjectedProvider,
-  isBlockdagChain,
   lookupPrimaryName,
   truncateAddress,
   type Eip1193Provider,
@@ -51,20 +49,10 @@ export function useEvmProvider(userAddress: string | null) {
     setWalletLabel(truncateAddress(userAddress));
   }, [userAddress]);
 
-  const addBlockdagNetwork = useCallback(async () => {
-    const provider = evmProvider ?? getInjectedProvider();
-    if (!provider) return false;
-    const chainId = await addBlockdagChain(provider);
-    await bindEvmProvider(provider);
-    return isBlockdagChain(chainId);
-  }, [bindEvmProvider, evmProvider]);
-
   return {
     provider: evmProvider,
     signer: evmSigner,
     evmChainId,
-    isBlockdagNetwork: isBlockdagChain(evmChainId),
     walletLabel,
-    addBlockdagNetwork,
   };
 }

@@ -9,22 +9,8 @@ export interface EvmSigner {
   provider: Eip1193Provider;
 }
 
-export const BLOCKDAG_CHAIN_ID = "0x413";
-
-export const BLOCKDAG_CHAIN_PARAMS = {
-  chainId: BLOCKDAG_CHAIN_ID,
-  chainName: "BlockDAG Primordial",
-  nativeCurrency: { name: "BDAG", symbol: "BDAG", decimals: 18 },
-  rpcUrls: ["https://rpc.blockdag.network"],
-  blockExplorerUrls: ["https://explorer.blockdag.network"],
-};
-
 const NAME_TTL_MS = 10 * 60 * 1000;
 const nameCache = new Map<string, { value: string | null; at: number }>();
-
-export function isBlockdagChain(chainId: string | null | undefined): boolean {
-  return (chainId ?? "").toLowerCase() === BLOCKDAG_CHAIN_ID;
-}
 
 export function truncateAddress(address: string): string {
   if (address.length <= 12) return address;
@@ -42,23 +28,6 @@ export function createSigner(provider: Eip1193Provider, address: string): EvmSig
     provider,
     getAddress: async () => address,
   };
-}
-
-export async function addBlockdagChain(provider: Eip1193Provider): Promise<string> {
-  await provider.request({
-    method: "wallet_addEthereumChain",
-    params: [BLOCKDAG_CHAIN_PARAMS],
-  });
-  try {
-    await provider.request({
-      method: "wallet_switchEthereumChain",
-      params: [{ chainId: BLOCKDAG_CHAIN_ID }],
-    });
-  } catch {
-    // Some wallets switch as part of wallet_addEthereumChain.
-  }
-  const chainId = await provider.request({ method: "eth_chainId" });
-  return typeof chainId === "string" ? chainId : "";
 }
 
 function readCache(key: string): string | null | undefined {
@@ -84,10 +53,10 @@ function isAddress(value: unknown): value is string {
 }
 
 function isNamingServiceName(value: unknown): value is string {
-  return typeof value === "string" && (value.endsWith(".eth") || value.endsWith(".bdag"));
+  return typeof value === "string" && value.endsWith(".eth");
 }
 
-/** Resolve a .eth or .bdag name. Repeat lookups use the in-memory cache. */
+/** Resolve a .eth name. Repeat lookups use the in-memory cache. */
 export async function resolveName(
   name: string,
   request: Eip1193Provider["request"],
@@ -96,9 +65,8 @@ export async function resolveName(
   if (!isNamingServiceName(normalized)) return null;
   const cached = readCache(`name:${normalized}`);
   if (cached !== undefined) return cached;
-  const method = normalized.endsWith(".bdag") ? "bdag_resolveName" : "eth_resolveName";
   try {
-    const result = await request({ method, params: [normalized] });
+    const result = await request({ method: "eth_resolveName", params: [normalized] });
     const address = isAddress(result) ? result : null;
     writeCache(`name:${normalized}`, address);
     if (address) writeCache(`addr:${address.toLowerCase()}`, normalized);
@@ -109,7 +77,7 @@ export async function resolveName(
   }
 }
 
-/** Reverse-lookup a primary .eth or .bdag name. Failures are cached so the RPC is not retried immediately. */
+/** Reverse-lookup a primary .eth name. Failures are cached so the RPC is not retried immediately. */
 export async function lookupPrimaryName(
   address: string,
   request?: Eip1193Provider["request"],

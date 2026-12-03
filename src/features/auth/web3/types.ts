@@ -163,9 +163,7 @@ export interface Web3ContextType {
   provider: Eip1193Provider | null;
   signer: EvmSigner | null;
   evmChainId: string | null;
-  isBlockdagNetwork: boolean;
   walletLabel: string;
-  addBlockdagNetwork: () => Promise<boolean>;
   switchToStellarNetwork: () => Promise<boolean>;
 
   // Stellar SEP-0010 Challenge-Response Authentication (#112)

@@ -47,7 +47,7 @@ const mockWeb3State = vi.hoisted(() => ({
     },
     {
       id: "local-node",
-      name: "Local Node RPC (BlockDAG / Standalone)",
+      name: "Local Node RPC (Standalone)",
       url: "http://localhost:8000/soroban/rpc",
       type: "local",
       isLocal: true,

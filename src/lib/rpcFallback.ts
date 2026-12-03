@@ -5,7 +5,7 @@ import { STELLAR_CONFIG } from "../config/stellar";
    1. TYPES & INTERFACES FOR RPC NODES & SILENT FAILOVER
    ========================================================================= */
 
-export type RpcNodeType = "primary" | "local" | "blockdag" | "backup";
+export type RpcNodeType = "primary" | "local" | "backup";
 export type RpcHealthStatus = "healthy" | "degraded" | "unreachable" | "untested";
 export type CircuitBreakerState = "CLOSED" | "OPEN" | "HALF_OPEN";
 
@@ -59,7 +59,7 @@ export interface FallbackExecutionOptions {
 }
 
 /* =========================================================================
-   2. DEFAULT RPC & HORIZON NODE POOLS (INCLUDING BLOCKDAG & LOCAL NODES)
+   2. DEFAULT RPC & HORIZON NODE POOLS (INCLUDING LOCAL NODES)
    ========================================================================= */
 
 const isPublicNetwork = STELLAR_CONFIG.network.toUpperCase() === "PUBLIC";
@@ -145,27 +145,15 @@ export function buildDefaultRpcNodes(): RpcEndpoint[] {
   if (isDevEnvironment) {
     testnetNodes.push({
       id: "local-node",
-      name: "Local Node RPC (BlockDAG / Standalone)",
+      name: "Local Node RPC (Standalone)",
       url: "http://localhost:8000/soroban/rpc",
       type: "local",
       isLocal: true,
       priority: 4,
-      description: "Local standalone Soroban & BlockDAG developer container node",
+      description: "Local standalone Soroban developer container node",
       networkPassphrase: defaultPassphrase,
     });
   }
-
-  // BlockDAG network testnet gateway
-  testnetNodes.push({
-    id: "blockdag-testnet",
-    name: "BlockDAG Gateway RPC Node",
-    url: "https://rpc.blockdag.network",
-    type: "blockdag",
-    isLocal: false,
-    priority: 5,
-    description: "BlockDAG high-throughput DAG network testnet gateway",
-    networkPassphrase: defaultPassphrase,
-  });
 
   return testnetNodes;
 }
@@ -336,7 +324,7 @@ export class RpcFallbackManager {
   }
 
   /**
-   * Dynamically registers a new RPC endpoint (e.g. local developer node or private BlockDAG RPC).
+   * Dynamically registers a new RPC endpoint (e.g. local developer node or custom RPC).
    */
   public addEndpoint(
     endpoint: Omit<RpcEndpoint, "priority"> & { priority?: number },

@@ -102,11 +102,6 @@ export const DOMAIN_ALLOWLIST_DOCUMENTATION = [
     reason: "Pinned PublicNode testnet gateway used by the fallback pool.",
   },
   {
-    domain: "https://rpc.blockdag.network",
-    directive: "connect-src",
-    reason: "BlockDAG network testnet Soroban RPC gateway.",
-  },
-  {
     domain: "https://public.chainalysis.com",
     directive: "connect-src",
     reason: "Chainalysis sanctions screening for connected wallet addresses when configured.",
@@ -148,7 +143,6 @@ export const TRUSTED_NETWORK_ORIGINS = [
   "https://horizon.testnet.stellar.blockdaemon.com",
   "https://stellar.publicnode.com",
   "https://stellar-testnet.publicnode.com",
-  "https://rpc.blockdag.network",
   "https://public.chainalysis.com",
   "https://api.coingecko.com",
   "https://hermes.pyth.network",
