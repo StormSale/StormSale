@@ -1,5 +1,12 @@
 # Changelog
 
+# [1.8.0](https://github.com/StormSale/StormSale/compare/v1.7.0...v1.8.0) (2026-12-03)
+
+
+### Features
+
+* **ux:** simplify Advertiser Create Campaign and Overview for end users ([1a920b5](https://github.com/StormSale/StormSale/commit/1a920b5859bb5827cc2c855bef220d217c6062f6))
+
 # [1.7.0](https://github.com/StormSale/StormSale/compare/v1.6.0...v1.7.0) (2026-12-03)
 
 
