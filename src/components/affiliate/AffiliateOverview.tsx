@@ -631,8 +631,8 @@ export const AffiliateOverview: React.FC<AffiliateOverviewProps> = ({
           </CardHeader>
           <CardContent className="pt-4 space-y-3">
             <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
-              Compile historic on-chain conversions into blinded Merkle commitments. Generate
-              shareable verification links that third-party brands can validate with 1 click.
+              Generate a shareable verified earnings link that brands can confirm in 1 click without
+              seeing your private customer details.
             </p>
           </CardContent>
         </Card>

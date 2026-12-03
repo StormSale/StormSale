@@ -76,6 +76,7 @@ const AdvertiserContent: React.FC<AdvertiserProps> = ({ onBack }) => {
     "overview",
     (v) => ADVERTISER_TABS.includes(v as AdvertiserTab),
   );
+  const [useCampaignWizard, setUseCampaignWizard] = useState(false);
 
   const tabs = [
     { id: "overview", label: "Dashboard Overview", icon: BarChart3, core: true },
@@ -98,11 +99,23 @@ const AdvertiserContent: React.FC<AdvertiserProps> = ({ onBack }) => {
     switch (activeTab) {
       case "create-campaign":
         return (
-          <div className="space-y-8">
-            <CreateCampaignForm />
-            <div className="pt-8 border-t border-slate-200 dark:border-zinc-800">
-              <CreateCampaignWizard onNavigateToMyCampaigns={() => setActiveTab("my-campaigns")} />
+          <div className="space-y-6">
+            <div className="flex items-center justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setUseCampaignWizard((v) => !v)}
+                className="rounded-xl text-xs font-semibold"
+              >
+                {useCampaignWizard ? "Switch to Quick Form" : "Prefer Step-by-Step Wizard?"}
+              </Button>
             </div>
+            {useCampaignWizard ? (
+              <CreateCampaignWizard onNavigateToMyCampaigns={() => setActiveTab("my-campaigns")} />
+            ) : (
+              <CreateCampaignForm />
+            )}
           </div>
         );
       case "brand-customizer":
@@ -183,6 +196,7 @@ interface AdvertiserOverviewProps {
 
 const AdvertiserOverview: React.FC<AdvertiserOverviewProps> = ({ onTabChange }) => {
   const [disputes, setDisputes] = useState<DisputeTicket[]>(() => getDisputes());
+  const [showSystemHealth, setShowSystemHealth] = useState(false);
 
   const loadDisputes = () => {
     setDisputes(getDisputes());
@@ -317,8 +331,7 @@ const AdvertiserOverview: React.FC<AdvertiserOverviewProps> = ({ onTabChange }) 
               Advertiser Command Center
             </h1>
             <p className="text-zinc-400 font-medium text-lg max-w-xl">
-              Monitor your smart contracts, optimize ROI, and deploy new trustless affiliate
-              campaigns.
+              Create campaigns, track partner sales, and manage reward payouts.
             </p>
           </div>
 
@@ -327,49 +340,63 @@ const AdvertiserOverview: React.FC<AdvertiserOverviewProps> = ({ onTabChange }) 
             className="bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl px-8 h-14 text-lg font-bold shadow-lg shadow-indigo-500/25 transition-all transform hover:-translate-y-1"
           >
             <Plus className="w-5 h-5 mr-2" />
-            New Smart Contract
+            New Campaign
           </Button>
         </div>
       </div>
 
-      {/* Live Soroban Contract TTL Health & Restorer */}
-      <ContractTTLRestorer
-        contractAddress={STELLAR_CONFIG.contractId}
-        campaignName="Primary Campaign Escrow"
-      />
-
-      {/* Live Soroban Escrow Multi-Token Balance Monitor (#71) */}
-      <EscrowBalanceMonitor contractAddress={STELLAR_CONFIG.contractId} pollingIntervalMs={5000} />
-
-      {/* Escrow Auto-Refill Status Banner */}
-      <div className="relative overflow-hidden bg-white/80 dark:bg-zinc-900/80 backdrop-blur-xl border border-slate-200 dark:border-zinc-800 rounded-3xl p-6 shadow-sm mb-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-12 h-12 bg-amber-500/10 rounded-2xl flex items-center justify-center border border-amber-500/20 text-amber-600 dark:text-amber-400">
-            <Coins className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h4 className="font-bold text-base text-zinc-900 dark:text-white">
-                Escrow Auto-Refill Engine
-              </h4>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 uppercase">
-                Active &bull; 15% Trigger
-              </span>
-            </div>
-            <p className="text-xs text-muted-foreground mt-0.5 max-w-xl">
-              Monitors smart contract escrow reserves. Automatically triggers merchant alerts and
-              pre-approved refills when campaign balances fall below the configurable threshold.
-            </p>
-          </div>
-        </div>
-
-        <Button
-          onClick={() => onTabChange("my-campaigns")}
-          variant="outline"
-          className="rounded-xl border-indigo-500/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/20 text-xs font-semibold px-4 py-2"
+      {/* Collapsible System & Reserve Health (hidden by default for cleaner end-user overview) */}
+      <div className="mb-8">
+        <button
+          type="button"
+          onClick={() => setShowSystemHealth((v) => !v)}
+          className="text-xs font-semibold text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white underline underline-offset-4 mb-3"
         >
-          Manage Thresholds
-        </Button>
+          {showSystemHealth ? "Hide system & reserve health" : "Show system & reserve health"}
+        </button>
+
+        {showSystemHealth && (
+          <div className="space-y-6">
+            <ContractTTLRestorer
+              contractAddress={STELLAR_CONFIG.contractId}
+              campaignName="Primary Campaign Escrow"
+            />
+            <EscrowBalanceMonitor
+              contractAddress={STELLAR_CONFIG.contractId}
+              pollingIntervalMs={5000}
+            />
+
+            <div className="relative overflow-hidden bg-white/80 dark:bg-zinc-900/80 backdrop-blur-xl border border-slate-200 dark:border-zinc-800 rounded-3xl p-6 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 bg-amber-500/10 rounded-2xl flex items-center justify-center border border-amber-500/20 text-amber-600 dark:text-amber-400">
+                  <Coins className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h4 className="font-bold text-base text-zinc-900 dark:text-white">
+                      Escrow Auto-Refill Engine
+                    </h4>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 uppercase">
+                      Active &bull; 15% Trigger
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-0.5 max-w-xl">
+                    Monitors campaign reserves and triggers alerts when balances fall below your
+                    configured threshold.
+                  </p>
+                </div>
+              </div>
+
+              <Button
+                onClick={() => onTabChange("my-campaigns")}
+                variant="outline"
+                className="rounded-xl border-indigo-500/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/20 text-xs font-semibold px-4 py-2"
+              >
+                Manage Thresholds
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Bento Grid Stats */}

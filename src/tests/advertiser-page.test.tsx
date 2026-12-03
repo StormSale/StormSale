@@ -87,7 +87,7 @@ describe("Advertiser page navigation", () => {
   it("opens every section from the sidebar, including Affiliate Applications", async () => {
     const onBack = vi.fn();
     render(<Advertiser onBack={onBack} />);
-    expect(screen.getByText("TTL restorer")).toBeTruthy();
+    expect(screen.getByText("Advertiser Command Center")).toBeTruthy();
 
     const sections: Array<[string, string]> = [
       ["Create Campaign", "Create content"],
@@ -107,7 +107,7 @@ describe("Advertiser page navigation", () => {
     }
 
     fireEvent.click(screen.getByRole("button", { name: "tab:Dashboard Overview" }));
-    expect(await screen.findByText("TTL restorer")).toBeTruthy();
+    expect(await screen.findByText("Advertiser Command Center")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Go back" }));
     expect(onBack).toHaveBeenCalledOnce();
@@ -128,14 +128,19 @@ describe("Advertiser page navigation", () => {
     const shortcuts = () =>
       screen
         .getAllByRole("button")
-        .filter((b) => !b.textContent?.startsWith("tab:") && b.textContent !== "Go back");
+        .filter(
+          (b) =>
+            !b.textContent?.startsWith("tab:") &&
+            b.textContent !== "Go back" &&
+            !b.textContent?.includes("system & reserve health"),
+        );
     const count = shortcuts().length;
     expect(count).toBeGreaterThan(0);
     for (let i = 0; i < count; i++) {
       fireEvent.click(shortcuts()[i]);
       // Each shortcut leaves the overview for a section; return to try the next.
       fireEvent.click(screen.getByRole("button", { name: "tab:Dashboard Overview" }));
-      await screen.findByText("TTL restorer");
+      await screen.findByText("Advertiser Command Center");
     }
   });
 });
