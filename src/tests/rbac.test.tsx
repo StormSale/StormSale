@@ -42,7 +42,7 @@ describe("Role-Based Access Control (RBAC) & Route Guards Suite (#110)", () => {
       );
 
       expect(html).toContain("Authentication Required");
-      expect(html).toContain("Connect Stellar Wallet");
+      expect(html).toContain("Sign Up / Log In");
       expect(html).not.toContain("private-dashboard");
     });
 
@@ -84,7 +84,7 @@ describe("Role-Based Access Control (RBAC) & Route Guards Suite (#110)", () => {
 
       expect(html).toContain('data-testid="unauthorized-banner"');
       expect(html).toContain('role="alert"');
-      expect(html).toContain("Access Restricted: Direct Page Bypass Detected");
+      expect(html).toContain("Switch Role to View This Page");
       expect(html).toContain("ADVERTISER");
       expect(html).toContain("AFFILIATE");
       expect(html).toContain("Go to My ADVERTISER Dashboard");

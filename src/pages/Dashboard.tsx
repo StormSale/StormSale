@@ -261,8 +261,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
           </Button>
         </div>
 
-        {/* Role Cards Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 max-w-7xl">
+        {/* Role Cards Grid (2x2 balanced layout: primary roles top, compliance/admin bottom) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-5xl">
           {roles.map((role, index) => {
             const IconComponent = role.icon;
             const isQuickEntry = role.id === "advertiser" || role.id === "affiliate";
