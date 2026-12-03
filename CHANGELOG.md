@@ -5,6 +5,14 @@
 
 ### Features
 
+* **rbac:** replace Connect Wallet gate with cryptographic Sign Up/Log In and simplify RBAC copy ([720ccf6](https://github.com/StormSale/StormSale/commit/720ccf6999c0040490033bf6982321faa85550b8))
+* **ux:** simplify Advertiser Create Campaign and Overview for end users ([1a920b5](https://github.com/StormSale/StormSale/commit/1a920b5859bb5827cc2c855bef220d217c6062f6))
+
+# [1.8.0](https://github.com/StormSale/StormSale/compare/v1.7.0...v1.8.0) (2026-12-03)
+
+
+### Features
+
 * **ux:** simplify Advertiser Create Campaign and Overview for end users ([1a920b5](https://github.com/StormSale/StormSale/commit/1a920b5859bb5827cc2c855bef220d217c6062f6))
 
 # [1.7.0](https://github.com/StormSale/StormSale/compare/v1.6.0...v1.7.0) (2026-12-03)
