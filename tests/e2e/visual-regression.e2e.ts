@@ -160,7 +160,8 @@ test.describe("Multi-Resolution Visual Regression: 375px vs 1440px (#94)", () =>
     // 1. Mobile Viewport (375px)
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/");
-    await visible(page.getByRole("button", { name: "Connect Wallet" })).click();
+    await visible(page.getByRole("button", { name: /Sign Up \/ Log In/i })).click();
+    await page.getByRole("button", { name: /Use external wallet/i }).click();
     await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeVisible();
     await stabilizePage(page);
 
@@ -186,7 +187,8 @@ test.describe("Multi-Resolution Visual Regression: 375px vs 1440px (#94)", () =>
 
     // 2. Desktop Viewport (1440px)
     await page.setViewportSize({ width: 1440, height: 900 });
-    await visible(page.getByRole("button", { name: "Connect Wallet" })).click();
+    await visible(page.getByRole("button", { name: /Sign Up \/ Log In/i })).click();
+    await page.getByRole("button", { name: /Use external wallet/i }).click();
     await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeVisible();
     await stabilizePage(page);
 

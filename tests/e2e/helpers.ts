@@ -162,11 +162,19 @@ export function visible(locator: Locator) {
   return locator.filter({ visible: true }).first();
 }
 
+export async function openExternalWalletModal(page: Page) {
+  await visible(page.getByRole("button", { name: /Sign Up \/ Log In|Sign In/i })).click();
+  await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeVisible();
+  await page.getByRole("button", { name: /Use external wallet/i }).click();
+  await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeVisible();
+}
+
 export async function connectWithDemoAccount(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "Connect Wallet" }).first().click();
-  await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeVisible();
-  await page.getByRole("button", { name: /1-Tap Demo Account/ }).click();
+  await page
+    .getByRole("button", { name: /Try Instant Demo/i })
+    .first()
+    .click();
   await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeVisible();
 }
 

@@ -3,10 +3,10 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent } from "../components/ui/card";
 import { useWeb3 } from "../hooks/useWeb3";
 import { ThemeToggle } from "../components/shared/ThemeToggle";
+import { CryptoAuthModal } from "../components/shared/CryptoAuthModal";
 import {
   Shield,
   Zap,
-  ArrowRight,
   Star,
   Lock,
   Timer,
@@ -28,8 +28,9 @@ interface LandingProps {
 }
 
 export const Landing: React.FC<LandingProps> = ({ onViewLeaderboard }) => {
-  const { openWalletModal, connectWallet } = useWeb3();
+  const { connectWallet } = useWeb3();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
 
   const stats = [
     { value: "500+", label: "Active Campaigns" },
@@ -141,11 +142,11 @@ export const Landing: React.FC<LandingProps> = ({ onViewLeaderboard }) => {
           <div className="flex items-center space-x-2 sm:space-x-4">
             <ThemeToggle />
             <Button
-              onClick={openWalletModal}
+              onClick={() => setIsAuthOpen(true)}
               className="rounded-2xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white shadow-lg shadow-indigo-500/25 transition-all h-9 sm:h-10 md:h-12 px-3.5 sm:px-6 font-bold text-xs sm:text-sm border-0"
             >
-              <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-1 sm:mr-2" />
-              Connect Wallet
+              <Fingerprint className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-1 sm:mr-2" />
+              Sign In
             </Button>
             <button
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
@@ -258,28 +259,20 @@ export const Landing: React.FC<LandingProps> = ({ onViewLeaderboard }) => {
               className="flex flex-col sm:flex-row flex-wrap gap-3.5 w-full sm:w-auto"
             >
               <Button
+                onClick={() => setIsAuthOpen(true)}
+                size="lg"
+                className="w-full sm:w-auto rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-sky-500 hover:from-blue-500 hover:to-indigo-400 text-white shadow-xl shadow-blue-500/25 transition-all transform hover:-translate-y-1 h-14 px-6 text-base md:text-lg font-bold border-0 flex items-center justify-center space-x-2"
+              >
+                <Fingerprint className="w-5 h-5 mr-1" />
+                <span>Sign Up / Log In</span>
+              </Button>
+              <Button
                 onClick={() => connectWallet("mock")}
                 size="lg"
                 className="w-full sm:w-auto rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white shadow-xl shadow-emerald-500/25 transition-all transform hover:-translate-y-1 h-14 px-6 text-base md:text-lg font-bold border-0 flex items-center justify-center space-x-2"
               >
                 <Zap className="w-5 h-5 mr-1" />
-                <span>Quick Start (Testnet Demo)</span>
-              </Button>
-              <Button
-                onClick={() => connectWallet("passkey")}
-                size="lg"
-                className="w-full sm:w-auto rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-sky-500 hover:from-blue-500 hover:to-indigo-400 text-white shadow-xl shadow-blue-500/25 transition-all transform hover:-translate-y-1 h-14 px-6 text-base md:text-lg font-bold border-0 flex items-center justify-center space-x-2"
-              >
-                <Fingerprint className="w-5 h-5 mr-1" />
-                <span>Continue with Passkey</span>
-              </Button>
-              <Button
-                onClick={openWalletModal}
-                size="lg"
-                className="w-full sm:w-auto rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-100 shadow-lg transition-all transform hover:-translate-y-1 h-14 px-6 text-base md:text-lg font-bold border-0"
-              >
-                <span>Connect Wallet</span>
-                <ArrowRight className="w-5 h-5 ml-2" />
+                <span>Try Instant Demo</span>
               </Button>
               {onViewLeaderboard && (
                 <Button
@@ -646,11 +639,11 @@ export const Landing: React.FC<LandingProps> = ({ onViewLeaderboard }) => {
           </p>
           <div className="relative z-10 flex flex-col sm:flex-row justify-center items-center gap-4">
             <Button
-              onClick={openWalletModal}
+              onClick={() => setIsAuthOpen(true)}
               size="lg"
               className="h-14 px-8 rounded-2xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white text-base md:text-lg font-bold transition-transform hover:-translate-y-1 shadow-xl shadow-indigo-500/20 border-0"
             >
-              Connect Wallet
+              Get Started Free
             </Button>
             <a
               href="https://t.me/+BcK-BIQO0OhiZjk8"
@@ -673,6 +666,7 @@ export const Landing: React.FC<LandingProps> = ({ onViewLeaderboard }) => {
       </section>
 
       {/* Footer */}
+      <CryptoAuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
       <footer
         id="community"
         className="bg-white dark:bg-[#09090b] border-t border-slate-200 dark:border-zinc-800 relative z-10"

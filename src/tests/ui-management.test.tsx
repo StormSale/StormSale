@@ -488,11 +488,13 @@ describe("UI management components", () => {
         <Header />
       </TooltipProvider>,
     );
-    fireEvent.click(screen.getAllByRole("button", { name: "Connect Wallet" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Sign In" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: /Use external wallet/i }));
     expect(mockWeb3.openWalletModal).toHaveBeenCalledOnce();
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Menu" }));
-    fireEvent.click(screen.getByRole("button", { name: "Select Stellar Wallet" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Sign In" })[1]);
+    fireEvent.click(screen.getByRole("button", { name: /Use external wallet/i }));
     expect(mockWeb3.openWalletModal).toHaveBeenCalledTimes(2);
   });
 });

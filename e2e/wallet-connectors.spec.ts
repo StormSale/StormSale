@@ -1,5 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { assumeRole, connectWithDemoAccount, mockBackend, visible } from "../tests/e2e/helpers";
+import {
+  assumeRole,
+  connectWithDemoAccount,
+  mockBackend,
+  openExternalWalletModal,
+  visible,
+} from "../tests/e2e/helpers";
 
 test.describe("E2E Automated Smoke Tests: Wallet Connectors & Core Flows", () => {
   test.beforeEach(async ({ page }) => {
@@ -8,8 +14,7 @@ test.describe("E2E Automated Smoke Tests: Wallet Connectors & Core Flows", () =>
 
   test("wallet modal opens and displays all supported connectors", async ({ page }) => {
     await page.goto("/");
-    await visible(page.getByRole("button", { name: /Connect Wallet/i })).click();
-    await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeVisible();
+    await openExternalWalletModal(page);
 
     // Verify all wallet connectors are listed and visible
     await expect(page.getByText("Freighter", { exact: true })).toBeVisible();

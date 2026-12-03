@@ -1,5 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { VALID_WATCH_KEY, connectWithDemoAccount, mockBackend, visible } from "./helpers";
+import {
+  VALID_WATCH_KEY,
+  connectWithDemoAccount,
+  mockBackend,
+  openExternalWalletModal,
+  visible,
+} from "./helpers";
 
 test.describe("Journey: wallet connection", () => {
   test.beforeEach(async ({ page }) => {
@@ -8,8 +14,7 @@ test.describe("Journey: wallet connection", () => {
 
   test("visitor opens the wallet modal and closes it again", async ({ page }) => {
     await page.goto("/");
-    await visible(page.getByRole("button", { name: "Connect Wallet" })).click();
-    await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeVisible();
+    await openExternalWalletModal(page);
     await expect(page.getByText("Freighter", { exact: true })).toBeVisible();
     await expect(page.getByText("Albedo", { exact: true })).toBeVisible();
 
@@ -23,12 +28,12 @@ test.describe("Journey: wallet connection", () => {
 
     await page.getByRole("button", { name: "Disconnect" }).click();
     await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeHidden();
-    await expect(visible(page.getByRole("button", { name: "Connect Wallet" }))).toBeVisible();
+    await expect(visible(page.getByRole("button", { name: /Sign Up \/ Log In/i }))).toBeVisible();
   });
 
   test("read-only mode rejects a malformed Stellar key", async ({ page }) => {
     await page.goto("/");
-    await visible(page.getByRole("button", { name: "Connect Wallet" })).click();
+    await openExternalWalletModal(page);
     await page.getByRole("button", { name: /Read-Only Watch Mode/ }).click();
     await page.getByPlaceholder(/^GXXXX/).fill("not-a-key");
     await page.getByRole("button", { name: "Connect Watch Key" }).click();
@@ -43,7 +48,7 @@ test.describe("Journey: wallet connection", () => {
 
   test("read-only mode accepts a well-formed Stellar key", async ({ page }) => {
     await page.goto("/");
-    await visible(page.getByRole("button", { name: "Connect Wallet" })).click();
+    await openExternalWalletModal(page);
     await page.getByRole("button", { name: /Read-Only Watch Mode/ }).click();
     await page.getByPlaceholder(/^GXXXX/).fill(VALID_WATCH_KEY);
     await page.getByRole("button", { name: "Connect Watch Key" }).click();

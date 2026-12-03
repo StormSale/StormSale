@@ -83,8 +83,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
     {
       id: "advertiser",
       title: "Advertiser",
-      description:
-        "Create campaigns, log sales, and manage your affiliate programs securely on-chain.",
+      description: "Launch campaigns, fund rewards, and track partner sales in one place.",
       icon: Megaphone,
       colorClasses: {
         border: "border-indigo-500/50",
@@ -96,18 +95,17 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       iconColor: "text-indigo-500",
       bgClass: "bg-indigo-50 dark:bg-indigo-900/20",
       features: [
-        "Deploy Soroban Smart Contracts",
-        "Log Encrypted Sales",
-        "Manage Affiliate Payouts",
+        "Create a campaign in minutes",
+        "Review partner sales & conversions",
+        "Manage reward payouts",
       ],
       consentText:
-        "By assuming this role, you agree to deploy smart contracts and authorize XLM transactions for affiliate payouts.",
+        "By continuing as an Advertiser, you can create campaigns and fund affiliate rewards.",
     },
     {
       id: "affiliate",
       title: "Affiliate",
-      description:
-        "Join campaigns, track sales, and claim your commissions securely with fast payouts.",
+      description: "Join campaigns, share your tracking link, and withdraw your earnings anytime.",
       icon: Users,
       colorClasses: {
         border: "border-emerald-500/50",
@@ -118,15 +116,14 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       gradient: "from-emerald-500/20 to-teal-500/5",
       iconColor: "text-emerald-500",
       bgClass: "bg-emerald-50 dark:bg-emerald-900/20",
-      features: ["Join Affiliate Programs", "Track Conversion Analytics", "Claim XLM Commissions"],
+      features: ["Browse active campaigns", "Share your tracking link", "Withdraw your earnings"],
       consentText:
-        "By assuming this role, you agree to receive encrypted tracking IDs and claim authorized XLM payouts.",
+        "By continuing as an Affiliate, you can join campaigns and claim your earned commissions.",
     },
     {
       id: "auditor",
       title: "Auditor",
-      description:
-        "Access encrypted sale data with proper authorization and compliance verification.",
+      description: "Verify transaction records and compliance reports.",
       icon: Eye,
       colorClasses: {
         border: "border-slate-500/50",
@@ -137,15 +134,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       gradient: "from-slate-500/20 to-zinc-500/5",
       iconColor: "text-slate-500",
       bgClass: "bg-slate-100 dark:bg-slate-800/40",
-      features: ["Verify On-Chain Data", "Compliance Verification", "Audit Trial Analysis"],
-      consentText:
-        "By assuming this role, you agree to verify encrypted transactions strictly for compliance purposes.",
+      features: ["Verify transaction records", "Compliance checks", "Audit trail review"],
+      consentText: "Compliance verification access for authorized auditors.",
     },
     {
       id: "admin",
       title: "Admin",
-      description:
-        "Access platform emergency kill-switch, smart contract circuit breakers, and audit controls.",
+      description: "Platform safety controls, emergency pause, and audit oversight.",
       icon: ShieldAlert,
       colorClasses: {
         border: "border-rose-500/50",
@@ -156,13 +151,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       gradient: "from-rose-500/20 to-red-500/5",
       iconColor: "text-rose-500",
       bgClass: "bg-rose-50 dark:bg-rose-900/20",
-      features: [
-        "Emergency Protocol Kill-Switch",
-        "Contract Circuit Breakers",
-        "Security Audit Trail",
-      ],
-      consentText:
-        "By assuming this role, you acknowledge administrative authorization to execute protocol-wide circuit breakers.",
+      features: ["Platform safety controls", "Emergency pause", "Security audit trail"],
+      consentText: "Administrative access for platform-wide safety controls.",
     },
   ];
 
@@ -257,8 +247,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               Select Your Role
             </h1>
             <p className="text-sm sm:text-lg text-zinc-500 dark:text-zinc-400 font-medium max-w-xl">
-              Choose your primary persona to interact with the protocol. This will configure your
-              dashboard and smart contract permissions.
+              Pick how you want to use StormSale today — launch a campaign as an Advertiser or earn
+              commissions as an Affiliate.
             </p>
           </div>
           <Button

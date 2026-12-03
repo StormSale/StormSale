@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
   mockBackend,
   connectWithDemoAccount,
+  openExternalWalletModal,
   assumeRole,
   visible,
   DEMO_ADDRESS_SHORT,
@@ -18,11 +19,7 @@ test.describe("Automated Wallet Connect E2E & Dashboard Entry (#92)", () => {
     await expect(page).toHaveTitle(/StormSale/i);
 
     // 2. Automated connection without manual popup input
-    const connectBtn = visible(page.getByRole("button", { name: "Connect Wallet" }));
-    await expect(connectBtn).toBeVisible();
-    await connectBtn.click();
-
-    await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeVisible();
+    await openExternalWalletModal(page);
     const demoConnector = page.getByRole("button", { name: /1-Tap Demo Account/i });
     await expect(demoConnector).toBeVisible();
     await demoConnector.click();
@@ -53,7 +50,7 @@ test.describe("Automated Wallet Connect E2E & Dashboard Entry (#92)", () => {
 
     // 3. Disconnect cleanly from dashboard returns to Landing view
     await page.getByRole("button", { name: "Disconnect" }).first().click();
-    await expect(visible(page.getByRole("button", { name: "Connect Wallet" }))).toBeVisible();
+    await expect(visible(page.getByRole("button", { name: /Sign Up \/ Log In/i }))).toBeVisible();
   });
 
   test("admin emergency kill-switch route access via dashboard role selection", async ({
