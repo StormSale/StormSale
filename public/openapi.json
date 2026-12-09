@@ -1,0 +1,149 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "StormSale Protocol API",
+    "version": "1.8.0",
+    "description": "REST API for StormSale decentralized affiliate, custom links, click-stream telemetry, and branding endpoints."
+  },
+  "servers": [
+    {
+      "url": "https://testnet.stormsale.io",
+      "description": "Stellar Testnet"
+    },
+    {
+      "url": "https://stormsale.io",
+      "description": "Production"
+    }
+  ],
+  "paths": {
+    "/api/custom-links/register": {
+      "post": {
+        "summary": "Register a custom affiliate short link",
+        "tags": [
+          "Custom Links"
+        ],
+        "responses": {
+          "201": {
+            "description": "Created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "409": {
+            "description": "Slug already taken"
+          }
+        }
+      }
+    },
+    "/api/custom-links/availability": {
+      "get": {
+        "summary": "Check custom slug availability",
+        "tags": [
+          "Custom Links"
+        ],
+        "responses": {
+          "200": {
+            "description": "Availability status"
+          }
+        }
+      }
+    },
+    "/api/custom-links/resolve": {
+      "get": {
+        "summary": "Resolve a custom short link slug",
+        "tags": [
+          "Custom Links"
+        ],
+        "responses": {
+          "200": {
+            "description": "Resolved target"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/custom-links/list": {
+      "get": {
+        "summary": "List custom links for an affiliate wallet",
+        "tags": [
+          "Custom Links"
+        ],
+        "responses": {
+          "200": {
+            "description": "List of links"
+          }
+        }
+      }
+    },
+    "/api/custom-links/delete": {
+      "delete": {
+        "summary": "Delete a custom short link",
+        "tags": [
+          "Custom Links"
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/affiliate/click-stream": {
+      "get": {
+        "summary": "Fetch affiliate click-stream analytics",
+        "tags": [
+          "Affiliate"
+        ],
+        "responses": {
+          "200": {
+            "description": "Click-stream events"
+          }
+        }
+      }
+    },
+    "/api/affiliate/issues": {
+      "get": {
+        "summary": "List affiliate dispute and issue reports",
+        "tags": [
+          "Affiliate"
+        ],
+        "responses": {
+          "200": {
+            "description": "Issue reports"
+          }
+        }
+      }
+    },
+    "/api/telemetry/web-vitals": {
+      "post": {
+        "summary": "Ingest Core Web Vitals telemetry",
+        "tags": [
+          "Telemetry"
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted"
+          }
+        }
+      }
+    },
+    "/api/branding/cname": {
+      "get": {
+        "summary": "Verify custom advertiser CNAME configuration",
+        "tags": [
+          "Branding"
+        ],
+        "responses": {
+          "200": {
+            "description": "Verification result"
+          }
+        }
+      }
+    }
+  }
+}
