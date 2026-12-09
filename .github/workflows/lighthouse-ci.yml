@@ -1,0 +1,73 @@
+name: Lighthouse CI Performance Gate
+
+on:
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  lighthouse:
+    name: Lighthouse Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Run Lighthouse CI
+        id: lhci
+        continue-on-error: true
+        run: npx --yes @lhci/cli@0.14.x autorun --config=./lighthouserc.json
+
+      - name: Post Lighthouse Scorecard Comment
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const manifestPath = '.lighthouseci/manifest.json';
+            let body = '### Lighthouse CI Performance Scorecard\n\n';
+            if (fs.existsSync(manifestPath)) {
+              const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+              const rep = manifest.find((m) => m.isRepresentativeRun) || manifest[0];
+              if (rep && rep.summary) {
+                const pct = (v) => `${Math.round((v || 0) * 100)}`;
+                body += '| Category | Score | Threshold | Status |\n|---|---:|---:|---|\n';
+                const rows = [
+                  ['Performance', rep.summary.performance, 0.85],
+                  ['Accessibility', rep.summary.accessibility, 0.90],
+                  ['Best Practices', rep.summary['best-practices'], 0.90],
+                  ['SEO', rep.summary.seo, 0.85],
+                ];
+                for (const [name, score, min] of rows) {
+                  const pass = (score || 0) >= min ? 'PASS' : 'FAIL';
+                  body += `| ${name} | ${pct(score)} | ${pct(min)} | ${pass} |\n`;
+                }
+              }
+            } else {
+              body += 'Lighthouse CI manifest not generated.';
+            }
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });
+
+      - name: Fail job if Lighthouse assertions failed
+        if: steps.lhci.outcome == 'failure'
+        run: exit 1
