@@ -1,5 +1,22 @@
 # Changelog
 
+# [1.9.0](https://github.com/StormSale/StormSale/compare/v1.8.0...v1.9.0) (2026-12-13)
+
+
+### Bug Fixes
+
+* **soroban:** align create_campaign ABI and decode contract errors ([c80b07f](https://github.com/StormSale/StormSale/commit/c80b07fc2051a1e46f21b966a0365c62d9254317))
+* **theme:** enable class-based dark mode variant for Tailwind v4 ([7009e80](https://github.com/StormSale/StormSale/commit/7009e800e443d8f9823b35b6d22be1b062a4b60f))
+
+
+### Features
+
+* **landing:** highlight team split pay and temporary Stellar receive accounts ([b571e52](https://github.com/StormSale/StormSale/commit/b571e5278a8a42e55ef2ba7b2be4d2d73fe07498))
+* **onboarding:** complete Phases 1-3 and add Storm crest to role header ([1b7bd88](https://github.com/StormSale/StormSale/commit/1b7bd8897aaa52a94396ac517565575ef532fc0e))
+* **payouts:** wire Affiliate Quick Start Guide and Phase 4 live claim flow ([5418e7f](https://github.com/StormSale/StormSale/commit/5418e7f9194b61b85ffb976859eefa5ec057d685))
+* **ux:** remove landing header from authenticated role dashboards ([503f75a](https://github.com/StormSale/StormSale/commit/503f75a5e62ca5f587e9bac16a3e7d0790cdfc63))
+* **ux:** remove outer header and developer HUD from Role Selection page ([f5b500a](https://github.com/StormSale/StormSale/commit/f5b500a8d199c0c70b264493788e5ffe07a458a4))
+
 # [1.8.0](https://github.com/StormSale/StormSale/compare/v1.7.0...v1.8.0) (2026-12-03)
 
 
