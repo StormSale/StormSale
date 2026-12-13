@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
@@ -46,7 +47,7 @@
     --ring: 142 70% 50%;
   }
 
-  [data-theme='high-contrast'],
+  [data-theme="high-contrast"],
   .high-contrast {
     --background: 0 0% 0%;
     --foreground: 0 0% 100%;
@@ -123,7 +124,8 @@
 }
 
 @keyframes pulse-glow {
-  0%, 100% {
+  0%,
+  100% {
     opacity: 0.4;
     transform: scale(1);
   }
