@@ -54,8 +54,12 @@ interface UseSorobanOperationsParams {
 
 const isWalletExtensionConnector = (
   connector: WalletType | null,
-): connector is "freighter" | "albedo" | "xbull" =>
-  connector === "freighter" || connector === "albedo" || connector === "xbull";
+): connector is "freighter" | "albedo" | "xbull" | "passkey" | "ledger" =>
+  connector === "freighter" ||
+  connector === "albedo" ||
+  connector === "xbull" ||
+  connector === "passkey" ||
+  connector === "ledger";
 
 export function useSorobanOperations({
   userAddress,
@@ -326,7 +330,8 @@ export function useSorobanOperations({
               status: "claimed",
             });
           }
-          setTimeout(() => refreshBalance(userAddress), 1000);
+          void refreshBalance(userAddress);
+          setTimeout(() => refreshBalance(userAddress), 1500);
           return res;
         }
 
@@ -392,7 +397,8 @@ export function useSorobanOperations({
             campaignId,
             connectorType,
           );
-          setTimeout(() => refreshBalance(userAddress), 1000);
+          void refreshBalance(userAddress);
+          setTimeout(() => refreshBalance(userAddress), 1500);
           return res;
         }
 

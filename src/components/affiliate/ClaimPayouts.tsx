@@ -17,6 +17,7 @@ import {
   Repeat,
   Lock,
   Building2,
+  ExternalLink,
 } from "lucide-react";
 import {
   type ClaimableCampaignItem,
@@ -73,7 +74,7 @@ export interface ClaimPayoutsProps {
 }
 
 export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
-  const { userAddress, batchClaimPayoutsOnChain, claimPayoutOnChain } = useWeb3();
+  const { userAddress, batchClaimPayoutsOnChain, claimPayoutOnChain, refreshBalances } = useWeb3();
   const { showNotification } = useNotification();
 
   // Affiliate tax compliance (Issue #457)
@@ -86,6 +87,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [isBatchClaiming, setIsBatchClaiming] = useState(false);
   const [claimingId, setClaimingId] = useState<number | null>(null);
+  const [claimedTxHashes, setClaimedTxHashes] = useState<Record<number, string>>({});
   const [receipt, setReceipt] = useState<BatchClaimReceipt | null>(null);
 
   const [isFrozen, setIsFrozen] = useState(() =>
@@ -351,9 +353,13 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
       const res = await claimPayoutOnChain(campaignId, target?.assetCode, claimAmount);
       recordAffiliateClaim(userAddress || "", campaignId, claimAmount);
       refreshQuota();
+      if (res.txHash) {
+        setClaimedTxHashes((prev) => ({ ...prev, [campaignId]: res.txHash }));
+      }
       setCampaigns((prev) =>
         prev.map((c) => (c.campaignId === campaignId ? { ...c, status: "claimed" } : c)),
       );
+      void refreshBalances?.();
       if (shouldDeliverAffiliateNotification("payout")) {
         showNotification({
           type: "success",
@@ -879,41 +885,54 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                       </TableCell>
 
                       <TableCell className="py-4 pr-6 text-right">
-                        <Button
-                          size="sm"
-                          loading={claimingId === camp.campaignId}
-                          cooldown
-                          disabled={
-                            !isMatured ||
-                            isBelowMinClaimThreshold(camp.claimableXlm, camp.assetCode) ||
-                            claimingId === camp.campaignId ||
-                            isBatchClaiming ||
-                            isFrozen
-                          }
-                          onClick={() => handleSingleClaim(camp.campaignId)}
-                          className={`rounded-xl text-xs font-semibold h-8 px-3 transition-colors ${
-                            isFrozen
-                              ? "bg-zinc-800 text-zinc-400 cursor-not-allowed opacity-70"
-                              : isMatured
-                                ? "bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white"
-                                : "bg-slate-100 dark:bg-zinc-800 text-zinc-400 cursor-not-allowed"
-                          }`}
-                          data-testid={`btn-claim-single-${camp.campaignId}`}
-                        >
-                          {isFrozen ? (
-                            <>
-                              <Lock className="w-3 h-3 mr-1 text-rose-400" />
-                              <span>Frozen</span>
-                            </>
-                          ) : (
-                            <>
-                              <Zap className="w-3 h-3 mr-1" />
-                              <span>
-                                {claimingId === camp.campaignId ? "Claiming..." : "Claim Single"}
-                              </span>
-                            </>
-                          )}
-                        </Button>
+                        {isClaimed && claimedTxHashes[camp.campaignId] ? (
+                          <a
+                            href={`https://stellar.expert/explorer/testnet/tx/${encodeURIComponent(claimedTxHashes[camp.campaignId])}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                            data-testid={`tx-link-${camp.campaignId}`}
+                          >
+                            <span>View Tx</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        ) : (
+                          <Button
+                            size="sm"
+                            loading={claimingId === camp.campaignId}
+                            cooldown
+                            disabled={
+                              !isMatured ||
+                              isBelowMinClaimThreshold(camp.claimableXlm, camp.assetCode) ||
+                              claimingId === camp.campaignId ||
+                              isBatchClaiming ||
+                              isFrozen
+                            }
+                            onClick={() => handleSingleClaim(camp.campaignId)}
+                            className={`rounded-xl text-xs font-semibold h-8 px-3 transition-colors ${
+                              isFrozen
+                                ? "bg-zinc-800 text-zinc-400 cursor-not-allowed opacity-70"
+                                : isMatured
+                                  ? "bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white"
+                                  : "bg-slate-100 dark:bg-zinc-800 text-zinc-400 cursor-not-allowed"
+                            }`}
+                            data-testid={`btn-claim-single-${camp.campaignId}`}
+                          >
+                            {isFrozen ? (
+                              <>
+                                <Lock className="w-3 h-3 mr-1 text-rose-400" />
+                                <span>Frozen</span>
+                              </>
+                            ) : (
+                              <>
+                                <Zap className="w-3 h-3 mr-1" />
+                                <span>
+                                  {claimingId === camp.campaignId ? "Claiming..." : "Claim Single"}
+                                </span>
+                              </>
+                            )}
+                          </Button>
+                        )}
                       </TableCell>
                     </TableRow>
                   );

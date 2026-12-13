@@ -24,6 +24,7 @@ import {
   Award,
   GitBranch,
   Lock,
+  X,
 } from "lucide-react";
 import { useWeb3 } from "../../context/Web3Context";
 import { getAffiliateProfile } from "../../lib/affiliateLeaderboard";
@@ -302,6 +303,7 @@ export const AffiliateOverview: React.FC<AffiliateOverviewProps> = ({
   onNavigateToMilestones,
 }) => {
   const { userAddress } = useWeb3();
+  const [isQuickGuideOpen, setIsQuickGuideOpen] = useState(false);
   const [pendingCommission, setPendingCommission] = useState<string>(() => {
     try {
       return localStorage.getItem("stormsale.pendingCommission") || "45.50 XLM";
@@ -420,7 +422,11 @@ export const AffiliateOverview: React.FC<AffiliateOverviewProps> = ({
         </div>
         <div className="mt-6 lg:mt-0 flex items-center gap-3">
           <TerminologyGuideButton className="h-12 px-5 rounded-full" />
-          <Button className="bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white rounded-full px-6 h-12 font-semibold shadow-md transition-all">
+          <Button
+            type="button"
+            onClick={() => setIsQuickGuideOpen(true)}
+            className="bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white rounded-full px-6 h-12 font-semibold shadow-md transition-all"
+          >
             <Zap className="w-5 h-5 mr-2" />
             Quick Start Guide
           </Button>
@@ -726,6 +732,103 @@ export const AffiliateOverview: React.FC<AffiliateOverviewProps> = ({
           </div>
         </CardContent>
       </Card>
+
+      {isQuickGuideOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="affiliate-quick-guide-title"
+        >
+          <div className="relative w-full max-w-lg rounded-3xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 shadow-2xl p-6 space-y-5">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2
+                  id="affiliate-quick-guide-title"
+                  className="text-xl font-extrabold text-zinc-900 dark:text-white tracking-tight"
+                >
+                  Affiliate Quick Start Guide
+                </h2>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                  Follow these 4 steps to earn and withdraw on-chain commissions on Stellar Testnet.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsQuickGuideOpen(false)}
+                aria-label="Close quick start guide"
+                className="p-2 rounded-xl text-zinc-400 hover:text-zinc-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {(
+                [
+                  {
+                    step: "1",
+                    title: "Join an Active Campaign",
+                    desc: "Browse funded campaigns and enroll your Stellar account.",
+                    tab: "join-campaign" as AffiliateQuickActionTab,
+                    cta: "Join Campaign",
+                  },
+                  {
+                    step: "2",
+                    title: "Create & Share Your Referral Link",
+                    desc: "Generate a custom short link or QR code tied to your address.",
+                    tab: "custom-links" as AffiliateQuickActionTab,
+                    cta: "Open Links",
+                  },
+                  {
+                    step: "3",
+                    title: "Track Verified Referral Sales",
+                    desc: "Monitor conversions and clearing periods as buyers purchase.",
+                    tab: "my-sales" as AffiliateQuickActionTab,
+                    cta: "View Sales",
+                  },
+                  {
+                    step: "4",
+                    title: "Claim Commission Payouts",
+                    desc: "Withdraw cleared XLM or USDC rewards straight from Soroban escrow.",
+                    tab: "claim-payouts" as AffiliateQuickActionTab,
+                    cta: "Claim Payouts",
+                  },
+                ] as const
+              ).map((item) => (
+                <div
+                  key={item.step}
+                  className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/60"
+                >
+                  <div className="flex items-start gap-3">
+                    <span className="w-7 h-7 rounded-full bg-indigo-600 text-white text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5">
+                      {item.step}
+                    </span>
+                    <div>
+                      <div className="text-sm font-bold text-zinc-900 dark:text-white">
+                        {item.title}
+                      </div>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400">{item.desc}</p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setIsQuickGuideOpen(false);
+                      onNavigate?.(item.tab);
+                    }}
+                    className="rounded-xl text-xs font-semibold shrink-0"
+                  >
+                    {item.cta}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
