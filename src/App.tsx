@@ -18,7 +18,6 @@ import type { ZKRevenueProof } from "./types/zkProof";
 import { loadBrandConfig } from "./lib/branding";
 import { ProtectedRoute } from "./components/auth/ProtectedRoute";
 import { TooltipProvider } from "./components/ui/tooltip";
-import { Header } from "./components/shared/Header";
 import { ShortLinkRedirect } from "./components/affiliate/ShortLinkRedirect";
 import { AuditorCompliancePortal } from "./components/auditor/AuditorCompliancePortal";
 import { OfflineActionQueueBanner } from "./components/shared/OfflineActionQueueBanner";
@@ -344,7 +343,6 @@ function Router() {
           <Landing onViewLeaderboard={() => setIsPublicLeaderboardOpen(true)} />
         ) : (
           <div className="min-h-screen bg-background">
-            {currentPage !== "dashboard" && <Header onNavigate={handleNavigate} />}
             <main>
               {currentPage === "dashboard" && <Dashboard onNavigate={handleNavigate} />}
               {currentPage === "advertiser" && (

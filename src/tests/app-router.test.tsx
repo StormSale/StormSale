@@ -129,7 +129,7 @@ describe("App router integration", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Open advertiser" }));
     expect(await screen.findByRole("button", { name: "Advertiser page" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Header navigate" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Header navigate" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Advertiser page" }));
     expect(await screen.findByText("Dashboard page")).toBeTruthy();
 
