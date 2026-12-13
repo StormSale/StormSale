@@ -354,8 +354,9 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
       const res = await claimPayoutOnChain(campaignId, target?.assetCode, claimAmount);
       recordAffiliateClaim(userAddress || "", campaignId, claimAmount);
       refreshQuota();
-      if (res.txHash) {
-        setClaimedTxHashes((prev) => ({ ...prev, [campaignId]: res.txHash }));
+      const txHash = res.txHash;
+      if (txHash) {
+        setClaimedTxHashes((prev) => ({ ...prev, [campaignId]: txHash }));
       }
       setCampaigns((prev) =>
         prev.map((c) => (c.campaignId === campaignId ? { ...c, status: "claimed" } : c)),
