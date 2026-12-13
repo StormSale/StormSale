@@ -125,9 +125,11 @@ describe("App router integration", () => {
     mockState.connected = true;
     const view = render(<App />);
     expect(await screen.findByText("Dashboard page")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Header navigate" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Header navigate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open advertiser" }));
     expect(await screen.findByRole("button", { name: "Advertiser page" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Header navigate" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Advertiser page" }));
     expect(await screen.findByText("Dashboard page")).toBeTruthy();
 

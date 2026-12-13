@@ -38,10 +38,6 @@ test.describe("Automated Wallet Connect E2E & Dashboard Entry (#92)", () => {
     // 2. Acceptance criteria: Successful dashboard entry test
     await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeVisible();
 
-    // Verify HUD elements rendered on dashboard
-    await expect(page.getByText(/Stellar Testnet/i)).toBeVisible();
-    await expect(page.getByText(/XLM/i).first()).toBeVisible();
-
     // Verify all primary persona options exist on the dashboard
     await expect(page.getByRole("heading", { name: "Advertiser", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Affiliate", exact: true })).toBeVisible();

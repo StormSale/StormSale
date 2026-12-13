@@ -1,24 +1,11 @@
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { ThemeToggle } from "../components/shared/ThemeToggle";
+import { UserMenu } from "../components/shared/UserMenu";
 import { Button } from "../components/ui/button";
 import { useWeb3 } from "../hooks/useWeb3";
 import { useDashboardCache } from "../hooks/useDashboardCache";
-import { useOnlineStatus } from "../hooks/useOnlineStatus";
-import { InstallPwaBanner } from "../components/shared/InstallPwaBanner";
-import {
-  Megaphone,
-  Users,
-  Eye,
-  ArrowRight,
-  Shield,
-  CheckCircle2,
-  Wallet,
-  Activity,
-  Trophy,
-  ShieldAlert,
-  WifiOff,
-} from "lucide-react";
+import { Megaphone, Users, Eye, ArrowRight, Shield, CheckCircle2, ShieldAlert } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 interface DashboardProps {
@@ -27,7 +14,6 @@ interface DashboardProps {
 
 export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   const {
-    userAddress,
     userRole,
     updateUserRole,
     isConnected,
@@ -36,8 +22,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
     xlmBalance,
     connectorType,
   } = useWeb3();
-  const { metrics, hydrated, persistMetrics, invalidateCache } = useDashboardCache();
-  const isOnline = useOnlineStatus();
+  const { hydrated, persistMetrics, invalidateCache } = useDashboardCache();
   const [expandedRole, setExpandedRole] = useState<string | null>(null);
   const [hoveredRole, setHoveredRole] = useState<string | null>(null);
   const [isSigning, setIsSigning] = useState(false);
@@ -73,10 +58,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
     } finally {
       setIsSigning(false);
     }
-  };
-
-  const formatAddress = (address: string) => {
-    return `${address.slice(0, 6)}...${address.slice(-4)}`;
   };
 
   const roles = [
@@ -169,96 +150,43 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
 
   return (
     <div
-      className={`min-h-screen font-sans selection:bg-indigo-500/30 pb-24 transition-colors duration-700 ${getBgClass()}`}
+      className={`min-h-screen font-sans selection:bg-indigo-500/30 pb-20 transition-colors duration-700 ${getBgClass()}`}
     >
-      {/* HUD Header */}
-      <div className="border-b border-slate-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/70 backdrop-blur-xl sticky top-0 z-50">
-        <div className="container mx-auto px-4 py-3 sm:py-4 flex justify-between items-center">
-          <div className="flex items-center space-x-2.5 sm:space-x-3">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-indigo-500/10 flex items-center justify-center shrink-0">
-              <Activity className="w-4 h-4 sm:w-5 sm:h-5 text-indigo-500" />
-            </div>
-            <div>
-              <div className="text-[10px] sm:text-xs font-bold text-zinc-500 uppercase tracking-wider">
-                Network
-              </div>
-              <div className="text-xs sm:text-sm font-black text-zinc-900 dark:text-white flex items-center">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 mr-1.5 animate-pulse"></span>
-                Stellar {network || "Testnet"}
-              </div>
-            </div>
-          </div>
+      {/* Minimal Role Page Top Bar (no nav links or developer HUD) */}
+      <div className="border-b border-slate-200/70 dark:border-zinc-800/70 bg-white/70 dark:bg-zinc-900/70 backdrop-blur-xl sticky top-0 z-50">
+        <div className="container mx-auto px-4 py-3 flex justify-between items-center max-w-5xl">
+          <span className="text-lg font-black tracking-tight text-zinc-900 dark:text-white">
+            StormSale
+          </span>
 
-          <div className="flex items-center space-x-2 sm:space-x-4">
-            {!isOnline && (
-              <div
-                role="status"
-                aria-label="Offline Mode Active"
-                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-xl bg-amber-500/20 text-amber-500 dark:text-amber-400 border border-amber-500/40 text-xs font-bold animate-pulse"
-              >
-                <WifiOff className="w-3.5 h-3.5 shrink-0" />
-                <span>Offline Mode</span>
-                <span className="hidden sm:inline text-[10px] text-amber-600 dark:text-amber-300 font-medium">
-                  (Cached Data)
-                </span>
-              </div>
-            )}
-
+          <div className="flex items-center space-x-2 sm:space-x-3">
             <ThemeToggle />
-
-            {/* Wallet Address & Balance (Responsive) */}
-            {isConnected && userAddress && (
-              <div className="flex items-center space-x-2 bg-slate-100 dark:bg-zinc-800 px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl border border-slate-200 dark:border-zinc-700">
-                <Wallet className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                <span className="text-xs sm:text-sm font-mono font-bold text-zinc-900 dark:text-white">
-                  {formatAddress(userAddress)}
-                </span>
-                <span className="hidden sm:inline-block text-[10px] font-bold px-1.5 py-0.5 bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 rounded uppercase">
-                  {connectorType || "Stellar"}
-                </span>
-                <span className="hidden sm:inline-block text-[10px] font-bold px-1.5 py-0.5 bg-slate-200 dark:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded">
-                  {metrics.xlmBalance} XLM
-                </span>
-              </div>
-            )}
-
+            {isConnected && <UserMenu onNavigate={onNavigate} />}
             {isConnected && (
               <Button
                 onClick={() => disconnectWallet()}
                 variant="outline"
                 size="sm"
-                className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl font-bold text-xs"
+                aria-label="Disconnect"
+                className="h-9 px-3 rounded-xl font-semibold text-xs"
               >
-                Disconnect
+                Sign Out
               </Button>
             )}
           </div>
         </div>
       </div>
 
-      <div className="container mx-auto px-4 pt-8 sm:pt-16">
-        {/* PWA Install Banner */}
-        <InstallPwaBanner className="mb-6 sm:mb-8" />
-
+      <div className="container mx-auto px-4 pt-10 sm:pt-14 max-w-5xl">
         {/* Title */}
-        <div className="mb-8 sm:mb-12 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-3xl sm:text-4xl md:text-5xl font-black tracking-tighter mb-2 sm:mb-4 text-zinc-900 dark:text-white">
-              Select Your Role
-            </h1>
-            <p className="text-sm sm:text-lg text-zinc-500 dark:text-zinc-400 font-medium max-w-xl">
-              Pick how you want to use StormSale today — launch a campaign as an Advertiser or earn
-              commissions as an Affiliate.
-            </p>
-          </div>
-          <Button
-            onClick={() => onNavigate("leaderboard")}
-            variant="outline"
-            className="self-start sm:self-auto rounded-2xl border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 font-extrabold h-12 px-5 shadow-sm text-xs sm:text-sm flex items-center gap-2 shrink-0"
-          >
-            <Trophy className="w-4 h-4 text-amber-500" />
-            <span>Affiliate Leaderboard & Badges</span>
-          </Button>
+        <div className="mb-8 sm:mb-10">
+          <h1 className="text-3xl sm:text-4xl font-black tracking-tighter mb-2 text-zinc-900 dark:text-white">
+            Select Your Role
+          </h1>
+          <p className="text-sm sm:text-base text-zinc-500 dark:text-zinc-400 font-medium max-w-xl">
+            Pick how you want to use StormSale today — launch a campaign as an Advertiser or earn
+            commissions as an Affiliate.
+          </p>
         </div>
 
         {/* Role Cards Grid (2x2 balanced layout: primary roles top, compliance/admin bottom) */}

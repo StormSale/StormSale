@@ -344,7 +344,7 @@ function Router() {
           <Landing onViewLeaderboard={() => setIsPublicLeaderboardOpen(true)} />
         ) : (
           <div className="min-h-screen bg-background">
-            <Header onNavigate={handleNavigate} />
+            {currentPage !== "dashboard" && <Header onNavigate={handleNavigate} />}
             <main>
               {currentPage === "dashboard" && <Dashboard onNavigate={handleNavigate} />}
               {currentPage === "advertiser" && (
