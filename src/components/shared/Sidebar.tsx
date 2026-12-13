@@ -200,7 +200,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         initial={false}
         animate={{ width: isCollapsed ? 80 : 320 }}
         className={cn(
-          "hidden lg:flex flex-col bg-white dark:bg-zinc-950/50 border-r border-slate-200 dark:border-zinc-800 shadow-sm relative transition-colors duration-300 shrink-0",
+          "hidden lg:flex flex-col bg-white dark:bg-zinc-950/50 border-r border-slate-200 dark:border-zinc-800 shadow-sm sticky top-0 h-screen self-start transition-colors duration-300 shrink-0",
           className,
         )}
       >

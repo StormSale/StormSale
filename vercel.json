@@ -1,16 +1,49 @@
 {
   "rewrites": [
-    { "source": "/api/custom-links/register", "destination": "/api/custom-links/register" },
-    { "source": "/api/custom-links/availability", "destination": "/api/custom-links/availability" },
-    { "source": "/api/custom-links/resolve", "destination": "/api/custom-links/resolve" },
-    { "source": "/api/custom-links/list", "destination": "/api/custom-links/list" },
-    { "source": "/api/custom-links/delete", "destination": "/api/custom-links/delete" },
-    { "source": "/api/affiliate/click-stream", "destination": "/api/affiliate/click-stream" },
-    { "source": "/api/affiliate/issues", "destination": "/api/affiliate/issues" },
-    { "source": "/api/telemetry/web-vitals", "destination": "/api/telemetry/web-vitals" },
-    { "source": "/api/branding/cname", "destination": "/api/branding/cname" },
-    { "source": "/api/telegram/:action", "destination": "/api/telegram/:action" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/api/custom-links/register",
+      "destination": "/api/custom-links/register"
+    },
+    {
+      "source": "/api/custom-links/availability",
+      "destination": "/api/custom-links/availability"
+    },
+    {
+      "source": "/api/custom-links/resolve",
+      "destination": "/api/custom-links/resolve"
+    },
+    {
+      "source": "/api/custom-links/list",
+      "destination": "/api/custom-links/list"
+    },
+    {
+      "source": "/api/custom-links/delete",
+      "destination": "/api/custom-links/delete"
+    },
+    {
+      "source": "/api/affiliate/click-stream",
+      "destination": "/api/affiliate/click-stream"
+    },
+    {
+      "source": "/api/affiliate/issues",
+      "destination": "/api/affiliate/issues"
+    },
+    {
+      "source": "/api/telemetry/web-vitals",
+      "destination": "/api/telemetry/web-vitals"
+    },
+    {
+      "source": "/api/branding/cname",
+      "destination": "/api/branding/cname"
+    },
+    {
+      "source": "/api/telegram/:action",
+      "destination": "/api/telegram/:action"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
   ],
   "headers": [
     {

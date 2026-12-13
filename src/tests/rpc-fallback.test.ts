@@ -193,10 +193,10 @@ describe("RpcFallbackManager & Silent Node Redundancy (#109)", () => {
       const failingOp = vi.fn().mockRejectedValue(new Error("Global network partition"));
 
       await expect(manager.executeWithFallback(failingOp)).rejects.toThrow(
-        /All 3 RPC endpoints failed/,
+        /All 4 RPC endpoints failed/,
       );
 
-      expect(failingOp).toHaveBeenCalledTimes(3);
+      expect(failingOp).toHaveBeenCalledTimes(4);
     });
 
     it("fails over to next node when operation hangs and exceeds timeoutMs", async () => {
@@ -285,7 +285,7 @@ describe("RpcFallbackManager & Silent Node Redundancy (#109)", () => {
       vi.stubGlobal("fetch", mockFetch);
 
       const all = await manager.checkAllHealth();
-      expect(all.length).toBe(3);
+      expect(all.length).toBe(4);
       all.forEach((ep) => {
         expect(ep.status).toBe("healthy");
         expect(ep.lastCheckedAt).toBeDefined();
