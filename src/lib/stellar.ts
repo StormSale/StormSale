@@ -235,9 +235,8 @@ export async function signWalletTransaction(
     const { signLedgerTransaction } = await import("./ledgerBridge");
     return await signLedgerTransaction(preparedXdr);
   } else if (walletType === "passkey") {
-    const { authenticateWithPasskey } = await import("./passkeySigner");
-    await authenticateWithPasskey();
-    return preparedXdr;
+    const { signXdrWithPasskey } = await import("./passkeySigner");
+    return await signXdrWithPasskey(preparedXdr, STELLAR_CONFIG.networkPassphrase);
   } else {
     // Mock / Read-only fallback
     return preparedXdr;

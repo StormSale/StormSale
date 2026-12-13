@@ -132,15 +132,22 @@ export function base64UrlToBuffer(base64url: string): Uint8Array {
 }
 
 /**
- * Derives a deterministic Stellar account address from a Passkey public key.
+ * Derives a deterministic Stellar Ed25519 Keypair from a Passkey public key.
  */
-export function deriveStellarAddressFromPasskey(publicKeySpkiBase64: string): string {
+export function deriveStellarKeypairFromPasskey(publicKeySpkiBase64: string): Keypair {
   const bytes = base64UrlToBuffer(publicKeySpkiBase64);
   const rawSeed = new Uint8Array(32);
   for (let i = 0; i < 32; i++) {
     rawSeed[i] = ((bytes[i % bytes.length] || 0) ^ (i * 7)) & 0xff;
   }
-  return Keypair.fromRawEd25519Seed(rawSeed as any).publicKey();
+  return Keypair.fromRawEd25519Seed(rawSeed as any);
+}
+
+/**
+ * Derives a deterministic Stellar account address from a Passkey public key.
+ */
+export function deriveStellarAddressFromPasskey(publicKeySpkiBase64: string): string {
+  return deriveStellarKeypairFromPasskey(publicKeySpkiBase64).publicKey();
 }
 
 /**
@@ -166,10 +173,11 @@ export async function registerPasskey(
   // Test runner or unsupported fallback
   if (!supported || (typeof window !== "undefined" && (window as any).__MOCK_PASSKEY__)) {
     const mockKeypair = Keypair.random();
+    const publicKeySpki = btoa("mock_p256_public_key_" + mockKeypair.publicKey());
     const mockRecord: PasskeyCredentialRecord = {
       credentialId: "passkey_cred_" + Date.now().toString(36),
-      publicKeySpki: btoa("mock_p256_public_key_" + mockKeypair.publicKey()),
-      stellarAddress: mockKeypair.publicKey(),
+      publicKeySpki,
+      stellarAddress: deriveStellarAddressFromPasskey(publicKeySpki),
       userName,
       createdAt: Date.now(),
     };
@@ -325,6 +333,21 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
       signature: bufferToBase64Url(authResponse.signature),
     },
   };
+}
+
+/**
+ * Authenticates via Passkey and signs a prepared Stellar/Soroban transaction XDR
+ * using the Passkey-derived Ed25519 keypair.
+ */
+export async function signXdrWithPasskey(
+  preparedXdr: string,
+  networkPassphrase: string = STELLAR_CONFIG.networkPassphrase,
+): Promise<string> {
+  const { record } = await authenticateWithPasskey();
+  const keypair = deriveStellarKeypairFromPasskey(record.publicKeySpki);
+  const tx = TransactionBuilder.fromXDR(preparedXdr, networkPassphrase);
+  tx.sign(keypair);
+  return tx.toXDR();
 }
 
 /**

@@ -121,8 +121,10 @@ export function Web3Provider({
         setXlmBalance(bal);
         const multi = await fetchAssetBalances(address);
         setAssetBalances(multi);
+        return bal;
       } catch (err) {
         console.warn("Could not fetch balance:", err);
+        return undefined;
       }
     },
     [connectorType],
@@ -276,7 +278,21 @@ export function Web3Provider({
       await multiSigState.refreshMultiSigInfo(address);
 
       if (type !== "mock") {
-        await refreshBalance(address, type);
+        const balance = await refreshBalance(address, type);
+        if (
+          type === "passkey" &&
+          STELLAR_CONFIG.network === "TESTNET" &&
+          (!balance || balance === "0.00" || balance.includes("Unfunded"))
+        ) {
+          try {
+            const funded = await fundTestnetAccount(address);
+            if (funded) {
+              await refreshBalance(address, type);
+            }
+          } catch {
+            // Non-blocking: account can still be funded later via Friendbot
+          }
+        }
       }
       await refreshTokenAllowance(undefined, "XLM", address);
       await syncUserWithBackend(address);

@@ -28,7 +28,10 @@ interface UseSorobanOperationsParams {
   setXlmBalance: Dispatch<SetStateAction<string>>;
   setAssetBalances: Dispatch<SetStateAction<Record<SupportedEscrowAssetCode, string>>>;
   setTokenAllowance: Dispatch<SetStateAction<number>>;
-  refreshBalance: (address: string, overrideConnector?: WalletType) => Promise<void>;
+  refreshBalance: (
+    address: string,
+    overrideConnector?: WalletType,
+  ) => Promise<string | void | undefined>;
   refreshTokenAllowance: (
     spender?: string,
     assetCode?: SupportedEscrowAssetCode,

@@ -1,6 +1,16 @@
-import React from "react";
+import React, { useContext, useState } from "react";
 import { type AdvertiserBrandConfig, evaluateWcagCompliance } from "../../lib/branding";
-import { Shield, CheckCircle2, ArrowRight, Sparkles, X } from "lucide-react";
+import { Web3Context } from "../../context/Web3Context";
+import {
+  Shield,
+  CheckCircle2,
+  ArrowRight,
+  Sparkles,
+  X,
+  Copy,
+  Check,
+  ShoppingBag,
+} from "lucide-react";
 import { Button } from "../ui/button";
 
 interface BrandedCampaignViewProps {
@@ -16,6 +26,59 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
 }) => {
   const contrast = evaluateWcagCompliance(brandConfig.primaryColor);
   const textColor = contrast.recommendedTextColor;
+  const web3 = useContext(Web3Context);
+  const [copiedCampaignId, setCopiedCampaignId] = useState<number | null>(null);
+  const [purchasingCampaignId, setPurchasingCampaignId] = useState<number | null>(null);
+  const [saleReceipt, setSaleReceipt] = useState<{
+    campaignId: number;
+    txHash?: string;
+    error?: string;
+  } | null>(null);
+
+  const urlRef =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("ref") || ""
+      : "";
+  const activeAffiliateRef = urlRef || web3?.userAddress || "";
+
+  const handleCopyReferralLink = async (campaignId: number) => {
+    if (typeof window === "undefined") return;
+    const base = `${window.location.origin}/?brand=${encodeURIComponent(brandConfig.subdomain)}`;
+    const link = activeAffiliateRef
+      ? `${base}&c=${campaignId}&ref=${encodeURIComponent(activeAffiliateRef)}`
+      : `${base}&c=${campaignId}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopiedCampaignId(campaignId);
+      setTimeout(() => setCopiedCampaignId((prev) => (prev === campaignId ? null : prev)), 2000);
+    } catch {
+      // Fallback if clipboard is blocked
+    }
+  };
+
+  const handleTestSale = async (campaignId: number) => {
+    if (!web3?.isConnected || typeof web3.logSaleOnChain !== "function") {
+      setSaleReceipt({
+        campaignId,
+        error: "Sign in first to record a verified referral sale on Stellar Testnet.",
+      });
+      return;
+    }
+    const affiliateTarget = activeAffiliateRef || web3.userAddress || "";
+    setPurchasingCampaignId(campaignId);
+    setSaleReceipt(null);
+    try {
+      const res = await web3.logSaleOnChain(campaignId, affiliateTarget, 100);
+      setSaleReceipt({ campaignId, txHash: res.txHash });
+    } catch (err) {
+      setSaleReceipt({
+        campaignId,
+        error: err instanceof Error ? err.message : "Could not record referral sale.",
+      });
+    } finally {
+      setPurchasingCampaignId(null);
+    }
+  };
 
   const mockCampaigns = [
     {
@@ -296,16 +359,54 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
                 </div>
               </div>
 
-              <div className="mt-6">
+              <div className="mt-6 space-y-2.5">
                 <Button
+                  type="button"
+                  onClick={() => handleCopyReferralLink(camp.id)}
                   style={{
                     backgroundColor: brandConfig.primaryColor,
                     color: textColor,
                   }}
-                  className="w-full rounded-xl font-bold text-sm shadow hover:opacity-90"
+                  className="w-full rounded-xl font-bold text-sm shadow hover:opacity-90 flex items-center justify-center gap-2"
                 >
-                  Join Campaign as Affiliate
+                  {copiedCampaignId === camp.id ? (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>Referral Link Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4" />
+                      <span>Join & Copy Referral Link</span>
+                    </>
+                  )}
                 </Button>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={purchasingCampaignId === camp.id}
+                  onClick={() => handleTestSale(camp.id)}
+                  className="w-full rounded-xl font-semibold text-xs flex items-center justify-center gap-2"
+                >
+                  <ShoppingBag className="w-3.5 h-3.5" />
+                  <span>
+                    {purchasingCampaignId === camp.id
+                      ? "Recording Sale..."
+                      : "Complete Test Purchase (100 XLM)"}
+                  </span>
+                </Button>
+
+                {saleReceipt?.campaignId === camp.id && saleReceipt.txHash && (
+                  <p className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 break-all">
+                    Sale recorded: {saleReceipt.txHash.slice(0, 18)}...
+                  </p>
+                )}
+                {saleReceipt?.campaignId === camp.id && saleReceipt.error && (
+                  <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                    {saleReceipt.error}
+                  </p>
+                )}
               </div>
             </div>
           ))}

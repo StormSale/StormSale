@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { ThemeToggle } from "../components/shared/ThemeToggle";
 import { UserMenu } from "../components/shared/UserMenu";
+import logo from "../assets/logo2.png";
 import { Button } from "../components/ui/button";
 import { useWeb3 } from "../hooks/useWeb3";
 import { useDashboardCache } from "../hooks/useDashboardCache";
@@ -155,9 +156,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       {/* Minimal Role Page Top Bar (no nav links or developer HUD) */}
       <div className="border-b border-slate-200/70 dark:border-zinc-800/70 bg-white/70 dark:bg-zinc-900/70 backdrop-blur-xl sticky top-0 z-50">
         <div className="container mx-auto px-4 py-3 flex justify-between items-center max-w-5xl">
-          <span className="text-lg font-black tracking-tight text-zinc-900 dark:text-white">
-            StormSale
-          </span>
+          <div className="flex items-center gap-2.5">
+            <img src={logo} alt="StormSale Logo" className="h-9 sm:h-10 w-auto object-contain" />
+            <span className="text-lg font-black tracking-tight text-zinc-900 dark:text-white">
+              StormSale
+            </span>
+          </div>
 
           <div className="flex items-center space-x-2 sm:space-x-3">
             <ThemeToggle />

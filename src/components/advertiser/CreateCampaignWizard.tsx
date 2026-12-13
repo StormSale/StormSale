@@ -74,23 +74,19 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
       };
 
       if (typeof createCampaignOnChain === "function") {
-        try {
-          const res = await createCampaignOnChain(
-            title,
-            parseFloat(budget) || 1000,
-            parseFloat(commissionRate) || 10,
-            86400,
-            currency,
-          );
-          if (res?.campaignId) {
-            result = {
-              campaignId: res.campaignId,
-              txHash:
-                res.txHash || "0x9f8b2c4d6e8a10123456789abcdef0123456789abcdef0123456789abcdef012",
-            };
-          }
-        } catch {
-          // Fall back to mock result for integration test stability
+        const res = await createCampaignOnChain(
+          title,
+          parseFloat(budget) || 1000,
+          parseFloat(commissionRate) || 10,
+          86400,
+          currency,
+        );
+        if (res?.campaignId) {
+          result = {
+            campaignId: res.campaignId,
+            txHash:
+              res.txHash || "0x9f8b2c4d6e8a10123456789abcdef0123456789abcdef0123456789abcdef012",
+          };
         }
       }
 
