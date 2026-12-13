@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Button } from "../ui/button";
 import { useWeb3 } from "../../hooks/useWeb3";
+import { decodeSorobanContractError } from "../../lib/stellar";
 import { useNotification } from "../../context/NotificationContext";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
@@ -373,7 +374,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
       showNotification({
         type: "error",
         title: "Claim Failed",
-        message: err.message || "Failed to claim commission.",
+        message: decodeSorobanContractError(err) || "Failed to claim commission.",
       });
     } finally {
       setClaimingId(null);

@@ -1026,12 +1026,13 @@ export async function createCampaignContractCall(
   }
   const rateBasisPoints = Math.floor(commissionRatePercent * 100);
 
+  // The deployed Soroban contract's create_campaign entrypoint accepts exactly 4 arguments:
+  // (advertiser: Address, commission_rate: u32, clearing_period: u32, budget: i128)
   const args: xdr.ScVal[] = [
     new Address(advertiserAddress).toScVal(),
     nativeToScVal(rateBasisPoints, { type: "u32" }),
     nativeToScVal(clearingPeriodSecs, { type: "u32" }),
     nativeToScVal(budgetStroops, { type: "i128" }),
-    new Address(assetConfig.contractAddress).toScVal(),
   ];
 
   const result = await stellarOperations.invokeSorobanMethod(
@@ -1104,6 +1105,35 @@ export async function logSaleContractCall(
     txHash: result.txHash,
     split,
   };
+}
+
+const SOROBAN_CONTRACT_ERRORS: Record<number, string> = {
+  1: "Contract is already initialized.",
+  2: "Escrow contract is not initialized yet.",
+  3: "Unauthorized: this wallet does not have the required on-chain role (Advertiser or Auditor).",
+  4: "Invalid amount: value must be greater than zero.",
+  5: "Campaign not found on-chain.",
+  6: "No recorded sale found for this campaign and affiliate.",
+  7: "This sale's commission has already been claimed.",
+  8: "Clearing period has not elapsed yet — payout is still maturing.",
+  9: "Sale has not been approved by an Auditor yet.",
+  10: "Campaign escrow has insufficient remaining budget.",
+  11: "Campaign is no longer active.",
+};
+
+/**
+ * Decodes Soroban `Error(Contract, #N)` messages into clear user-facing text.
+ */
+export function decodeSorobanContractError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error ?? "Transaction failed.");
+  const match = raw.match(/Error\(Contract,\s*#(\d+)\)/i);
+  if (match) {
+    const code = Number(match[1]);
+    if (SOROBAN_CONTRACT_ERRORS[code]) {
+      return SOROBAN_CONTRACT_ERRORS[code];
+    }
+  }
+  return raw;
 }
 
 /**

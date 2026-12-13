@@ -40,7 +40,10 @@ const mocks = vi.hoisted(() => ({
     signTransaction: vi.fn(),
   },
   ledger: { signLedgerTransaction: vi.fn() },
-  signer: { authenticateWithPasskey: vi.fn() },
+  signer: {
+    authenticateWithPasskey: vi.fn(),
+    signXdrWithPasskey: vi.fn(async (xdr: string) => xdr),
+  },
 }));
 
 vi.mock("@stellar/freighter-api", () => mocks.freighter);
