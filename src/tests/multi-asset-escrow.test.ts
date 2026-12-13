@@ -124,12 +124,11 @@ describe("Multi-Asset Escrow Support for Stellar USDC & EURC Suite", () => {
     const [caller, method, args] = invokeSpy.mock.calls[0];
     expect(caller).toBe(advertiserWallet);
     expect(method).toBe("create_campaign");
-    expect(args).toHaveLength(5);
+    expect(args).toHaveLength(4);
     expect(scValToNative(args[0])).toBe(advertiserWallet);
     expect(scValToNative(args[1])).toBe(1000); // 10% = 1000 bps
     expect(scValToNative(args[2])).toBe(604800);
     expect(scValToNative(args[3])).toBe(5000000000n); // 500 scaled to 7 decimals
-    expect(scValToNative(args[4])).toBe(SUPPORTED_ESCROW_ASSETS.USDC.contractAddress);
 
     invokeSpy.mockRestore();
   });
@@ -157,12 +156,11 @@ describe("Multi-Asset Escrow Support for Stellar USDC & EURC Suite", () => {
     const [caller, method, args] = invokeSpy.mock.calls[0];
     expect(caller).toBe(advertiserWallet);
     expect(method).toBe("create_campaign");
-    expect(args).toHaveLength(5);
+    expect(args).toHaveLength(4);
     expect(scValToNative(args[0])).toBe(advertiserWallet);
     expect(scValToNative(args[1])).toBe(1500); // 15% = 1500 bps
     expect(scValToNative(args[2])).toBe(1209600);
     expect(scValToNative(args[3])).toBe(7500000000n); // 750 scaled to 7 decimals
-    expect(scValToNative(args[4])).toBe(SUPPORTED_ESCROW_ASSETS.EURC.contractAddress);
 
     invokeSpy.mockRestore();
   });

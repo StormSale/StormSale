@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, Shield, LogOut, Menu, X, Layers } from "luci
 import { useWeb3 } from "../../hooks/useWeb3";
 import { usePreference } from "../../hooks/usePreference";
 import { ThemeToggle } from "./ThemeToggle";
+import { UserMenu } from "./UserMenu";
 
 interface SidebarProps {
   activeTab: string;
@@ -37,7 +38,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   );
 
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
-  const { disconnectWallet } = useWeb3();
+  const { disconnectWallet, isConnected } = useWeb3();
 
   const hasCorePartition = tabs.some((tab) => tab.core !== undefined);
   const extraToolsCount = hasCorePartition ? tabs.filter((tab) => !tab.core).length : 0;
@@ -87,6 +88,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <div className="flex items-center space-x-2">
             <ThemeToggle />
+            {isConnected && <UserMenu />}
 
             <Button
               variant="outline"
@@ -322,6 +324,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <div className="p-4 border-t border-slate-200 dark:border-zinc-800 flex flex-col gap-3">
+          {isConnected && !isCollapsed && (
+            <div className="flex items-center justify-between gap-2">
+              <UserMenu />
+              <ThemeToggle />
+            </div>
+          )}
           <Button
             variant="ghost"
             onClick={disconnectWallet}

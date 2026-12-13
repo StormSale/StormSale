@@ -17,6 +17,12 @@ test.describe("E2E Advertiser Campaign Creation Journey (#483)", () => {
     await expect(createBtn).toBeVisible();
     await createBtn.click();
 
+    const switchToWizardBtn = page.getByRole("button", { name: /Prefer Step-by-Step Wizard/i });
+    await switchToWizardBtn.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+    if (await switchToWizardBtn.isVisible()) {
+      await switchToWizardBtn.click();
+    }
+
     // Step 1: Input details
     await expect(page.getByRole("heading", { name: /Create Campaign: Step 1/i })).toBeVisible();
     await page.locator("#wizard-title").fill("Summer Growth Campaign 2026");

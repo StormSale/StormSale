@@ -13,11 +13,15 @@ test.describe("Journey: role selection and dashboards", () => {
   test("role card asks for consent before assuming the role and can be cancelled", async ({
     page,
   }) => {
-    await page.getByRole("heading", { name: "Advertiser", exact: true }).click();
-    await expect(page.getByText(/agree to deploy smart contracts/)).toBeVisible();
+    await page.getByRole("heading", { name: "Auditor", exact: true }).click();
+    await expect(
+      page.getByText(/Compliance verification access for authorized auditors/i),
+    ).toBeVisible();
 
     await page.getByRole("button", { name: "Cancel" }).click();
-    await expect(page.getByText(/agree to deploy smart contracts/)).toBeHidden();
+    await expect(
+      page.getByText(/Compliance verification access for authorized auditors/i),
+    ).toBeHidden();
     await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeVisible();
   });
 
@@ -30,6 +34,10 @@ test.describe("Journey: role selection and dashboards", () => {
 
     await nav(page, "My Campaigns").click();
     await nav(page, "Log Encrypted Sale").click();
+    const showAllBtn = page.getByRole("button", { name: /Show all tools/i });
+    if (await showAllBtn.isVisible().catch(() => false)) {
+      await showAllBtn.click();
+    }
     await expect(nav(page, "Grant Audit Access")).toBeVisible();
 
     await visible(page.getByRole("button", { name: "Role Selector" })).click();

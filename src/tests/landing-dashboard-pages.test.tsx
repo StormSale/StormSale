@@ -91,10 +91,10 @@ describe("Dashboard leaderboard shortcut", () => {
 
   afterEach(() => cleanup());
 
-  it("navigates to the affiliate leaderboard from the role picker", () => {
+  it("renders the simplified role picker without the developer HUD or leaderboard button", () => {
     const onNavigate = vi.fn();
     render(<Dashboard onNavigate={onNavigate} />);
-    fireEvent.click(screen.getByRole("button", { name: /Affiliate Leaderboard & Badges/ }));
-    expect(onNavigate).toHaveBeenCalledWith("leaderboard");
+    expect(screen.getByText("Select Your Role")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Affiliate Leaderboard & Badges/ })).toBeNull();
   });
 });
