@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.9.1](https://github.com/StormSale/StormSale/compare/v1.9.0...v1.9.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **payouts:** narrow txHash before setClaimedTxHashes state update ([2b583a9](https://github.com/StormSale/StormSale/commit/2b583a9b880318e224c5ca152d044aae7a633f02))
+* **tests:** align unit and Playwright E2E tests with simplified UX and Soroban ABI ([ab0da8c](https://github.com/StormSale/StormSale/commit/ab0da8c725854cd7d022490a5cacd673b3916bc6))
+
 # [1.9.0](https://github.com/StormSale/StormSale/compare/v1.8.0...v1.9.0) (2026-12-13)
 
 
