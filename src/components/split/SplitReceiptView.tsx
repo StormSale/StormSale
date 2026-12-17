@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, ExternalLink, ArrowRight } from "lucide-react";
+import { Check, Copy, ExternalLink, ArrowRight, Send } from "lucide-react";
 import { Button } from "../ui/button";
 import { getStellarExpertUrl } from "../../lib/stellar/explorer";
 import { getSplitContractQuery, type SplitReceiptData } from "../../lib/splitReceipt";
+import { shareSplitReceiptToTelegram } from "../../lib/telegram";
 
 export interface SplitReceiptViewProps {
   splitId: string;
@@ -108,6 +109,13 @@ export function SplitReceiptView({ splitId, onRunOwnSplit }: SplitReceiptViewPro
         <Button variant="outline" onClick={handleCopyLink}>
           {copied ? <Check className="w-4 h-4 mr-1.5" /> : <Copy className="w-4 h-4 mr-1.5" />}
           {copied ? "Copied" : "Copy Receipt Link"}
+        </Button>
+        <Button
+          variant="outline"
+          onClick={() => shareSplitReceiptToTelegram(receiptUrl, receipt.totalAmount, receipt.asset)}
+        >
+          <Send className="w-4 h-4 mr-1.5" />
+          Share to Telegram
         </Button>
         <Button onClick={onRunOwnSplit}>
           Run Your Own Split
