@@ -1,5 +1,12 @@
 # Changelog
 
+# [1.11.0](https://github.com/StormSale/StormSale/compare/v1.10.0...v1.11.0) (2026-12-17)
+
+
+### Features
+
+* **auth,web3:** harden Passkey/Passphrase cryptographic signer, AES-256-GCM vault, and Soroban signing ([5d843e7](https://github.com/StormSale/StormSale/commit/5d843e73d78e8a13918bf082b32eac972b568e39))
+
 # [1.10.0](https://github.com/StormSale/StormSale/compare/v1.9.1...v1.10.0) (2026-12-17)
 
 
