@@ -2241,3 +2241,83 @@ export async function getSplitContractQuery(splitId: number): Promise<unknown> {
     return null;
   });
 }
+
+export interface SplitPrecheckResult {
+  sufficientBalance: boolean;
+  availableBalance: number;
+  requiredAmount: number;
+  shortfall: number;
+  allowance: number;
+  missingTrustlines: string[];
+}
+
+async function fetchAssetBalanceForAccount(
+  address: string,
+  assetCode: SupportedEscrowAssetCode,
+): Promise<{ balance: number; hasTrustline: boolean }> {
+  try {
+    const res = await fetch(`${STELLAR_CONFIG.horizonUrl}/accounts/${address}`);
+    if (!res.ok) return { balance: 0, hasTrustline: false };
+    const data = (await res.json()) as { balances?: HorizonAccountBalance[] };
+    const balances = data.balances ?? [];
+    if (assetCode === "XLM") {
+      const native = balances.find((b) => b.asset_type === "native");
+      return { balance: native?.balance ? parseFloat(native.balance) : 0, hasTrustline: true };
+    }
+    const match = balances.find((b) => b.asset_code === assetCode);
+    return {
+      balance: match?.balance ? parseFloat(match.balance) : 0,
+      hasTrustline: Boolean(match),
+    };
+  } catch {
+    return { balance: 0, hasTrustline: false };
+  }
+}
+
+/**
+ * Checks payer Horizon balance, Soroban token allowance, and recipient trustlines
+ * before enabling `execute_split`.
+ */
+export async function checkSplitPayerPreconditions(
+  payerAddress: string,
+  assetCode: SupportedEscrowAssetCode,
+  totalAmount: number,
+  recipients: string[],
+  estimatedFeeXlm: number = 0.05,
+): Promise<SplitPrecheckResult> {
+  const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
+  const { balance: availableBalance } = await fetchAssetBalanceForAccount(payerAddress, assetCode);
+  const requiredAmount = assetCode === "XLM" ? totalAmount + estimatedFeeXlm : totalAmount;
+  const shortfall = Math.max(0, requiredAmount - availableBalance);
+
+  const allowance = await getTokenAllowanceQuery(
+    payerAddress,
+    STELLAR_CONFIG.contractId,
+    assetConfig.contractAddress,
+    assetConfig.decimals,
+  );
+
+  const missingTrustlines: string[] = [];
+  if (assetCode !== "XLM") {
+    const checks = await Promise.all(
+      recipients.map(async (addr) => ({
+        addr,
+        info: await fetchAssetBalanceForAccount(addr, assetCode),
+      })),
+    );
+    for (const c of checks) {
+      if (!c.info.hasTrustline) {
+        missingTrustlines.push(c.addr);
+      }
+    }
+  }
+
+  return {
+    sufficientBalance: shortfall <= 0,
+    availableBalance,
+    requiredAmount,
+    shortfall,
+    allowance,
+    missingTrustlines,
+  };
+}
