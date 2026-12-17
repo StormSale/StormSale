@@ -45,15 +45,9 @@ export interface Web3ContextType {
   xlmBalance: string;
   assetBalances: Record<SupportedEscrowAssetCode, string>;
   connectorType: WalletType | null;
-  isWalletModalOpen: boolean;
-  ledgerBipPath: string;
-  setLedgerBipPath: (path: string) => void;
-  openWalletModal: () => void;
-  closeWalletModal: () => void;
   connectWallet: (
     connectorType?: WalletType,
     customAddress?: string,
-    derivationPath?: string,
   ) => Promise<void>;
   disconnectWallet: () => void;
   updateUserRole: (role: string) => Promise<void>;
@@ -109,6 +103,17 @@ export interface Web3ContextType {
     splitPlan?: SplitPlan | null,
     autoSwap?: AutoSwapConfig | null,
   ) => Promise<BatchClaimReceipt>;
+
+  auditSaleOnChain: (
+    campaignId: number,
+    saleId: string,
+    approved: boolean,
+  ) => Promise<{ success: boolean; txHash?: string }>;
+
+  executeSplitOnChain: (
+    campaignId: number,
+    amount: number,
+  ) => Promise<{ success: boolean; txHash?: string }>;
 
   registerPasskeyAccount: (userName?: string) => Promise<PasskeyCredentialRecord>;
 
