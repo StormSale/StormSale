@@ -1055,6 +1055,76 @@ export async function createCampaignContractCall(
   };
 }
 
+export type AudienceType = "B2C" | "B2B";
+
+/**
+ * Creates a targeted on-chain campaign with explicit AudienceType (B2C = 0, B2B = 1).
+ */
+export async function createTargetedCampaignContractCall(
+  advertiserAddress: string,
+  commissionRatePercent: number,
+  clearingPeriodSecs: number,
+  budgetAmount: number,
+  audience: AudienceType = "B2C",
+  walletType: WalletType = "freighter",
+  assetCode: SupportedEscrowAssetCode = "XLM",
+): Promise<{
+  success: boolean;
+  campaignId: number;
+  txHash: string;
+  audience: AudienceType;
+  asset: SupportedEscrowAssetCode;
+  assetAddress: string;
+}> {
+  const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
+  const budgetStroops = parseUnitsToBigInt(budgetAmount, assetConfig.decimals);
+
+  if (walletType === "mock" || advertiserAddress.startsWith("GASTORMSALE7")) {
+    const mockHash =
+      "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    const campaignId = Math.floor(Math.random() * 9000) + 1000;
+    return {
+      success: true,
+      campaignId,
+      txHash: mockHash,
+      audience,
+      asset: assetConfig.code,
+      assetAddress: assetConfig.contractAddress,
+    };
+  }
+
+  const rateBasisPoints = Math.floor(commissionRatePercent * 100);
+  const audienceCode = audience === "B2B" ? 1 : 0;
+
+  const args: xdr.ScVal[] = [
+    new Address(advertiserAddress).toScVal(),
+    nativeToScVal(rateBasisPoints, { type: "u32" }),
+    nativeToScVal(clearingPeriodSecs, { type: "u32" }),
+    nativeToScVal(budgetStroops, { type: "i128" }),
+    nativeToScVal(audienceCode, { type: "u32" }),
+  ];
+
+  const result = await stellarOperations.invokeSorobanMethod(
+    advertiserAddress,
+    "create_targeted_campaign",
+    args,
+    walletType,
+  );
+  const campaignId =
+    typeof result.resultValue === "number"
+      ? result.resultValue
+      : Math.floor(Math.random() * 9000) + 1000;
+
+  return {
+    success: true,
+    campaignId,
+    txHash: result.txHash,
+    audience,
+    asset: assetCode,
+    assetAddress: assetConfig.contractAddress,
+  };
+}
+
 /**
  * Logs an affiliate sale on-chain for a campaign.
  */
