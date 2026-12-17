@@ -14,8 +14,10 @@ interface CryptoAuthModalProps {
  * deferring external wallet connections to an optional link for advanced users.
  */
 export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClose }) => {
-  const { connectWallet, openWalletModal } = useWeb3();
+  const { connectWallet } = useWeb3();
   const [accountName, setAccountName] = useState("");
+  const [passphraseInput, setPassphraseInput] = useState("");
+  const [showPassphraseUnlock, setShowPassphraseUnlock] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,10 +31,31 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
       await connectWallet("passkey", accountName.trim() || "StormSale User");
       onClose();
     } catch (err) {
+      if (err instanceof Error && err.name === "PasskeyUnsupportedError") {
+        setShowPassphraseUnlock(true);
+        setError(err.message);
+      } else {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Passkey authentication was cancelled. You can unlock with your Recovery Passphrase or try the Instant Demo Account below.",
+        );
+      }
+    } finally {
+      setIsConnecting(false);
+    }
+  };
+
+  const handlePassphraseAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setIsConnecting(true);
+    try {
+      await connectWallet("passphrase", passphraseInput.trim());
+      onClose();
+    } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Passkey authentication was cancelled. You can also try the Instant Demo Account below.",
+        err instanceof Error ? err.message : "Could not unlock with that recovery passphrase.",
       );
     } finally {
       setIsConnecting(false);
@@ -43,7 +66,7 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
     setError(null);
     setIsConnecting(true);
     try {
-      await connectWallet("mock");
+      await connectWallet("demo");
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start demo session.");
@@ -92,34 +115,65 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
         </div>
 
         <div className="p-6 space-y-4">
-          <form onSubmit={handlePasskeyAuth} className="space-y-3">
-            <div>
-              <label
-                htmlFor="crypto-auth-name"
-                className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5"
-              >
-                Your Name or Email (optional)
-              </label>
-              <input
-                id="crypto-auth-name"
-                type="text"
-                value={accountName}
-                onChange={(e) => setAccountName(e.target.value)}
-                placeholder="e.g. alex@brand.com"
-                className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-sm text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
+          {!showPassphraseUnlock ? (
+            <form onSubmit={handlePasskeyAuth} className="space-y-3">
+              <div>
+                <label
+                  htmlFor="crypto-auth-name"
+                  className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5"
+                >
+                  Your Name or Email (optional)
+                </label>
+                <input
+                  id="crypto-auth-name"
+                  type="text"
+                  value={accountName}
+                  onChange={(e) => setAccountName(e.target.value)}
+                  placeholder="e.g. alex@brand.com"
+                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-sm text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
 
-            <Button
-              type="submit"
-              disabled={isConnecting}
-              className="w-full h-12 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-bold text-sm shadow-lg shadow-indigo-500/20 flex items-center justify-center gap-2 border-0"
-            >
-              <Fingerprint className="w-4 h-4" />
-              <span>{isConnecting ? "Verifying..." : "Continue with Passkey"}</span>
-              <ArrowRight className="w-4 h-4" />
-            </Button>
-          </form>
+              <Button
+                type="submit"
+                disabled={isConnecting}
+                className="w-full h-12 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-bold text-sm shadow-lg shadow-indigo-500/20 flex items-center justify-center gap-2 border-0"
+              >
+                <Fingerprint className="w-4 h-4" />
+                <span>{isConnecting ? "Verifying..." : "Continue with Passkey"}</span>
+                <ArrowRight className="w-4 h-4" />
+              </Button>
+            </form>
+          ) : (
+            <form onSubmit={handlePassphraseAuth} className="space-y-3">
+              <div>
+                <label
+                  htmlFor="crypto-auth-passphrase"
+                  className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5"
+                >
+                  12-Word Recovery Passphrase
+                </label>
+                <textarea
+                  id="crypto-auth-passphrase"
+                  rows={3}
+                  value={passphraseInput}
+                  onChange={(e) => setPassphraseInput(e.target.value)}
+                  placeholder="Enter your 12-word recovery passphrase..."
+                  className="w-full p-3 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-sm text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <Button
+                type="submit"
+                disabled={isConnecting || !passphraseInput.trim()}
+                className="w-full h-12 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-bold text-sm shadow-lg shadow-indigo-500/20 flex items-center justify-center gap-2 border-0"
+              >
+                <KeyRound className="w-4 h-4" />
+                <span>{isConnecting ? "Unlocking..." : "Unlock with Passphrase"}</span>
+                <ArrowRight className="w-4 h-4" />
+              </Button>
+            </form>
+          )}
 
           <div className="relative flex items-center py-1">
             <div className="flex-grow border-t border-slate-200 dark:border-zinc-800" />
@@ -158,12 +212,12 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
           <button
             type="button"
             onClick={() => {
-              onClose();
-              openWalletModal();
+              setError(null);
+              setShowPassphraseUnlock((prev) => !prev);
             }}
             className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
           >
-            Use external wallet
+            {showPassphraseUnlock ? "Use Passkey instead" : "Use Recovery Passphrase"}
           </button>
         </div>
       </div>

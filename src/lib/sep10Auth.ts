@@ -18,7 +18,7 @@ import {
 } from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
 import { STELLAR_CONFIG } from "../config/stellar";
-import { signFreighterTransaction } from "./stellar";
+import { signWalletTransaction } from "./stellar";
 
 export interface Sep10Challenge {
   transactionXdr: string;
@@ -297,16 +297,7 @@ export async function authenticateWithSep10(
     }
 
     const challenge = buildSep10ChallengeTransaction(clientAddress, homeDomain);
-    const freighterResult: any = await signFreighterTransaction(challenge.transactionXdr, {
-      networkPassphrase: challenge.networkPassphrase,
-    });
-    if (freighterResult && typeof freighterResult === "object" && freighterResult.error) {
-      throw new Error(freighterResult.error);
-    }
-    const signedXdr: string =
-      typeof freighterResult === "string"
-        ? freighterResult
-        : freighterResult?.signedTxXdr || freighterResult?.signedXdr || "";
+    const signedXdr = await signWalletTransaction(challenge.transactionXdr, "passkey");
 
     const verification = verifySep10SignedChallenge(
       signedXdr,

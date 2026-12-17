@@ -207,7 +207,7 @@ export function calculateTotalClaimableXlm(items: ClaimableCampaignItem[]): numb
 export async function executeBatchCommissionClaim(
   affiliateAddress: string,
   campaignsToClaim: ClaimableCampaignItem[],
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   splitPlan?: SplitPlan | null,
   autoSwap?: AutoSwapConfig | null,
 ): Promise<BatchClaimReceipt> {
@@ -262,7 +262,7 @@ export async function executeBatchCommissionClaim(
   if (walletType === "readonly") {
     throw new Error("Readonly wallet cannot sign a batch claim transaction.");
   }
-  if (walletType === "mock" || (typeof window !== "undefined" && window.__MOCK_BATCH__)) {
+  if (walletType === "demo" || (typeof window !== "undefined" && window.__MOCK_BATCH__)) {
     const mockHash = "0x" + randomHex64();
 
     return {

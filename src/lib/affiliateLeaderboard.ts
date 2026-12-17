@@ -702,7 +702,7 @@ export function getAffiliateProfile(
 export async function claimMilestoneBadge(
   affiliateAddress: string,
   tier: MilestoneTier,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
 ): Promise<ClaimedMilestoneRecord> {
   const config = MILESTONE_BADGES[tier];
   if (!config) {
