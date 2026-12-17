@@ -1,6 +1,11 @@
 import { createContext, useContext, useState, useCallback } from "react";
 import type { ReactNode } from "react";
 import {
+  connectFreighterWallet,
+  connectAlbedoWallet,
+  connectXbullWallet,
+  checkFreighterInstalled,
+  getCurrentNetwork,
   fetchXlmBalance,
   fetchAssetBalances,
   approveTokenAllowance as approveTokenAllowanceCall,
@@ -65,6 +70,8 @@ export function Web3Provider({
   });
   const [tokenAllowance, setTokenAllowance] = useState<number>(0);
   const [connectorType, setConnectorType] = useState<WalletType | null>(null);
+  const [ledgerBipPath, setLedgerBipPath] = useState<string>("44'/148'/0'");
+  const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
 
   const [sep10Session, setSep10Session] = useState<Sep10AuthSession | null>(() =>
     getActiveSep10Session(),
@@ -84,7 +91,7 @@ export function Web3Provider({
     async (roleOverride?: string): Promise<Sep10AuthResult> => {
       if (!userAddress) throw new Error("Wallet not connected");
       const targetRole = roleOverride || userRole || "affiliate";
-      const isMock = connectorType === "demo";
+      const isMock = connectorType === "mock";
       const result = await authenticateWithSep10(userAddress, targetRole, isMock);
       if (result.success && result.session) {
         setSep10Session(result.session);
@@ -97,11 +104,14 @@ export function Web3Provider({
     [userAddress, userRole, connectorType],
   );
 
+  const openWalletModal = () => setIsWalletModalOpen(true);
+  const closeWalletModal = () => setIsWalletModalOpen(false);
+
   const refreshBalance = useCallback(
     async (address: string, overrideConnector?: WalletType) => {
       const activeConnector = overrideConnector ?? connectorType;
       if (
-        activeConnector === "demo" ||
+        activeConnector === "mock" ||
         address === "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777"
       ) {
         return;
@@ -134,7 +144,7 @@ export function Web3Provider({
         tokenAddress,
         spenderAddress,
         amount,
-        connectorType || "passkey",
+        connectorType || "freighter",
       );
     },
     [userAddress, connectorType],
@@ -172,11 +182,11 @@ export function Web3Provider({
   const approveTokenAllowance = useCallback(
     async (amount: number, spender?: string, assetCode: SupportedEscrowAssetCode = "XLM") => {
       if (!userAddress) throw new Error("Wallet not connected");
-      const isCryptographicSigner =
-        connectorType === "passkey" || connectorType === "passphrase";
-      if (!isCryptographicSigner) {
-        if (connectorType !== "demo") {
-          throw new Error(`Allowance approval is not supported for ${connectorType} mode.`);
+      const isSupportedConnector =
+        connectorType === "freighter" || connectorType === "albedo" || connectorType === "xbull";
+      if (!isSupportedConnector) {
+        if (connectorType !== "mock") {
+          throw new Error(`Allowance approval is not supported for ${connectorType} wallets.`);
         }
         setTokenAllowance(amount);
         return { success: true, txHash: "sim_allowance", allowance: amount };
@@ -208,36 +218,69 @@ export function Web3Provider({
   }, []);
 
   const connectWallet = async (
-    type: WalletType = "passkey",
-    customAddressOrPassphrase?: string,
+    type: WalletType = "freighter",
+    customAddress?: string,
+    derivationPath?: string,
   ) => {
     try {
       let address = "";
-      if (type === "passkey") {
-        const { authenticateWithPasskey, loadEncryptedPasskeyVault, registerPasskey } =
-          await import("../lib/passkeySigner");
-        const vault = await loadEncryptedPasskeyVault();
-        if (vault.length === 0) {
-          const newRecord = await registerPasskey(customAddressOrPassphrase || "Affiliate User");
-          address = newRecord.stellarAddress;
+      if (type === "freighter") {
+        const isInstalled = await checkFreighterInstalled();
+        if (!isInstalled) {
+          throw new Error(
+            "Freighter extension is not installed. If you are on a mobile device, please select Albedo (Web Wallet) or Demo Account.",
+          );
+        }
+        address = await connectFreighterWallet();
+        const currentNet = await getCurrentNetwork();
+        setNetwork(currentNet);
+      } else if (type === "albedo") {
+        address = await connectAlbedoWallet();
+        setNetwork(STELLAR_CONFIG.network);
+      } else if (type === "xbull") {
+        address = await connectXbullWallet();
+        setNetwork(STELLAR_CONFIG.network);
+      } else if (type === "ledger") {
+        const { connectLedgerDevice, DEFAULT_STELLAR_BIP_PATH } =
+          await import("../lib/ledgerBridge");
+        const path = derivationPath || ledgerBipPath || DEFAULT_STELLAR_BIP_PATH;
+        const info = await connectLedgerDevice(path);
+        address = info.address;
+        setNetwork(STELLAR_CONFIG.network);
+      } else if (type === "passkey") {
+        const {
+          authenticateWithPasskey,
+          bindPasskeyToAddress,
+          loadEncryptedPasskeyVault,
+        } = await import("../lib/passkeySigner");
+        const {
+          deriveKeypairFromPassphrase,
+          generatePassphrase,
+          savePassphraseToVault,
+        } = await import("../lib/passphraseVault");
+        const { StrKey } = await import("@stellar/stellar-sdk");
+
+        if (customAddress && StrKey.isValidEd25519PublicKey(customAddress)) {
+          // Passphrase recovery or explicit restored G... address
+          address = customAddress;
         } else {
-          const authResult = await authenticateWithPasskey();
-          address = authResult.record.stellarAddress;
+          const vault = await loadEncryptedPasskeyVault();
+          if (vault.length === 0) {
+            const passphrase = generatePassphrase();
+            const keypair = await deriveKeypairFromPassphrase(passphrase);
+            address = keypair.publicKey();
+            const userName = customAddress || "StormSale User";
+            await bindPasskeyToAddress(address, userName, "Primary Device Passkey");
+            await savePassphraseToVault(passphrase, address, false);
+          } else {
+            const authResult = await authenticateWithPasskey();
+            address = authResult.record.stellarAddress;
+          }
         }
         setNetwork(STELLAR_CONFIG.network);
-      } else if (type === "passphrase") {
-        const { unlockPassphraseSession, loadPassphraseVaultRecord } =
-          await import("../lib/passphraseVault");
-        if (customAddressOrPassphrase && customAddressOrPassphrase.trim().length > 0) {
-          const unlocked = await unlockPassphraseSession(customAddressOrPassphrase);
-          address = unlocked.stellarAddress;
-        } else {
-          const existing = loadPassphraseVaultRecord();
-          if (!existing) {
-            throw new Error("Please enter your 12-word recovery passphrase to unlock.");
-          }
-          address = existing.stellarAddress;
-        }
+      } else if (type === "readonly") {
+        if (!customAddress) throw new Error("Please provide a valid Stellar address.");
+        address = customAddress;
         setNetwork(STELLAR_CONFIG.network);
       } else {
         address = "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777";
@@ -253,10 +296,10 @@ export function Web3Provider({
 
       await multiSigState.refreshMultiSigInfo(address);
 
-      if (type !== "demo") {
+      if (type !== "mock") {
         const balance = await refreshBalance(address, type);
         if (
-          (type === "passkey" || type === "passphrase") &&
+          type === "passkey" &&
           STELLAR_CONFIG.network === "TESTNET" &&
           (!balance || balance === "0.00" || balance.includes("Unfunded"))
         ) {
@@ -272,6 +315,7 @@ export function Web3Provider({
       }
       await refreshTokenAllowance(undefined, "XLM", address);
       await syncUserWithBackend(address);
+      setIsWalletModalOpen(false);
     } catch (error) {
       console.error("Wallet connection failed:", error);
       throw error;
@@ -294,7 +338,6 @@ export function Web3Provider({
     txQueueState.clearQueueState();
     setSep10Session(null);
     clearSep10Session();
-    void import("../lib/passphraseVault").then((m) => m.clearActivePassphraseSession());
     void purgeOnLogout();
   };
 
@@ -358,6 +401,11 @@ export function Web3Provider({
         xlmBalance,
         assetBalances,
         connectorType,
+        isWalletModalOpen,
+        ledgerBipPath,
+        setLedgerBipPath,
+        openWalletModal,
+        closeWalletModal,
         connectWallet,
         disconnectWallet,
         updateUserRole,
