@@ -1119,6 +1119,9 @@ const SOROBAN_CONTRACT_ERRORS: Record<number, string> = {
   9: "Sale has not been approved by an Auditor yet.",
   10: "Campaign escrow has insufficient remaining budget.",
   11: "Campaign is no longer active.",
+  12: "Contract is currently paused for maintenance.",
+  14: "Invalid split shares: total recipient shares must equal 100% (10,000 bps).",
+  15: "Split recipient list is empty or exceeds the maximum allowed recipients.",
 };
 
 /**
@@ -1456,4 +1459,62 @@ export async function mintMilestoneBadgeContractCall(
       tokenId,
     };
   }
+}
+
+/**
+ * Queries the on-chain `is_paused()` kill-switch status from the Soroban contract.
+ */
+export async function isPausedContractQuery(): Promise<boolean> {
+  try {
+    return await rpcFallbackManager.executeWithFallback(async (server) => {
+      const contract = new Contract(STELLAR_CONFIG.contractId);
+      const dummyAccount = new Account(
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        "0",
+      );
+      const tx = new TransactionBuilder(dummyAccount, {
+        fee: BASE_FEE,
+        networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+      })
+        .addOperation(contract.call("is_paused"))
+        .setTimeout(30)
+        .build();
+
+      const sim = await server.simulateTransaction(tx);
+      if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+        return Boolean(scValToNative(sim.result.retval));
+      }
+      return false;
+    });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Invokes `execute_split` on the Soroban contract to distribute funds across recipients.
+ */
+export async function executeSplitContractCall(
+  senderAddress: string,
+  recipients: string[],
+  bpsShares: number[],
+  totalAmountXlm: number,
+  walletType: WalletType = "freighter",
+): Promise<{ success: boolean; txHash: string }> {
+  const totalStroops = BigInt(Math.round(totalAmountXlm * 1e7));
+  const args: xdr.ScVal[] = [
+    new Address(senderAddress).toScVal(),
+    nativeToScVal(
+      recipients.map((addr) => new Address(addr)),
+      { type: "vec" },
+    ),
+    nativeToScVal(bpsShares, { type: "vec" }),
+    nativeToScVal(totalStroops, { type: "i128" }),
+  ];
+
+  const result = await invokeSorobanMethod(senderAddress, "execute_split", args, walletType);
+  return {
+    success: true,
+    txHash: result.txHash,
+  };
 }
