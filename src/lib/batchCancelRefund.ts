@@ -82,7 +82,7 @@ export async function cancelBatchSaleContractCall(
   advertiserAddress: string,
   batchId: string,
   campaignId: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string }> {
   const trimmed = advertiserAddress.trim();
   if (!trimmed) {
@@ -97,7 +97,7 @@ export async function cancelBatchSaleContractCall(
 
   // Handle mock/testing mode
   if (
-    walletType === "mock" ||
+    walletType === "demo" ||
     (typeof window !== "undefined" &&
       (window as unknown as { __MOCK_CANCEL__?: boolean }).__MOCK_CANCEL__)
   ) {
