@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, ExternalLink, ArrowRight, Send } from "lucide-react";
+import { Check, Copy, ExternalLink, ArrowRight, Send, Download, Printer } from "lucide-react";
 import { Button } from "../ui/button";
 import { getStellarExpertUrl } from "../../lib/stellar/explorer";
-import { getSplitContractQuery, type SplitReceiptData } from "../../lib/splitReceipt";
+import {
+  downloadSplitReceiptCsv,
+  getSplitContractQuery,
+  type SplitReceiptData,
+} from "../../lib/splitReceipt";
 import { shareSplitReceiptToTelegram } from "../../lib/telegram";
 
 export interface SplitReceiptViewProps {
@@ -116,6 +120,19 @@ export function SplitReceiptView({ splitId, onRunOwnSplit }: SplitReceiptViewPro
         >
           <Send className="w-4 h-4 mr-1.5" />
           Share to Telegram
+        </Button>
+        <Button variant="outline" onClick={() => downloadSplitReceiptCsv(receipt)}>
+          <Download className="w-4 h-4 mr-1.5" />
+          Export CSV
+        </Button>
+        <Button
+          variant="outline"
+          onClick={() => {
+            if (typeof window !== "undefined") window.print();
+          }}
+        >
+          <Printer className="w-4 h-4 mr-1.5" />
+          Print / PDF
         </Button>
         <Button onClick={onRunOwnSplit}>
           Run Your Own Split
