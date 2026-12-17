@@ -1,10 +1,12 @@
 import { useEffect, useState, type ChangeEvent } from "react";
 import Papa from "papaparse";
-import type { SupportedEscrowAssetCode } from "../config/stellar";
+import { SUPPORTED_ESCROW_ASSETS, type SupportedEscrowAssetCode } from "../config/stellar";
 import {
   checkSplitPayerPreconditions,
+  computeSplitStroopPayouts,
   executeSplitContractCall,
   isValidStellarAccount,
+  simulateSplitFee,
   type SplitPrecheckResult,
 } from "../lib/stellar";
 
@@ -66,10 +68,41 @@ export default function SplitPay({ payerAddress = "" }: SplitPayProps) {
     { name: "Recipient 1", address: "", percent: 100 },
   ]);
   const [precheck, setPrecheck] = useState<SplitPrecheckResult | null>(null);
+  const [simFeeXlm, setSimFeeXlm] = useState<number | null>(null);
   const [csvErrors, setCsvErrors] = useState<string[]>([]);
   const [statusMsg, setStatusMsg] = useState<string>("");
 
   const totalPercent = rows.reduce((sum, r) => sum + r.percent, 0);
+  const assetDecimals = SUPPORTED_ESCROW_ASSETS[assetCode]?.decimals ?? 7;
+  const stroopPayouts = computeSplitStroopPayouts(
+    totalAmount,
+    assetDecimals,
+    rows
+      .filter((r) => Boolean(r.address))
+      .map((r) => ({ recipient: r.address, shareBps: Math.round(r.percent * 100) })),
+  );
+
+  useEffect(() => {
+    if (!payerAddress || rows.some((r) => !isValidStellarAccount(r.address))) {
+      setSimFeeXlm(null);
+      return;
+    }
+    let cancelled = false;
+    const recipients = rows.map((r) => ({
+      recipient: r.address,
+      shareBps: Math.round(r.percent * 100),
+    }));
+    simulateSplitFee(payerAddress, assetCode, totalAmount, recipients)
+      .then((res) => {
+        if (!cancelled) setSimFeeXlm(res.feeXlm);
+      })
+      .catch(() => {
+        if (!cancelled) setSimFeeXlm(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [payerAddress, assetCode, totalAmount, rows]);
 
   const handleCsvUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -218,6 +251,19 @@ export default function SplitPay({ payerAddress = "" }: SplitPayProps) {
           </div>
         ))}
       </div>
+
+      {stroopPayouts.length > 0 && (
+        <div className="rounded border p-3 text-sm space-y-1">
+          <div className="font-medium">
+            Simulated Network Fee: {simFeeXlm !== null ? `${simFeeXlm.toFixed(7)} XLM` : "Pending"}
+          </div>
+          {stroopPayouts.map((p, idx) => (
+            <div key={idx}>
+              {p.recipient}: {p.formattedAmount} {assetCode} ({p.stroops.toString()} stroops)
+            </div>
+          ))}
+        </div>
+      )}
 
       <button
         type="button"
