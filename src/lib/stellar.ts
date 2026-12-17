@@ -1457,3 +1457,258 @@ export async function mintMilestoneBadgeContractCall(
     };
   }
 }
+
+export interface SplitRecipientInput {
+  recipient: string;
+  shareBps: number;
+}
+
+export interface ExecuteSplitResult {
+  success: boolean;
+  splitId: number;
+  txHash: string;
+  totalAmount: number;
+  asset: SupportedEscrowAssetCode;
+}
+
+/**
+ * Encodes a list of split recipients into a Soroban `Vec<SplitRecipient>` ScVal
+ * matching `{ recipient: Address, share_bps: u32 }`.
+ */
+export function encodeSplitRecipientsScVal(recipients: SplitRecipientInput[]): xdr.ScVal {
+  if (recipients.length < 1 || recipients.length > 25) {
+    throw new Error("Split requires between 1 and 25 recipients");
+  }
+  const entries = recipients.map((entry) =>
+    xdr.ScVal.scvMap([
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol("recipient"),
+        val: new Address(entry.recipient).toScVal(),
+      }),
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol("share_bps"),
+        val: nativeToScVal(entry.shareBps, { type: "u32" }),
+      }),
+    ]),
+  );
+  return xdr.ScVal.scvVec(entries);
+}
+
+/**
+ * Invokes `execute_split(payer, token, total_amount, recipients)` on Soroban.
+ */
+export async function executeSplitContractCall(
+  payerAddress: string,
+  assetCode: SupportedEscrowAssetCode,
+  totalAmount: number,
+  recipients: SplitRecipientInput[],
+  walletType: WalletType = "freighter",
+): Promise<ExecuteSplitResult> {
+  const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
+  const totalStroops = parseUnitsToBigInt(totalAmount, assetConfig.decimals);
+
+  const args: xdr.ScVal[] = [
+    new Address(payerAddress).toScVal(),
+    new Address(assetConfig.contractAddress).toScVal(),
+    nativeToScVal(totalStroops, { type: "i128" }),
+    encodeSplitRecipientsScVal(recipients),
+  ];
+
+  const result = await invokeSorobanMethod(payerAddress, "execute_split", args, walletType);
+  const splitId = typeof result.resultValue === "number" ? result.resultValue : 1;
+
+  return {
+    success: true,
+    splitId,
+    txHash: result.txHash,
+    totalAmount,
+    asset: assetConfig.code,
+  };
+}
+
+/**
+ * Queries `get_split(split_id)` on Soroban via simulation.
+ */
+export async function getSplitContractQuery(splitId: number): Promise<unknown> {
+  return rpcFallbackManager.executeWithFallback(async (server) => {
+    const contract = new Contract(STELLAR_CONFIG.contractId);
+    const dummyAccount = new Account(
+      "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "0",
+    );
+
+    const tx = new TransactionBuilder(dummyAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+      .addOperation(contract.call("get_split", nativeToScVal(splitId, { type: "u32" })))
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+      return scValToNative(sim.result.retval);
+    }
+    return null;
+  });
+}
+
+export interface SplitPrecheckResult {
+  sufficientBalance: boolean;
+  availableBalance: number;
+  requiredAmount: number;
+  shortfall: number;
+  allowance: number;
+  missingTrustlines: string[];
+}
+
+async function fetchAssetBalanceForAccount(
+  address: string,
+  assetCode: SupportedEscrowAssetCode,
+): Promise<{ balance: number; hasTrustline: boolean }> {
+  try {
+    const res = await fetch(`${STELLAR_CONFIG.horizonUrl}/accounts/${address}`);
+    if (!res.ok) return { balance: 0, hasTrustline: false };
+    const data = (await res.json()) as { balances?: HorizonAccountBalance[] };
+    const balances = data.balances ?? [];
+    if (assetCode === "XLM") {
+      const native = balances.find((b) => b.asset_type === "native");
+      return { balance: native?.balance ? parseFloat(native.balance) : 0, hasTrustline: true };
+    }
+    const match = balances.find((b) => b.asset_code === assetCode);
+    return {
+      balance: match?.balance ? parseFloat(match.balance) : 0,
+      hasTrustline: Boolean(match),
+    };
+  } catch {
+    return { balance: 0, hasTrustline: false };
+  }
+}
+
+/**
+ * Checks payer Horizon balance, Soroban token allowance, and recipient trustlines
+ * before enabling `execute_split`.
+ */
+export async function checkSplitPayerPreconditions(
+  payerAddress: string,
+  assetCode: SupportedEscrowAssetCode,
+  totalAmount: number,
+  recipients: string[],
+  estimatedFeeXlm: number = 0.05,
+): Promise<SplitPrecheckResult> {
+  const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
+  const { balance: availableBalance } = await fetchAssetBalanceForAccount(payerAddress, assetCode);
+  const requiredAmount = assetCode === "XLM" ? totalAmount + estimatedFeeXlm : totalAmount;
+  const shortfall = Math.max(0, requiredAmount - availableBalance);
+
+  const allowance = await getTokenAllowanceQuery(
+    payerAddress,
+    STELLAR_CONFIG.contractId,
+    assetConfig.contractAddress,
+    assetConfig.decimals,
+  );
+
+  const missingTrustlines: string[] = [];
+  if (assetCode !== "XLM") {
+    const checks = await Promise.all(
+      recipients.map(async (addr) => ({
+        addr,
+        info: await fetchAssetBalanceForAccount(addr, assetCode),
+      })),
+    );
+    for (const c of checks) {
+      if (!c.info.hasTrustline) {
+        missingTrustlines.push(c.addr);
+      }
+    }
+  }
+
+  return {
+    sufficientBalance: shortfall <= 0,
+    availableBalance,
+    requiredAmount,
+    shortfall,
+    allowance,
+    missingTrustlines,
+  };
+}
+
+export interface SplitStroopPayout {
+  recipient: string;
+  shareBps: number;
+  stroops: bigint;
+  formattedAmount: string;
+}
+
+/**
+ * Computes exact integer-division payouts in stroops, assigning any 1-stroop
+ * dust remainder to the final recipient so the sum equals `totalAmount`.
+ */
+export function computeSplitStroopPayouts(
+  totalAmount: number,
+  decimals: number,
+  recipients: SplitRecipientInput[],
+): SplitStroopPayout[] {
+  if (recipients.length === 0) return [];
+  const totalStroops = parseUnitsToBigInt(totalAmount, decimals);
+  const divisor = 10 ** decimals;
+  let allocated = 0n;
+
+  return recipients.map((r, index) => {
+    const isLast = index === recipients.length - 1;
+    const stroops = isLast
+      ? totalStroops - allocated
+      : (totalStroops * BigInt(r.shareBps)) / 10000n;
+    allocated += stroops;
+    return {
+      recipient: r.recipient,
+      shareBps: r.shareBps,
+      stroops,
+      formattedAmount: (Number(stroops) / divisor).toFixed(decimals),
+    };
+  });
+}
+
+/**
+ * Runs Soroban `simulateTransaction` for `execute_split` to retrieve the live
+ * resource fee in stroops and XLM.
+ */
+export async function simulateSplitFee(
+  payerAddress: string,
+  assetCode: SupportedEscrowAssetCode,
+  totalAmount: number,
+  recipients: SplitRecipientInput[],
+): Promise<{ feeStroops: number; feeXlm: number }> {
+  const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
+  const totalStroops = parseUnitsToBigInt(totalAmount, assetConfig.decimals);
+
+  return rpcFallbackManager.executeWithFallback(async (server) => {
+    const contract = new Contract(STELLAR_CONFIG.contractId);
+    const sourceAccount = await server.getAccount(payerAddress);
+    const args: xdr.ScVal[] = [
+      new Address(payerAddress).toScVal(),
+      new Address(assetConfig.contractAddress).toScVal(),
+      nativeToScVal(totalStroops, { type: "i128" }),
+      encodeSplitRecipientsScVal(recipients),
+    ];
+
+    const tx = new TransactionBuilder(sourceAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+      .addOperation(contract.call("execute_split", ...args))
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (!rpc.Api.isSimulationSuccess(sim)) {
+      throw new Error(rpc.Api.isSimulationError(sim) ? sim.error : "Simulation failed");
+    }
+    const minResourceFee = Number(sim.minResourceFee ?? 0);
+    const feeStroops = Number(BASE_FEE) + minResourceFee;
+    return {
+      feeStroops,
+      feeXlm: feeStroops / 10_000_000,
+    };
+  });
+}
