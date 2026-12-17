@@ -56,6 +56,9 @@ export const SplitReceiptView = lazy(() =>
     default: m.SplitReceiptView,
   })),
 );
+export const SplitPay = lazy(() =>
+  import("./pages/SplitPay").then((m) => ({ default: m.SplitPay })),
+);
 
 export function IndigoBootLoader({
   isExiting = false,
@@ -174,6 +177,7 @@ const VALID_PAGES = [
   "auditor",
   "admin",
   "checkout",
+  "split",
 ] as const;
 
 type Page = (typeof VALID_PAGES)[number];
@@ -369,6 +373,7 @@ function Router() {
           <div className="min-h-screen bg-background">
             <main>
               {currentPage === "dashboard" && <Dashboard onNavigate={handleNavigate} />}
+              {currentPage === "split" && <SplitPay />}
               {currentPage === "advertiser" && (
                 <ProtectedRoute requiredRole="ADVERTISER" onNavigate={handleNavigate}>
                   <Suspense fallback={<div className="p-8 text-center">Loading Advertiser...</div>}>
