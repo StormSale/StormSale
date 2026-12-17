@@ -5,6 +5,9 @@ import {
   logSaleContractCall,
   claimPayoutContractCall,
   refundCampaignEscrowContractCall,
+  executeSplitContractCall,
+  getSplitContractQuery,
+  type SplitRecipientInput,
   type WalletType,
 } from "../../../lib/stellar";
 import { topUpCampaignEscrowContractCall } from "../../../lib/escrowTopUp";
@@ -570,6 +573,17 @@ export function useSorobanOperations({
     },
   });
 
+  const executeSplitOnChain = async (
+    assetCode: SupportedEscrowAssetCode,
+    totalAmount: number,
+    recipients: SplitRecipientInput[],
+  ) => {
+    if (!userAddress || !connectorType) {
+      throw new Error("Wallet must be connected to execute split");
+    }
+    return executeSplitContractCall(userAddress, assetCode, totalAmount, recipients, connectorType);
+  };
+
   return {
     createCampaignOnChain,
     logSaleOnChain,
@@ -577,6 +591,8 @@ export function useSorobanOperations({
     refundCampaignEscrow,
     topUpCampaignEscrow,
     batchClaimPayoutsOnChain,
+    executeSplitOnChain,
+    getSplitContractQuery,
     factoryContract,
     getCampaignContract,
   };
