@@ -1,5 +1,12 @@
 # Changelog
 
+# [1.10.0](https://github.com/StormSale/StormSale/compare/v1.9.1...v1.10.0) (2026-12-17)
+
+
+### Features
+
+* **auth:** add passkey-only passphrase backup onboarding, recovery flow, security settings, and tests ([09e1b80](https://github.com/StormSale/StormSale/commit/09e1b80434d7d50d8a15141719c197cf98085c67))
+
 ## [1.9.1](https://github.com/StormSale/StormSale/compare/v1.9.0...v1.9.1) (2026-12-13)
 
 
