@@ -33,7 +33,12 @@ export interface SorobanEventEngineOptions {
   fetchFn?: typeof fetch;
 }
 
-export const DEFAULT_TOPIC_FILTERS = ["create_campaign", "log_sale", "claim_payout"];
+export const DEFAULT_TOPIC_FILTERS = [
+  "create_campaign",
+  "log_sale",
+  "claim_payout",
+  "deposit_escrow",
+];
 export const DEFAULT_POLL_INTERVAL_MS = 3000;
 export const DEFAULT_MAX_BACKGROUND_MS = 30000; // 30s max backoff when blurred
 export const DEFAULT_MAX_BACKOFF_MS = 30000;
