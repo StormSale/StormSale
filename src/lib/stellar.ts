@@ -1588,3 +1588,73 @@ export async function executeSplitContractCall(
     txHash: result.txHash,
   };
 }
+
+/**
+ * Grants or revokes on-chain campaign operator permission via `set_campaign_operator`.
+ */
+export async function setCampaignOperatorContractCall(
+  advertiserAddress: string,
+  campaignId: number,
+  operatorAddress: string,
+  approved: boolean,
+  walletType: WalletType = "freighter",
+): Promise<{ success: boolean; txHash: string; approved: boolean }> {
+  const args: xdr.ScVal[] = [
+    new Address(advertiserAddress).toScVal(),
+    nativeToScVal(campaignId, { type: "u32" }),
+    new Address(operatorAddress).toScVal(),
+    nativeToScVal(approved, { type: "bool" }),
+  ];
+
+  const result = await invokeSorobanMethod(
+    advertiserAddress,
+    "set_campaign_operator",
+    args,
+    walletType,
+  );
+  return {
+    success: true,
+    txHash: result.txHash,
+    approved,
+  };
+}
+
+/**
+ * Queries on-chain whether an address is an approved operator for a campaign.
+ */
+export async function isOperatorContractQuery(
+  campaignId: number,
+  operatorAddress: string,
+): Promise<boolean> {
+  if (!operatorAddress) return false;
+  try {
+    return await rpcFallbackManager.executeWithFallback(async (server) => {
+      const contract = new Contract(STELLAR_CONFIG.contractId);
+      const dummyAccount = new Account(
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        "0",
+      );
+      const tx = new TransactionBuilder(dummyAccount, {
+        fee: BASE_FEE,
+        networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+      })
+        .addOperation(
+          contract.call(
+            "is_operator",
+            nativeToScVal(campaignId, { type: "u32" }),
+            new Address(operatorAddress).toScVal(),
+          ),
+        )
+        .setTimeout(30)
+        .build();
+
+      const sim = await server.simulateTransaction(tx);
+      if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+        return Boolean(scValToNative(sim.result.retval));
+      }
+      return false;
+    });
+  } catch {
+    return false;
+  }
+}
