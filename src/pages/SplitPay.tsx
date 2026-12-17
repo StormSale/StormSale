@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
+import Papa from "papaparse";
 import type { SupportedEscrowAssetCode } from "../config/stellar";
 import {
   checkSplitPayerPreconditions,
   executeSplitContractCall,
+  isValidStellarAccount,
   type SplitPrecheckResult,
 } from "../lib/stellar";
 
@@ -10,6 +12,47 @@ export interface SplitRow {
   name: string;
   address: string;
   percent: number;
+}
+
+export const SAMPLE_SPLIT_CSV =
+  "name,address,percent\nAlice,GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF,50\nBob,GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5,50\n";
+
+export function parseSplitRecipientsCsv(csvText: string): {
+  rows: SplitRow[];
+  errors: string[];
+  totalPercent: number;
+} {
+  const parsed = Papa.parse<Record<string, string>>(csvText, {
+    header: true,
+    skipEmptyLines: true,
+  });
+
+  const errors: string[] = [];
+  const rows: SplitRow[] = [];
+
+  if (parsed.data.length > 25) {
+    errors.push("Maximum 25 recipients allowed per split.");
+  }
+
+  parsed.data.slice(0, 25).forEach((row, index) => {
+    const lineNum = index + 2;
+    const name = (row.name ?? "").trim();
+    const address = (row.address ?? "").trim();
+    const percent = Number(row.percent);
+
+    if (!isValidStellarAccount(address)) {
+      errors.push(`Line ${lineNum}: invalid Stellar G... address`);
+      return;
+    }
+    if (!Number.isFinite(percent) || percent <= 0) {
+      errors.push(`Line ${lineNum}: percent must be a positive number`);
+      return;
+    }
+    rows.push({ name: name || `Recipient ${index + 1}`, address, percent });
+  });
+
+  const totalPercent = rows.reduce((sum, r) => sum + r.percent, 0);
+  return { rows, errors, totalPercent };
 }
 
 interface SplitPayProps {
@@ -23,7 +66,31 @@ export default function SplitPay({ payerAddress = "" }: SplitPayProps) {
     { name: "Recipient 1", address: "", percent: 100 },
   ]);
   const [precheck, setPrecheck] = useState<SplitPrecheckResult | null>(null);
+  const [csvErrors, setCsvErrors] = useState<string[]>([]);
   const [statusMsg, setStatusMsg] = useState<string>("");
+
+  const totalPercent = rows.reduce((sum, r) => sum + r.percent, 0);
+
+  const handleCsvUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const result = parseSplitRecipientsCsv(text);
+    setCsvErrors(result.errors);
+    if (result.rows.length > 0) {
+      setRows(result.rows);
+    }
+  };
+
+  const handleDownloadSampleCsv = () => {
+    const blob = new Blob([SAMPLE_SPLIT_CSV], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "split-template.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   useEffect(() => {
     if (!payerAddress) return;
@@ -92,6 +159,26 @@ export default function SplitPay({ payerAddress = "" }: SplitPayProps) {
             </div>
           )}
         </div>
+      )}
+
+      <div className="flex items-center gap-3 text-sm">
+        <input type="file" accept=".csv" onChange={handleCsvUpload} />
+        <button
+          type="button"
+          onClick={handleDownloadSampleCsv}
+          className="rounded border px-3 py-1"
+        >
+          Download Sample CSV
+        </button>
+        <span>Total: {totalPercent.toFixed(2)}%</span>
+      </div>
+
+      {csvErrors.length > 0 && (
+        <ul className="rounded border border-red-300 p-3 text-sm text-red-600 space-y-1">
+          {csvErrors.map((err, i) => (
+            <li key={i}>{err}</li>
+          ))}
+        </ul>
       )}
 
       <div className="space-y-2">
