@@ -213,16 +213,58 @@ export function Web3Provider({
   ) => {
     try {
       let address = "";
-      if (type === "passkey") {
-        const { authenticateWithPasskey, loadEncryptedPasskeyVault, registerPasskey } =
-          await import("../lib/passkeySigner");
-        const vault = await loadEncryptedPasskeyVault();
-        if (vault.length === 0) {
-          const newRecord = await registerPasskey(customAddressOrPassphrase || "Affiliate User");
-          address = newRecord.stellarAddress;
+      if (type === "freighter") {
+        const isInstalled = await checkFreighterInstalled();
+        if (!isInstalled) {
+          throw new Error(
+            "Freighter extension is not installed. If you are on a mobile device, please select Albedo (Web Wallet) or Demo Account.",
+          );
+        }
+        address = await connectFreighterWallet();
+        const currentNet = await getCurrentNetwork();
+        setNetwork(currentNet);
+      } else if (type === "albedo") {
+        address = await connectAlbedoWallet();
+        setNetwork(STELLAR_CONFIG.network);
+      } else if (type === "xbull") {
+        address = await connectXbullWallet();
+        setNetwork(STELLAR_CONFIG.network);
+      } else if (type === "ledger") {
+        const { connectLedgerDevice, DEFAULT_STELLAR_BIP_PATH } =
+          await import("../lib/ledgerBridge");
+        const path = derivationPath || ledgerBipPath || DEFAULT_STELLAR_BIP_PATH;
+        const info = await connectLedgerDevice(path);
+        address = info.address;
+        setNetwork(STELLAR_CONFIG.network);
+      } else if (type === "passkey") {
+        const {
+          authenticateWithPasskey,
+          bindPasskeyToAddress,
+          loadEncryptedPasskeyVault,
+        } = await import("../lib/passkeySigner");
+        const {
+          deriveKeypairFromPassphrase,
+          generatePassphrase,
+          savePassphraseToVault,
+        } = await import("../lib/passphraseVault");
+        const { StrKey } = await import("@stellar/stellar-sdk");
+
+        if (customAddressOrPassphrase && StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)) {
+          // Passphrase recovery or explicit restored G... address
+          address = customAddressOrPassphrase;
         } else {
-          const authResult = await authenticateWithPasskey();
-          address = authResult.record.stellarAddress;
+          const vault = await loadEncryptedPasskeyVault();
+          if (vault.length === 0) {
+            const passphrase = generatePassphrase();
+            const keypair = await deriveKeypairFromPassphrase(passphrase);
+            address = keypair.publicKey();
+            const userName = customAddress || "StormSale User";
+            await bindPasskeyToAddress(address, userName, "Primary Device Passkey");
+            await savePassphraseToVault(passphrase, address, false);
+          } else {
+            const authResult = await authenticateWithPasskey();
+            address = authResult.record.stellarAddress;
+          }
         }
         setNetwork(STELLAR_CONFIG.network);
       } else if (type === "passphrase") {

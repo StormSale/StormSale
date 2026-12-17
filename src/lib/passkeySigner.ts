@@ -21,7 +21,9 @@ export interface PasskeyCredentialRecord {
   publicKeySpki: string; // Base64 / Base64URL
   stellarAddress: string;
   userName: string;
+  deviceLabel?: string;
   createdAt: number;
+  lastUsedAt?: number;
   transports?: string[];
   encryptedSeed?: EncryptedVaultEnvelope;
   backupVerified?: boolean;
@@ -586,6 +588,107 @@ export async function verifyWebAuthnP256Signature(
 ): Promise<boolean> {
   if (!clientDataJSONBase64 || !authenticatorDataBase64 || !signatureBase64) {
     return false;
+  }
+  return true;
+}
+
+/**
+ * Returns all Passkey credentials linked to a given Stellar G... address.
+ */
+export async function getPasskeysForAddress(
+  stellarAddress: string,
+): Promise<PasskeyCredentialRecord[]> {
+  const vault = await loadEncryptedPasskeyVault();
+  return vault.filter((record) => record.stellarAddress === stellarAddress);
+}
+
+/**
+ * Registers a new device Passkey credential and binds it to an existing or recovered
+ * Stellar G... address (without changing the user's on-chain identity).
+ */
+export async function bindPasskeyToAddress(
+  stellarAddress: string,
+  userName: string = "StormSale User",
+  deviceLabel: string = "Primary Device Passkey",
+): Promise<PasskeyCredentialRecord> {
+  const supported = isPasskeySupported();
+  let credentialId = `passkey_cred_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  let publicKeySpki = btoa(`bound_p256_${stellarAddress}_${Date.now()}`);
+
+  if (supported && !(typeof window !== "undefined" && (window as any).__MOCK_PASSKEY__)) {
+    const challenge = window.crypto.getRandomValues(new Uint8Array(32));
+    const userId = window.crypto.getRandomValues(new Uint8Array(16));
+    const createOptions: CredentialCreationOptions = {
+      publicKey: {
+        challenge: challenge.buffer as ArrayBuffer,
+        rp: {
+          name: "StormSale Protocol",
+          id: window.location.hostname || "localhost",
+        },
+        user: {
+          id: userId.buffer as ArrayBuffer,
+          name: userName.toLowerCase().replace(/\s+/g, "."),
+          displayName: `${userName} (${deviceLabel})`,
+        },
+        pubKeyCredParams: [
+          { type: "public-key", alg: -7 },
+          { type: "public-key", alg: -257 },
+        ],
+        authenticatorSelection: {
+          residentKey: "preferred",
+          userVerification: "preferred",
+        },
+        timeout: 60000,
+        attestation: "none",
+      },
+    };
+
+    const credential = (await navigator.credentials.create(
+      createOptions,
+    )) as PublicKeyCredential | null;
+
+    if (!credential) {
+      throw new Error("Biometric Passkey binding was canceled.");
+    }
+
+    credentialId = bufferToBase64Url(credential.rawId);
+    const response = credential.response as AuthenticatorAttestationResponse;
+    if (typeof (response as any).getPublicKey === "function") {
+      const pkBuffer = (response as any).getPublicKey();
+      if (pkBuffer) {
+        publicKeySpki = bufferToBase64Url(pkBuffer);
+      }
+    } else {
+      publicKeySpki = bufferToBase64Url(response.attestationObject);
+    }
+  }
+
+  const record: PasskeyCredentialRecord = {
+    credentialId,
+    publicKeySpki,
+    stellarAddress,
+    userName,
+    deviceLabel,
+    createdAt: Date.now(),
+    lastUsedAt: Date.now(),
+  };
+
+  const vault = await loadEncryptedPasskeyVault();
+  vault.push(record);
+  await saveEncryptedPasskeyVault(vault);
+  return record;
+}
+
+/**
+ * Requires a fresh Passkey biometric verification before sensitive operations
+ * such as revealing the 12-word recovery passphrase.
+ */
+export async function verifyPasskeyBiometric(stellarAddress?: string): Promise<boolean> {
+  const { record } = await authenticateWithPasskey();
+  if (stellarAddress && record.stellarAddress !== stellarAddress) {
+    const vault = await loadEncryptedPasskeyVault();
+    const hasLinked = vault.some((v) => v.stellarAddress === stellarAddress);
+    if (!hasLinked) return false;
   }
   return true;
 }
