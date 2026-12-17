@@ -51,6 +51,11 @@ export const AffiliateLeaderboard = lazy(() =>
     default: m.AffiliateLeaderboard,
   })),
 );
+export const SplitReceiptView = lazy(() =>
+  import("./components/split/SplitReceiptView").then((m) => ({
+    default: m.SplitReceiptView,
+  })),
+);
 
 export function IndigoBootLoader({
   isExiting = false,
@@ -229,6 +234,25 @@ function Router() {
     (typeof window !== "undefined" &&
       (window.location.search.includes("view=checkout") ||
         window.location.pathname.startsWith("/checkout")));
+
+  const splitMatch =
+    typeof window !== "undefined" ? window.location.pathname.match(/^\/split\/([^/]+)$/) : null;
+
+  if (splitMatch) {
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <div className="min-h-screen bg-slate-50 dark:bg-[#09090b] p-4 sm:p-8 font-sans">
+          <SplitReceiptView
+            splitId={decodeURIComponent(splitMatch[1])}
+            onRunOwnSplit={() => {
+              window.history.pushState({}, "", "/");
+              setCurrentPage("dashboard");
+            }}
+          />
+        </div>
+      </Suspense>
+    );
+  }
 
   if (isCheckoutOpen) {
     return (
