@@ -20,7 +20,11 @@ import {
   isPlainDecimalAmount,
 } from "../../lib/validation";
 import { CONTRACT_ADDRESSES } from "../../config/contracts";
-import { formatStellarAddress } from "../../lib/stellar";
+import {
+  createTargetedCampaignContractCall,
+  formatStellarAddress,
+  type AudienceType,
+} from "../../lib/stellar";
 import {
   Zap,
   Target,
@@ -94,6 +98,7 @@ export const CreateCampaignForm = () => {
   // Private campaigns require affiliates to apply and be approved before they
   // can generate tracking links or be credited with sales.
   const [isPrivate, setIsPrivate] = useState(false);
+  const [audienceType, setAudienceType] = useState<AudienceType>("B2C");
   const [abTestingEnabled, setAbTestingEnabled] = useState(false);
   const [landingVariants, setLandingVariants] = useState<LandingPageVariant[]>([
     { id: "var_a", name: "Variant A (Control)", url: "https://", weight: 50 },
@@ -114,6 +119,7 @@ export const CreateCampaignForm = () => {
     createCampaignOnChain,
     isConnected,
     userAddress,
+    connectorType,
     xlmBalance,
     tokenAllowance,
     refreshTokenAllowance,
@@ -380,13 +386,24 @@ export const CreateCampaignForm = () => {
         message: `Locking ${budgetNum} ${selectedAsset} budget and creating campaign on Stellar...`,
       });
 
-      const campaignResult = await createCampaignOnChain(
-        result.data.campaignName,
-        budgetNum,
-        Number(result.data.commissionRate),
-        parseInt(result.data.clearingPeriod, 10),
-        selectedAsset,
-      );
+      const campaignResult =
+        audienceType === "B2B" && userAddress
+          ? await createTargetedCampaignContractCall(
+              userAddress,
+              Number(result.data.commissionRate),
+              parseInt(result.data.clearingPeriod, 10),
+              budgetNum,
+              audienceType,
+              connectorType || "freighter",
+              selectedAsset,
+            )
+          : await createCampaignOnChain(
+              result.data.campaignName,
+              budgetNum,
+              Number(result.data.commissionRate),
+              parseInt(result.data.clearingPeriod, 10),
+              selectedAsset,
+            );
 
       // Record the access policy. This runs after the budget is already locked
       // in escrow, so a failure here must not be reported as a failed
@@ -541,6 +558,37 @@ export const CreateCampaignForm = () => {
                   variant={errors.campaignName ? "error" : "default"}
                   className="h-12 border-slate-200 dark:border-zinc-800 focus:ring-indigo-600 dark:focus:ring-indigo-500 rounded-xl bg-slate-50 dark:bg-zinc-950"
                 />
+              </InputField>
+
+              <InputField
+                label="Campaign Audience Mode"
+                description="Choose between B2C Creator referrals or B2B Partner enterprise distribution"
+                required
+              >
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setAudienceType("B2C")}
+                    className={`h-12 px-4 rounded-xl border text-sm font-semibold transition-all ${
+                      audienceType === "B2C"
+                        ? "border-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300"
+                        : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400"
+                    }`}
+                  >
+                    B2C Creator
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAudienceType("B2B")}
+                    className={`h-12 px-4 rounded-xl border text-sm font-semibold transition-all ${
+                      audienceType === "B2B"
+                        ? "border-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300"
+                        : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400"
+                    }`}
+                  >
+                    B2B Partner
+                  </button>
+                </div>
               </InputField>
 
               <InputField
