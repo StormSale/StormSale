@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import {
   Account,
   Asset,
@@ -18,6 +18,13 @@ import {
   LEGACY_VAULT_STORAGE_KEY,
   VAULT_STORAGE_KEY,
   bufferToBase64Url,
+  base64UrlToBuffer,
+  deriveStellarAddressFromPasskey,
+  buildSponsoredFeeBumpTransaction,
+  verifyWebAuthnP256Signature,
+  bindPasskeyToAddress,
+  getPasskeysForAddress,
+  verifyPasskeyBiometric,
 } from "../lib/passkeySigner";
 import { signWalletTransaction, type AuthMode } from "../lib/stellar";
 
@@ -26,10 +33,17 @@ describe("passkeySigner & unified cryptographic signer (#768, #772, #773)", () =
     .PublicKeyCredential;
   const originalCredentials = navigator.credentials;
 
+describe("Passkey & WebAuthn Smart Signer (#128, #771, #774, #775)", () => {
   beforeEach(() => {
-    localStorage.clear();
-    delete (window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__;
+    if (typeof localStorage !== "undefined") {
+      localStorage.clear();
+    }
   });
+  describe("Base64URL Buffer Conversions", () => {
+    it("should round-trip encode and decode ArrayBuffers to Base64URL", () => {
+      const data = new Uint8Array([1, 2, 3, 4, 15, 255, 128, 64]);
+      const base64url = bufferToBase64Url(data.buffer);
+      const decoded = base64UrlToBuffer(base64url);
 
   afterEach(() => {
     if (originalPublicKeyCredential === undefined) {
@@ -183,5 +197,28 @@ describe("passkeySigner & unified cryptographic signer (#768, #772, #773)", () =
 
   it("rejects invalid XDR cleanly in signXdrWithPasskey", async () => {
     await expect(signXdrWithPasskey("invalid-xdr", Networks.TESTNET)).rejects.toThrow();
+  });
+
+  describe("Multi-Device Passkey Binding & Biometric Re-Verification (#771, #774)", () => {
+    it("binds multiple device passkeys to the same Stellar G... address", async () => {
+      const targetAddress = Keypair.random().publicKey();
+      const first = await bindPasskeyToAddress(targetAddress, "Alice", "Laptop Touch ID");
+      const second = await bindPasskeyToAddress(targetAddress, "Alice", "YubiKey 5C");
+
+      expect(first.stellarAddress).toBe(targetAddress);
+      expect(second.stellarAddress).toBe(targetAddress);
+      expect(first.credentialId).not.toBe(second.credentialId);
+
+      const list = await getPasskeysForAddress(targetAddress);
+      expect(list.length).toBe(2);
+      expect(list.map((c) => c.deviceLabel)).toEqual(["Laptop Touch ID", "YubiKey 5C"]);
+    });
+
+    it("verifies biometric passkey presence for sensitive security actions", async () => {
+      const targetAddress = Keypair.random().publicKey();
+      await bindPasskeyToAddress(targetAddress, "Alice", "Primary Device");
+      const ok = await verifyPasskeyBiometric(targetAddress);
+      expect(ok).toBe(true);
+    });
   });
 });
