@@ -41,11 +41,19 @@ import {
   X,
   AlertTriangle,
   Scale,
+  RefreshCw,
 } from "lucide-react";
 import { getStellarExpertUrl } from "../../lib/stellar/explorer";
 import { NotificationContext } from "../../context/NotificationContext";
 import { DisputeModal } from "./DisputeModal";
 import { getAllDisputeRecords, type DisputeRecord } from "../../lib/affiliateDispute";
+import { useSafeWeb3 } from "../../hooks/useWeb3";
+import {
+  defaultSaleClearingDeps,
+  fetchLedgerClockOffset,
+  fetchOnChainSaleState,
+  type SaleClearingDeps,
+} from "../../lib/saleClearing";
 
 export type SaleStatus = "in_clearing" | "unlocked" | "claimed" | "disputed" | "under_review";
 
@@ -57,6 +65,8 @@ export interface Sale {
   timestamp: number;
   clearingPeriod: number;
   claimed: boolean;
+  /** On-chain campaign id; when present the sale can be re-read with get_sale (#719). */
+  campaignId?: number;
   /** Explicit status of the conversion; supports disputed and auditor review states (#171) */
   status?: SaleStatus;
   /** Stellar transaction hash for settled claims (#51) or linked conversion hash */
@@ -79,6 +89,10 @@ export interface SalesListProps {
   sales?: Sale[];
   /** Optional flag to allow demo mock sales fallback in non-production environments */
   allowDemoFallback?: boolean;
+  /** Injectable for tests: on-chain reads for the refresh button (#719). */
+  clearingDeps?: SaleClearingDeps;
+  /** Injectable for tests: seconds from the browser clock to ledger time (#719). */
+  loadLedgerOffset?: () => Promise<number>;
 }
 
 export type SaleStatusFilter = "all" | "claimed" | "unlocked" | "clearing" | "disputed";
@@ -89,14 +103,20 @@ export function calculateClearing(
   sale: Pick<Sale, "timestamp" | "clearingPeriod">,
   nowSeconds: number,
 ) {
+  // The contract's clearing_period is a u32: 0 is valid and means the sale
+  // can be claimed immediately (#719). Only a missing or impossible value
+  // (legacy rows, negatives) falls back to the default.
   const period =
-    typeof sale.clearingPeriod === "number" && sale.clearingPeriod > 0
+    typeof sale.clearingPeriod === "number" &&
+    Number.isFinite(sale.clearingPeriod) &&
+    sale.clearingPeriod >= 0
       ? sale.clearingPeriod
       : DEFAULT_CLEARING_PERIOD;
   const unlockTimestamp = sale.timestamp + period;
   const remainingSeconds = Math.max(0, unlockTimestamp - nowSeconds);
   const elapsedSeconds = Math.max(0, nowSeconds - sale.timestamp);
-  const rawProgress = Math.min(100, Math.max(0, Math.round((elapsedSeconds / period) * 100)));
+  const rawProgress =
+    period === 0 ? 100 : Math.min(100, Math.max(0, Math.round((elapsedSeconds / period) * 100)));
   // Never display 100% while countdown is still active; cap at 99% until remainingSeconds reaches zero
   const progressPercent = remainingSeconds > 0 ? Math.min(99, rawProgress) : 100;
   const isUnlocked = remainingSeconds === 0;
@@ -207,8 +227,16 @@ export const createInitialMockSales = (): Sale[] => {
 export const SalesList: React.FC<SalesListProps> = ({
   sales: initialSales,
   allowDemoFallback = false,
+  clearingDeps = defaultSaleClearingDeps,
+  loadLedgerOffset = fetchLedgerClockOffset,
 }) => {
   const notifContext = useContext(NotificationContext);
+  const affiliateAddress = useSafeWeb3()?.userAddress ?? null;
+  // Seconds from the browser clock to ledger time; the contract's clearing
+  // check uses the ledger timestamp, so the countdown does too (#719).
+  const [ledgerOffset, setLedgerOffset] = useState(0);
+  const [ledgerSynced, setLedgerSynced] = useState(false);
+  const [isRefreshingChain, setIsRefreshingChain] = useState(false);
   const [decryptedData, setDecryptedData] = useState<object | null>(null);
   const [decryptError, setDecryptError] = useState<string | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -250,6 +278,99 @@ export const SalesList: React.FC<SalesListProps> = ({
     return () => clearInterval(timer);
   }, []);
 
+  const ledgerNow = currentTime + ledgerOffset;
+  const onChainSaleCount = salesList.filter((sale) => sale.campaignId !== undefined).length;
+
+  // Align the clock with the latest closed ledger once on-chain sales are shown.
+  useEffect(() => {
+    if (onChainSaleCount === 0) return;
+    let active = true;
+    loadLedgerOffset()
+      .then((offset) => {
+        if (!active) return;
+        setLedgerOffset(offset);
+        setLedgerSynced(true);
+      })
+      .catch(() => active && setLedgerSynced(false));
+    return () => {
+      active = false;
+    };
+  }, [onChainSaleCount, loadLedgerOffset]);
+
+  const notify = (n: Parameters<NonNullable<typeof notifContext>["showNotification"]>[0]) =>
+    notifContext?.showNotification?.(n);
+
+  /** Re-reads every on-chain sale with get_sale / get_campaign and re-syncs ledger time. */
+  const refreshFromChain = async () => {
+    if (!affiliateAddress) {
+      notify({
+        type: "warning",
+        title: "Wallet Required",
+        message: "Connect your wallet to refresh sales from the contract.",
+      });
+      return;
+    }
+    const targets = salesList.filter((sale) => sale.campaignId !== undefined);
+    setIsRefreshingChain(true);
+    try {
+      const [offsetResult, ...results] = await Promise.allSettled([
+        loadLedgerOffset(),
+        ...targets.map((sale) =>
+          fetchOnChainSaleState(sale.campaignId as number, affiliateAddress, clearingDeps),
+        ),
+      ]);
+      if (offsetResult.status === "fulfilled") {
+        setLedgerOffset(offsetResult.value as number);
+        setLedgerSynced(true);
+      }
+      const updates = new Map<number, Awaited<ReturnType<typeof fetchOnChainSaleState>>>();
+      results.forEach((result, i) => {
+        if (result.status === "fulfilled") {
+          updates.set(
+            targets[i].id,
+            result.value as Awaited<ReturnType<typeof fetchOnChainSaleState>>,
+          );
+        }
+      });
+      setSalesList((prev) =>
+        prev.map((sale) => {
+          const chain = updates.get(sale.id);
+          if (!chain) return sale;
+          return {
+            ...sale,
+            timestamp: chain.timestamp,
+            clearingPeriod: chain.clearingPeriod,
+            claimed: chain.claimed,
+            saleAmount: String(chain.amount),
+            commissionAmount: String(chain.commission),
+            status: chain.claimed ? "claimed" : sale.status === "claimed" ? undefined : sale.status,
+          };
+        }),
+      );
+      const failed = results.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+      if (failed.length > 0 || offsetResult.status === "rejected") {
+        const reason =
+          failed[0]?.reason ??
+          (offsetResult.status === "rejected" ? offsetResult.reason : undefined);
+        notify({
+          type: "error",
+          title: "Refresh Incomplete",
+          message: `${updates.size} of ${targets.length} sales refreshed. ${
+            reason instanceof Error ? reason.message : String(reason ?? "")
+          }`.trim(),
+        });
+      } else {
+        notify({
+          type: "success",
+          title: "Sales Refreshed",
+          message: `${targets.length} sale${targets.length === 1 ? "" : "s"} re-read from the contract.`,
+        });
+      }
+    } finally {
+      setIsRefreshingChain(false);
+    }
+  };
+
   const handleOpenDispute = (sale: Sale) => {
     setSelectedDisputeSale(sale);
     setIsDisputeModalOpen(true);
@@ -285,7 +406,7 @@ export const SalesList: React.FC<SalesListProps> = ({
     let disputedCount = 0;
 
     salesList.forEach((s) => {
-      const c = calculateClearing(s, currentTime);
+      const c = calculateClearing(s, ledgerNow);
       if (s.status === "disputed" || s.status === "under_review") {
         disputedCount++;
       } else if (s.claimed) {
@@ -308,7 +429,7 @@ export const SalesList: React.FC<SalesListProps> = ({
 
   const filteredSales = useMemo(() => {
     return salesList.filter((sale) => {
-      const clearing = calculateClearing(sale, currentTime);
+      const clearing = calculateClearing(sale, ledgerNow);
 
       if (statusFilter === "claimed" && !sale.claimed) return false;
       if (statusFilter === "unlocked" && (sale.claimed || !clearing.isUnlocked)) return false;
@@ -459,6 +580,29 @@ export const SalesList: React.FC<SalesListProps> = ({
           <CardContent className="px-8 pb-8 pt-6">
             {/* Search & Filter Toolbar (#51) */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+              {onChainSaleCount > 0 && (
+                <div className="flex items-center gap-2 order-last md:order-none">
+                  <span
+                    data-testid="ledger-clock-status"
+                    className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400"
+                  >
+                    {ledgerSynced ? "Countdown on ledger time" : "Countdown on device time"}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="btn-refresh-onchain"
+                    disabled={isRefreshingChain}
+                    onClick={() => void refreshFromChain()}
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 mr-1.5 ${isRefreshingChain ? "animate-spin" : ""}`}
+                    />
+                    {isRefreshingChain ? "Refreshing…" : "Refresh from chain"}
+                  </Button>
+                </div>
+              )}
               {/* Search Input */}
               <div className="relative flex-1 max-w-md">
                 <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -630,7 +774,7 @@ export const SalesList: React.FC<SalesListProps> = ({
                   </TableHeader>
                   <TableBody>
                     {filteredSales.map((sale) => {
-                      const clearing = calculateClearing(sale, currentTime);
+                      const clearing = calculateClearing(sale, ledgerNow);
                       const isDisputed = sale.status === "disputed";
                       const isUnderReview = sale.status === "under_review";
 
