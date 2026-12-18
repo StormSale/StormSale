@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { CLEARING_PERIOD_PRESETS, formatClearingPeriod } from "../../lib/clearingPeriods";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { InputField } from "../../components/ui/input-group";
@@ -566,12 +567,7 @@ export const CreateCampaignForm = () => {
     }
   };
 
-  const presetPeriods = [
-    { label: "1 Hour", value: "3600" },
-    { label: "24 Hours", value: "86400" },
-    { label: "7 Days", value: "604800" },
-    { label: "30 Days", value: "2592000" },
-  ];
+  const presetPeriods = CLEARING_PERIOD_PRESETS;
 
   return (
     <div className="max-w-4xl mx-auto space-y-8">
@@ -930,18 +926,19 @@ export const CreateCampaignForm = () => {
                     <TerminologyTooltip term="clearing_period" iconOnly />
                   </span>
                 }
-                description="Time before affiliates can claim commissions (min 1 hour)"
+                description="Time before affiliates can claim commissions (0 = instant payout)"
                 error={errors.clearingPeriod}
                 required
               >
                 <div className="space-y-4">
-                  <div className="flex gap-3">
+                  <div className="flex flex-wrap gap-3">
                     {presetPeriods.map((period) => (
                       <Button
                         key={period.value}
                         type="button"
                         variant={clearingPeriod === period.value ? "default" : "outline"}
-                        className={`flex-1 h-12 rounded-xl transition-all font-semibold ${
+                        aria-pressed={clearingPeriod === period.value}
+                        className={`flex-1 min-w-[7rem] h-12 rounded-xl transition-all font-semibold ${
                           clearingPeriod === period.value
                             ? "bg-zinc-900 dark:bg-indigo-600 text-white shadow-md border-0"
                             : "border border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
@@ -960,6 +957,9 @@ export const CreateCampaignForm = () => {
                   <div className="relative">
                     <Input
                       type="number"
+                      min={0}
+                      step={1}
+                      aria-label="Custom clearing period in seconds"
                       value={clearingPeriod}
                       onChange={(e) => {
                         setClearingPeriod(e.target.value);
@@ -1339,7 +1339,9 @@ export const CreateCampaignForm = () => {
                       Clearing Period
                     </div>
                     <div className="font-bold text-zinc-900 dark:text-white text-lg">
-                      {clearingPeriod ? Math.round(parseInt(clearingPeriod) / 86400) : "0"} days
+                      {/^\d+$/.test(clearingPeriod.trim())
+                        ? formatClearingPeriod(Number(clearingPeriod))
+                        : "—"}
                     </div>
                   </div>
                   <div className="space-y-2">

@@ -197,24 +197,14 @@ describe("Validation Schemas & Error Mapping Suite (#74)", () => {
       ).toBe(false);
     });
 
-    it("enforces minimum clearing period of 1 hour (3600s)", () => {
-      expect(
-        createCampaignSchema.safeParse({
-          campaignName: "Test Campaign",
-          commissionRate: "10",
-          budget: "100",
-          clearingPeriod: "3599",
-        }).success,
-      ).toBe(false);
-
-      expect(
-        createCampaignSchema.safeParse({
-          campaignName: "Test Campaign",
-          commissionRate: "10",
-          budget: "100",
-          clearingPeriod: "3600",
-        }).success,
-      ).toBe(true);
+    it("accepts an instant 0s clearing period and rejects negative ones (#701)", () => {
+      const base = { campaignName: "Test Campaign", commissionRate: "10", budget: "100" };
+      for (const clearingPeriod of ["0", "3599", "3600", "1209600"]) {
+        expect(createCampaignSchema.safeParse({ ...base, clearingPeriod }).success).toBe(true);
+      }
+      for (const clearingPeriod of ["-1", "-3600", "1.5", "abc", "", "4294967296"]) {
+        expect(createCampaignSchema.safeParse({ ...base, clearingPeriod }).success).toBe(false);
+      }
     });
   });
 
@@ -325,7 +315,7 @@ describe("Validation Schemas & Error Mapping Suite (#74)", () => {
       const parsed = createCampaignSchema.safeParse({
         campaignName: "a",
         commissionRate: "100",
-        clearingPeriod: "10",
+        clearingPeriod: "-10",
       });
       expect(parsed.success).toBe(false);
       if (!parsed.success) {
