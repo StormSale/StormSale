@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
-import { Users, Trophy, Briefcase, Plus, Trash2, CheckCircle2, AlertCircle, KeyRound } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Users, Trophy, Briefcase, Plus, Trash2, CheckCircle2, AlertCircle, KeyRound, Loader2 } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { TempReceiveModal } from "../components/wallet/TempReceiveModal";
+import { resolveRecipient, type RecipientResolution } from "../lib/stellar";
 
 export const TOTAL_BPS = 10_000;
 
@@ -10,6 +11,50 @@ export interface SplitRecipient {
   address: string;
   label: string;
   bps: number;
+  resolvedAddress?: string;
+  resolutionStatus?: "idle" | "resolving" | "raw" | "federated" | "invalid" | "unresolved";
+  resolutionError?: string;
+}
+
+/**
+ * Resolves a single recipient's address input (raw G... or name*domain) using `resolveRecipient`.
+ */
+export async function resolveSplitRecipientInput(
+  input: string,
+  resolver: (value: string) => Promise<RecipientResolution> = resolveRecipient,
+): Promise<Pick<SplitRecipient, "resolvedAddress" | "resolutionStatus" | "resolutionError">> {
+  const trimmed = input.trim();
+  if (!trimmed) {
+    return { resolvedAddress: undefined, resolutionStatus: "idle", resolutionError: undefined };
+  }
+  const result = await resolver(trimmed);
+  if (result.status === "raw" || result.status === "federated") {
+    return {
+      resolvedAddress: result.address,
+      resolutionStatus: result.status,
+      resolutionError: undefined,
+    };
+  }
+  return {
+    resolvedAddress: undefined,
+    resolutionStatus: result.status,
+    resolutionError:
+      "error" in result && result.error
+        ? result.error
+        : "Could not resolve federation address.",
+  };
+}
+
+/**
+ * Builds the `execute_split` payload using each recipient's resolved G... public key.
+ */
+export function buildExecuteSplitPayload(
+  recipients: SplitRecipient[],
+): Array<{ address: string; bps: number }> {
+  return recipients.map((r) => ({
+    address: r.resolvedAddress ?? r.address.trim(),
+    bps: r.bps,
+  }));
 }
 
 export interface SplitPreset {
@@ -176,10 +221,48 @@ export function SplitPay() {
           const parsed = Number.parseInt(value, 10);
           return { ...r, bps: Number.isFinite(parsed) ? Math.max(0, Math.min(TOTAL_BPS, parsed)) : 0 };
         }
+        if (field === "address") {
+          return {
+            ...r,
+            address: value,
+            resolvedAddress: undefined,
+            resolutionStatus: value.trim() ? "resolving" : "idle",
+            resolutionError: undefined,
+          };
+        }
         return { ...r, [field]: value };
       }),
     );
   };
+
+  useEffect(() => {
+    const pending = recipients.filter(
+      (r) => r.address.trim().length > 0 && r.resolutionStatus === "resolving",
+    );
+    if (pending.length === 0) return;
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void Promise.all(
+        pending.map(async (recipient) => {
+          const resolved = await resolveSplitRecipientInput(recipient.address);
+          if (cancelled) return;
+          setRecipients((prev) =>
+            prev.map((r) =>
+              r.id === recipient.id && r.address === recipient.address
+                ? { ...r, ...resolved }
+                : r,
+            ),
+          );
+        }),
+      );
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [recipients]);
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-6">
@@ -284,9 +367,25 @@ export function SplitPay() {
                   type="text"
                   value={recipient.address}
                   onChange={(e) => handleRecipientChange(recipient.id, "address", e.target.value)}
-                  placeholder="Stellar G... address"
+                  placeholder="Stellar G... or name*domain"
                   className="w-full rounded-md border bg-background px-2.5 py-1.5 font-mono text-xs"
                 />
+                {recipient.resolutionStatus === "resolving" && (
+                  <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    Resolving address...
+                  </p>
+                )}
+                {recipient.resolutionStatus === "federated" && recipient.resolvedAddress && (
+                  <p className="truncate font-mono text-xs text-emerald-600 dark:text-emerald-400">
+                    Resolved: {recipient.resolvedAddress}
+                  </p>
+                )}
+                {(recipient.resolutionStatus === "invalid" ||
+                  recipient.resolutionStatus === "unresolved") &&
+                  recipient.resolutionError && (
+                    <p className="text-xs text-destructive">{recipient.resolutionError}</p>
+                  )}
                 <button
                   type="button"
                   onClick={() => setActiveReceiveRecipientId(recipient.id)}
