@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { MaintenanceBanner } from "../components/shared/MaintenanceBanner";
 import { Button } from "../components/ui/button";
 import { Sidebar } from "../components/shared/Sidebar";
 import { CreateCampaignWizard } from "../components/advertiser/CreateCampaignWizard";
@@ -172,6 +173,7 @@ const AdvertiserContent: React.FC<AdvertiserProps> = ({ onBack }) => {
               exit={{ opacity: 0, y: -10 }}
               transition={{ duration: 0.3 }}
             >
+              <MaintenanceBanner />
               {renderContent()}
             </motion.div>
           </AnimatePresence>

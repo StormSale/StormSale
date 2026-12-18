@@ -328,7 +328,9 @@ export function useSorobanOperations({
         if (connectorType === "mock") {
           try {
             const { fetchAffiliateMaturedClaims } = await import("../../../lib/batchClaim");
-            const camps = await fetchAffiliateMaturedClaims(userAddress);
+            const camps = await fetchAffiliateMaturedClaims(userAddress, {
+              connectorType: "mock",
+            });
             const targetCamp = camps.find((c) => c.campaignId === campaignId);
             if (targetCamp?.claimableXlm) {
               setXlmBalance((prev) =>

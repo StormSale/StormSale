@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
+import { useProtocolPaused } from "../shared/MaintenanceBanner";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { InputGroup, InputField } from "../../components/ui/input-group";
@@ -124,6 +125,7 @@ export const LogSaleForm = () => {
   };
 
   const { getCampaignContract, userAddress } = useWeb3();
+  const protocolPaused = useProtocolPaused();
   const { showNotification } = useNotification();
   const { hasCapability, currentRole } = useOrganization();
   const canLogSale = hasCapability("sale:log");
@@ -762,7 +764,7 @@ export const LogSaleForm = () => {
                 type="submit"
                 loading={isLoading}
                 cooldown
-                disabled={isLoading || !canLogSale}
+                disabled={isLoading || !canLogSale || protocolPaused}
                 className="w-full h-14 bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white text-lg font-bold shadow-lg rounded-xl transition-all disabled:opacity-50"
                 data-testid="btn-log-sale"
               >

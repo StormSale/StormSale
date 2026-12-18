@@ -17,6 +17,8 @@ const mockBatchClaimPayoutsOnChain = vi.fn().mockResolvedValue({
 const mockWeb3 = {
   userAddress: AFFILIATE_ADDRESS,
   isConnected: true,
+  // The demo claim fixtures are scoped to the mock connector (#721).
+  connectorType: "mock",
   claimPayoutOnChain: mockClaimPayoutOnChain,
   batchClaimPayoutsOnChain: mockBatchClaimPayoutsOnChain,
 };

@@ -169,4 +169,12 @@ export interface Web3ContextType {
   // Stellar SEP-0010 Challenge-Response Authentication (#112)
   sep10Session: Sep10AuthSession | null;
   authenticateSep10: (role?: string) => Promise<Sep10AuthResult>;
+  /**
+   * Global pause flag (#724): `is_paused()` on-chain for live wallets, the
+   * local sandbox kill-switch for the mock connector.
+   */
+  protocolPaused?: boolean;
+  /** Why the on-chain pause flag could not be read, if it could not. */
+  protocolPauseError?: string | null;
+  refreshProtocolPaused?: () => Promise<void>;
 }

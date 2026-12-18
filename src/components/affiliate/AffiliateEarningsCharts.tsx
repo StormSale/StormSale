@@ -56,7 +56,7 @@ export const AffiliateEarningsCharts: React.FC<AffiliateEarningsChartsProps> = (
   onNavigateToClaim,
   walletAddressOverride,
 }) => {
-  const { userAddress: web3Address } = useWeb3();
+  const { userAddress: web3Address, connectorType } = useWeb3();
   const walletAddress = walletAddressOverride || web3Address || "";
 
   // State
@@ -90,7 +90,7 @@ export const AffiliateEarningsCharts: React.FC<AffiliateEarningsChartsProps> = (
     setError(null);
 
     try {
-      const report = await fetchAffiliateEarningsReport(walletAddress);
+      const report = await fetchAffiliateEarningsReport(walletAddress, connectorType);
       setBalances(report.balances);
       setDailyData(report.daily);
       setMonthlyData(report.monthly);
@@ -103,7 +103,7 @@ export const AffiliateEarningsCharts: React.FC<AffiliateEarningsChartsProps> = (
       setLoading(false);
       setIsRefreshing(false);
     }
-  }, [walletAddress]);
+  }, [walletAddress, connectorType]);
 
   useEffect(() => {
     loadData();

@@ -21,6 +21,8 @@ const mockBatchClaimPayoutsOnChain = vi.fn();
 const mockWeb3 = {
   userAddress: AFFILIATE,
   isConnected: true,
+  // The demo claim fixtures are scoped to the mock connector (#721).
+  connectorType: "mock",
   claimPayoutOnChain: (...a: unknown[]) => mockClaimPayoutOnChain(...a),
   batchClaimPayoutsOnChain: (...a: unknown[]) => mockBatchClaimPayoutsOnChain(...a),
 };
@@ -71,7 +73,7 @@ describe("ClaimPayouts instant claim & micro-payout UI", () => {
   const pending = () => screen.getByTestId("pending-balance").textContent ?? "";
 
   it("disables the claim button for balances below the minimum threshold", async () => {
-    const real = await fetchAffiliateMaturedClaims(AFFILIATE);
+    const real = await fetchAffiliateMaturedClaims(AFFILIATE, { connectorType: "mock" });
     const micro: ClaimableCampaignItem[] = real.map((c, i) => ({
       ...c,
       claimableXlm: i === 0 ? 0.4 : c.claimableXlm,
@@ -91,7 +93,7 @@ describe("ClaimPayouts instant claim & micro-payout UI", () => {
   });
 
   it("disables batch claim when total is below the minimum", async () => {
-    const real = await fetchAffiliateMaturedClaims(AFFILIATE);
+    const real = await fetchAffiliateMaturedClaims(AFFILIATE, { connectorType: "mock" });
     const micro = real.map((c) => ({ ...c, claimableXlm: 0.2 }));
     const batch = await import("../lib/batchClaim");
     vi.spyOn(batch, "fetchAffiliateMaturedClaims").mockResolvedValue(micro);
