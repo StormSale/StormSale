@@ -44,10 +44,16 @@ import type {
   ValidatedBatchSaleRow,
 } from "../../types/batchSale";
 import { triggerConversionPostback } from "../../lib/webhookEngine";
+import { decodeSorobanContractError } from "../../lib/stellar";
 
 /**
  * Helper to download text content as a file in browser.
  */
+/** Escape a value for a CSV cell (quotes doubled, cell quoted). */
+function csvCell(value: string | number | undefined): string {
+  return `"${String(value ?? "").replace(/"/g, '""')}"`;
+}
+
 function triggerFileDownload(content: string, filename: string, mimeType: string) {
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
@@ -102,6 +108,7 @@ export const BatchSaleUploader: React.FC = () => {
 
   // Ref to pause/cancel long running logging loop
   const isCancelledRef = useRef<boolean>(false);
+  const isLoggingRef = useRef<boolean>(false);
   const isPausedRef = useRef<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -257,6 +264,7 @@ export const BatchSaleUploader: React.FC = () => {
         proof: getMerkleProof(leafHashes, idx),
         onChainStatus: r.onChainStatus,
         txHash: r.txHash,
+        errorMessage: r.errorMessage,
       })),
     };
 
@@ -273,11 +281,19 @@ export const BatchSaleUploader: React.FC = () => {
   const handleDownloadSettlementReport = () => {
     if (!parseResult) return;
     const headers =
-      "Row #,Order ID,Affiliate Address,Sale Amount XLM,Timestamp,Status,On-Chain Tx Hash\n";
+      "Row #,Order ID,Affiliate Address,Sale Amount XLM,Timestamp,Status,On-Chain Tx Hash,Error\n";
     const rows = parseResult.rows
-      .map(
-        (r) =>
-          `${r.rowNumber},"${r.orderId}","${r.affiliateAddress}",${r.saleAmount},"${r.timestamp}","${r.onChainStatus || r.status}","${r.txHash || ""}"`,
+      .map((r) =>
+        [
+          r.rowNumber,
+          csvCell(r.orderId),
+          csvCell(r.affiliateAddress),
+          r.saleAmount,
+          csvCell(r.timestamp),
+          csvCell(r.onChainStatus || r.status),
+          csvCell(r.txHash),
+          csvCell(r.errorMessage),
+        ].join(","),
       )
       .join("\n");
     triggerFileDownload(headers + rows, `settlement_report_${Date.now()}.csv`, "text/csv");
@@ -307,8 +323,12 @@ export const BatchSaleUploader: React.FC = () => {
       rowNumber,
     );
 
+    // An edited row is a different sale: clear any prior on-chain outcome so a
+    // stale Confirmed/txHash never carries over to the new values.
     const updatedRows = parseResult.rows.map((r) =>
-      r.rowNumber === rowNumber ? { ...revalidated, onChainStatus: r.onChainStatus } : r,
+      r.rowNumber === rowNumber
+        ? { ...revalidated, onChainStatus: undefined, txHash: undefined, errorMessage: undefined }
+        : r,
     );
 
     const validRows = updatedRows.filter((r) => r.status === "valid");
@@ -413,19 +433,33 @@ export const BatchSaleUploader: React.FC = () => {
    */
   const rowsToLog = useMemo(() => {
     if (!parseResult) return [];
-    return parseResult.rows.filter((r) => r.status === "valid");
+    // Never resubmit a row already Confirmed on-chain.
+    return parseResult.rows.filter((r) => r.status === "valid" && r.onChainStatus !== "success");
+  }, [parseResult]);
+
+  const failedRows = useMemo(() => {
+    if (!parseResult) return [];
+    return parseResult.rows.filter((r) => r.status === "valid" && r.onChainStatus === "error");
   }, [parseResult]);
 
   /**
-   * Sequential On-Chain Batch Logging Runner
+   * Sequential On-Chain Batch Logging Runner (#713).
+   *
+   * Rows are submitted strictly one at a time: each `logSaleOnChain` call is
+   * awaited to ledger confirmation before the next row starts, so every
+   * submission builds its transaction from a freshly fetched account
+   * sequence (see invokeSorobanMethod's per-call getAccount) instead of a
+   * cached sequence or a fixed throttle delay. A row is Confirmed only with
+   * a real txHash returned by the ledger submission; a missing hash or
+   * `success: false` is recorded as a failure, never fabricated.
    */
-  const handleStartBatchLogging = async () => {
+  const runBatchLogging = async (targetRows: ValidatedBatchSaleRow[]) => {
+    if (isLoggingRef.current) return;
     if (!isConnected) {
       openWalletModal();
       return;
     }
-
-    if (!parseResult || rowsToLog.length === 0) {
+    if (!parseResult || targetRows.length === 0) {
       showNotification({
         type: "warning",
         title: "No Valid Rows",
@@ -434,11 +468,12 @@ export const BatchSaleUploader: React.FC = () => {
       return;
     }
 
+    isLoggingRef.current = true;
     isCancelledRef.current = false;
     isPausedRef.current = false;
 
     setLoggingProgress({
-      total: rowsToLog.length,
+      total: targetRows.length,
       current: 0,
       percent: 0,
       successCount: 0,
@@ -451,94 +486,36 @@ export const BatchSaleUploader: React.FC = () => {
     showNotification({
       type: "info",
       title: "Batch Logging Initiated",
-      message: `Sequentially logging ${rowsToLog.length} affiliate conversions on Stellar...`,
+      message: `Sequentially logging ${targetRows.length} affiliate conversions on Stellar...`,
     });
 
     let successes = 0;
     let fails = 0;
+    let cancelled = false;
 
-    for (let i = 0; i < rowsToLog.length; i++) {
-      // Check cancellation
-      if (isCancelledRef.current) {
-        showNotification({
-          type: "warning",
-          title: "Batch Logging Cancelled",
-          message: `Batch stopped at row ${i} of ${rowsToLog.length}.`,
-        });
-        break;
-      }
-
-      // Check pause
-      while (isPausedRef.current && !isCancelledRef.current) {
-        await new Promise((resolve) => setTimeout(resolve, 300));
-      }
-
-      const row = rowsToLog[i];
-
-      // Update row status in table to pending
-      setParseResult((prev) => {
-        if (!prev) return prev;
-        const updated = prev.rows.map((r) =>
-          r.rowNumber === row.rowNumber ? { ...r, onChainStatus: "pending" as const } : r,
-        );
-        return { ...prev, rows: updated };
-      });
-
-      setLoggingProgress((prev) => ({
-        ...prev,
-        current: i + 1,
-        percent: Math.round(((i + 1) / rowsToLog.length) * 100),
-        currentOrderId: row.orderId,
-      }));
-
-      try {
-        // Execute on-chain log call via Soroban / Web3Context
-        const txResult = await logSaleOnChain(campaignId, row.affiliateAddress, row.saleAmount);
-
-        const txHash = txResult.txHash || `TX_${Date.now().toString(16)}`;
-
-        // Trigger conversion webhook postbacks if configured
-        try {
-          await triggerConversionPostback({
-            saleId: row.orderId,
-            campaignAddress: `CAMPAIGN_${campaignId}`,
-            affiliateAddress: row.affiliateAddress,
-            advertiserAddress: userAddress || "GADVERTISER_DEFAULT",
-            saleAmount: String(row.saleAmount),
-            currency: "XLM",
-            stellarTxHash: txHash,
-            ledgerTimestamp: row.timestamp,
-            customerRef: `ORDER_${row.orderId}`,
-            status: "CONFIRMED_ON_LEDGER",
+    try {
+      for (let i = 0; i < targetRows.length; i++) {
+        // Check pause, then cancellation (including cancel-while-paused)
+        while (isPausedRef.current && !isCancelledRef.current) {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+        if (isCancelledRef.current) {
+          cancelled = true;
+          showNotification({
+            type: "warning",
+            title: "Batch Logging Cancelled",
+            message: `Batch stopped at row ${i} of ${targetRows.length}.`,
           });
-        } catch (webhookErr) {
-          console.warn("Postback notice:", webhookErr);
+          break;
         }
 
-        successes++;
-
-        // Update row to success
-        setParseResult((prev) => {
-          if (!prev) return prev;
-          const updated = prev.rows.map((r) =>
-            r.rowNumber === row.rowNumber ? { ...r, onChainStatus: "success" as const, txHash } : r,
-          );
-          return { ...prev, rows: updated };
-        });
-
-        setLoggingProgress((prev) => ({
-          ...prev,
-          successCount: successes,
-        }));
-      } catch (err: unknown) {
-        fails++;
-        const errorMsg = err instanceof Error ? err.message : "On-chain transaction failed";
+        const row = targetRows[i];
 
         setParseResult((prev) => {
           if (!prev) return prev;
           const updated = prev.rows.map((r) =>
             r.rowNumber === row.rowNumber
-              ? { ...r, onChainStatus: "error" as const, errorMessage: errorMsg }
+              ? { ...r, onChainStatus: "pending" as const, errorMessage: undefined }
               : r,
           );
           return { ...prev, rows: updated };
@@ -546,26 +523,98 @@ export const BatchSaleUploader: React.FC = () => {
 
         setLoggingProgress((prev) => ({
           ...prev,
-          failCount: fails,
+          current: i + 1,
+          percent: Math.round(((i + 1) / targetRows.length) * 100),
+          currentOrderId: row.orderId,
         }));
-      }
 
-      // Sequential delay throttling (200ms) to prevent sequence collisions
-      await new Promise((resolve) => setTimeout(resolve, 200));
+        try {
+          // Awaited to confirmation before the next row: the next
+          // submission therefore fetches the post-confirmation sequence.
+          const txResult = await logSaleOnChain(campaignId, row.affiliateAddress, row.saleAmount);
+
+          if (!txResult?.success || !txResult.txHash) {
+            const detail =
+              txResult && typeof txResult === "object" && "error" in txResult
+                ? String((txResult as { error?: unknown }).error ?? "")
+                : "";
+            throw new Error(
+              detail || "log_sale returned no transaction hash; row is not confirmed on-chain.",
+            );
+          }
+          const txHash = txResult.txHash;
+
+          try {
+            await triggerConversionPostback({
+              saleId: row.orderId,
+              campaignAddress: `CAMPAIGN_${campaignId}`,
+              affiliateAddress: row.affiliateAddress,
+              advertiserAddress: userAddress || "",
+              saleAmount: String(row.saleAmount),
+              currency: "XLM",
+              stellarTxHash: txHash,
+              ledgerTimestamp: row.timestamp,
+              customerRef: `ORDER_${row.orderId}`,
+              status: "CONFIRMED_ON_LEDGER",
+            });
+          } catch (webhookErr) {
+            console.warn("Postback notice:", webhookErr);
+          }
+
+          successes++;
+          setParseResult((prev) => {
+            if (!prev) return prev;
+            const updated = prev.rows.map((r) =>
+              r.rowNumber === row.rowNumber
+                ? { ...r, onChainStatus: "success" as const, txHash, errorMessage: undefined }
+                : r,
+            );
+            return { ...prev, rows: updated };
+          });
+          setLoggingProgress((prev) => ({ ...prev, successCount: successes }));
+        } catch (err: unknown) {
+          fails++;
+          const errorMsg = decodeSorobanContractError(err);
+          setParseResult((prev) => {
+            if (!prev) return prev;
+            const updated = prev.rows.map((r) =>
+              r.rowNumber === row.rowNumber
+                ? {
+                    ...r,
+                    onChainStatus: "error" as const,
+                    txHash: undefined,
+                    errorMessage: errorMsg,
+                  }
+                : r,
+            );
+            return { ...prev, rows: updated };
+          });
+          setLoggingProgress((prev) => ({ ...prev, failCount: fails }));
+        }
+      }
+    } finally {
+      isLoggingRef.current = false;
+      setLoggingProgress((prev) => ({
+        ...prev,
+        isLogging: false,
+        isPaused: false,
+        isComplete: true,
+      }));
     }
 
-    setLoggingProgress((prev) => ({
-      ...prev,
-      isLogging: false,
-      isComplete: true,
-    }));
-
-    showNotification({
-      type: fails === 0 ? "success" : "warning",
-      title: fails === 0 ? "Batch Logging Complete!" : "Batch Logging Completed with Warnings",
-      message: `Finished: ${successes} successful, ${fails} failed on Stellar ledger.`,
-    });
+    if (!cancelled) {
+      showNotification({
+        type: fails === 0 ? "success" : "warning",
+        title: fails === 0 ? "Batch Logging Complete!" : "Batch Logging Completed with Warnings",
+        message: `Finished: ${successes} successful, ${fails} failed on Stellar ledger.`,
+      });
+    }
   };
+
+  const handleStartBatchLogging = () => runBatchLogging(rowsToLog);
+
+  /** Retry ONLY rows whose last submission failed; Confirmed rows are never resubmitted. */
+  const handleRetryFailedRows = () => runBatchLogging(failedRows);
 
   const handlePauseResume = () => {
     isPausedRef.current = !isPausedRef.current;
@@ -969,6 +1018,18 @@ export const BatchSaleUploader: React.FC = () => {
                   </>
                 )}
 
+                {loggingProgress.isComplete && failedRows.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={handleRetryFailedRows}
+                    className="text-xs gap-1.5 h-8 border-red-500/40 text-red-600 dark:text-red-400"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Retry Failed Rows ({failedRows.length})
+                  </Button>
+                )}
+
                 {loggingProgress.isComplete && (
                   <Button
                     size="sm"
@@ -1011,7 +1072,7 @@ export const BatchSaleUploader: React.FC = () => {
                     Failed: <strong>{loggingProgress.failCount}</strong>
                   </span>
                 )}
-                <span>Rate: ~200ms / tx</span>
+                <span>Sequential: fresh account sequence per tx</span>
               </div>
             </div>
           </CardContent>
@@ -1285,6 +1346,11 @@ export const BatchSaleUploader: React.FC = () => {
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                                 <span>Confirmed</span>
                                 {row.txHash && (
+                                  <span className="font-mono text-[10px] text-slate-500 dark:text-zinc-400">
+                                    {row.txHash.slice(0, 8)}…
+                                  </span>
+                                )}
+                                {row.txHash && (
                                   <a
                                     href={`https://stellar.expert/explorer/testnet/tx/${row.txHash}`}
                                     target="_blank"
@@ -1304,12 +1370,19 @@ export const BatchSaleUploader: React.FC = () => {
                               </span>
                             )}
                             {row.onChainStatus === "error" && (
-                              <span
-                                title={row.errorMessage}
-                                className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 font-medium cursor-help"
-                              >
-                                <AlertTriangle className="w-3.5 h-3.5" />
-                                Failed
+                              <span className="flex flex-col gap-0.5">
+                                <span
+                                  title={row.errorMessage}
+                                  className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 font-medium cursor-help"
+                                >
+                                  <AlertTriangle className="w-3.5 h-3.5" />
+                                  Failed
+                                </span>
+                                {row.errorMessage && (
+                                  <span className="text-[10px] leading-tight text-red-500 max-w-[220px] break-words">
+                                    {row.errorMessage}
+                                  </span>
+                                )}
                               </span>
                             )}
                             {(!row.onChainStatus || row.onChainStatus === "idle") && (

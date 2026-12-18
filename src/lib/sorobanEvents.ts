@@ -41,6 +41,7 @@ export const DEFAULT_TOPIC_FILTERS = [
   "claim_payout",
   "sale_logged",
   "sale_audited",
+  "deposit_escrow",
 ];
 export const DEFAULT_POLL_INTERVAL_MS = 3000;
 export const DEFAULT_MAX_BACKGROUND_MS = 30000; // 30s max backoff when blurred

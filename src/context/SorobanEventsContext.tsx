@@ -120,6 +120,10 @@ export const SorobanEventsProvider: React.FC<SorobanEventsProviderProps> = ({
             ? "Sale Approved by Auditor"
             : topicName === "claim_payout"
               ? "Payout Claim Settled"
+          : topicName === "claim_payout"
+            ? "Payout Claim Settled"
+            : topicName === "deposit_escrow"
+              ? "Escrow Deposit Received"
               : `Event: ${topicName || "Soroban Contract"}`;
 
     showNotification({
@@ -219,10 +223,22 @@ export const useSorobanEventsContext = () => {
  * Stable stream actions without the event list. Unlike `useSorobanEventsContext`,
  * a component using only this hook does not re-render for each incoming event.
  */
+const NOOP_SOROBAN_EVENT_ACTIONS: SorobanEventsActions = {
+  reconnect: () => {},
+  subscribeToTopic: () => () => {},
+  registerRevalidateListener: () => () => {},
+};
+
 export const useSorobanEventsActions = () => {
   const actions = useContext(SorobanEventsActionsContext);
-  if (!actions) {
-    throw new Error("useSorobanEventsActions must be used within a SorobanEventsProvider");
-  }
-  return actions;
+  // Consumers such as the affiliate watchlist degrade gracefully when rendered
+  // outside a SorobanEventsProvider (isolated tests / previews).
+  return actions ?? NOOP_SOROBAN_EVENT_ACTIONS;
 };
+
+/**
+ * Like `useSorobanEventsActions`, but returns undefined outside a provider
+ * (isolated renders/tests) instead of throwing.
+ */
+export const useOptionalSorobanEventsActions = (): SorobanEventsActions | undefined =>
+  useContext(SorobanEventsActionsContext);

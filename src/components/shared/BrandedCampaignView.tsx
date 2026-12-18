@@ -14,8 +14,11 @@ import {
   Copy,
   Check,
   ShoppingBag,
+  Star,
+  StarOff,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { useCampaignWatchlist } from "../../hooks/useCampaignWatchlist";
 
 interface BrandedCampaignViewProps {
   brandConfig: AdvertiserBrandConfig;
@@ -119,6 +122,7 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
   const textColor = contrast.recommendedTextColor;
   const web3 = useContext(Web3Context);
   const userAddress = web3?.userAddress ?? null;
+  const { isWatched, toggleCampaign } = useCampaignWatchlist(web3?.userAddress);
   const [copiedCampaignId, setCopiedCampaignId] = useState<number | null>(null);
   const [purchasingCampaignId, setPurchasingCampaignId] = useState<number | null>(null);
   const [saleReceipt, setSaleReceipt] = useState<{
@@ -556,6 +560,52 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
                     <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
                     {availability.label}
                   </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-emerald-600 dark:text-emerald-400 font-bold flex items-center">
+                      <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                      Escrow Funded
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        toggleCampaign({
+                          id: String(camp.id),
+                          name: camp.name,
+                          advertiser: brandConfig.brandName,
+                          category: camp.category,
+                          asset: "XLM",
+                          commissionRate: camp.commission,
+                          clearingPeriod: `${camp.clearingDays} Days`,
+                          totalPool: camp.escrowLocked,
+                          description: `Avg affiliate payout ${camp.avgPayout} with ${camp.clearingDays}-day clearing.`,
+                          status: "active",
+                        })
+                      }
+                      data-testid={`branded-watchlist-toggle-${camp.id}`}
+                      aria-pressed={isWatched(String(camp.id))}
+                      aria-label={
+                        isWatched(String(camp.id))
+                          ? `Remove ${camp.name} from watchlist`
+                          : `Add ${camp.name} to watchlist`
+                      }
+                      title={
+                        isWatched(String(camp.id))
+                          ? "Remove from My Watchlist"
+                          : "Bookmark to My Watchlist"
+                      }
+                      className={`rounded-lg border p-1.5 transition-colors ${
+                        isWatched(String(camp.id))
+                          ? "border-amber-200 bg-amber-50 text-amber-500 dark:border-amber-500/30 dark:bg-amber-500/10"
+                          : "border-slate-200 bg-white text-zinc-400 hover:border-amber-300 hover:text-amber-500 dark:border-zinc-700 dark:bg-zinc-900"
+                      }`}
+                    >
+                      {isWatched(String(camp.id)) ? (
+                        <Star className="w-3.5 h-3.5 fill-current" />
+                      ) : (
+                        <StarOff className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 <h4 className="text-lg font-bold text-zinc-900 dark:text-white mt-1">

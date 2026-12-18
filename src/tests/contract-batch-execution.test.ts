@@ -542,18 +542,44 @@ describe("Smart Contract Invocation Batching & Execution Order (#432)", () => {
     });
 
     it("supports pause, resume, and cancellation flow control in sequential batch uploader", async () => {
-      vi.mocked(stellarMod.logSaleContractCall).mockResolvedValue({
-        success: true,
-        txHash: "tx_mock_hash",
+      // #713: no fixed throttle delay between rows, so hold the first
+      // submission open to exercise pause/resume/cancel deterministically.
+      let resolveFirst!: (v: { success: boolean; txHash: string }) => void;
+      let calls = 0;
+      vi.mocked(stellarMod.logSaleContractCall).mockImplementation(() => {
+        calls++;
+        if (calls === 1) {
+          return new Promise((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return new Promise((resolve) =>
+          setTimeout(() => resolve({ success: true, txHash: "tx_mock_hash" }), 25),
+        );
       });
 
+      // #713: log_sale requires a real wallet connector; connect the
+      // mocked Freighter so rows go through logSaleContractCall.
+      let web3Ref: ReturnType<typeof useWeb3> | null = null;
+      const Probe = () => {
+        web3Ref = useWeb3();
+        return null;
+      };
       render(
         React.createElement(
           Web3Provider as React.ComponentType<any>,
           { overrideAddress: testAccount },
-          React.createElement(NotificationProvider, null, React.createElement(BatchSaleUploader)),
+          React.createElement(
+            NotificationProvider,
+            null,
+            React.createElement(Probe),
+            React.createElement(BatchSaleUploader),
+          ),
         ),
       );
+      await act(async () => {
+        await web3Ref!.connectWallet("freighter");
+      });
 
       // Verify initial uploader idle state
       expect(screen.getByText("Batch Sale Conversion Uploader")).toBeDefined();
@@ -568,10 +594,14 @@ describe("Smart Contract Invocation Batching & Execution Order (#432)", () => {
       fireEvent.click(screen.getByText("Log Batch On-Chain (52)"));
 
       expect(await screen.findByText("Sequential On-Chain Logging in Progress")).toBeDefined();
+      await waitFor(() => expect(calls).toBe(1));
 
       // Test Pause
       fireEvent.click(screen.getByText("Pause"));
       expect(screen.getByText("Resume")).toBeDefined();
+      resolveFirst({ success: true, txHash: "tx_mock_hash" });
+      await new Promise((r) => setTimeout(r, 50));
+      expect(calls).toBe(1);
 
       // Test Resume
       fireEvent.click(screen.getByText("Resume"));

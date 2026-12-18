@@ -9,6 +9,8 @@ import { Soc2EvidenceExport } from "../components/auditor/Soc2EvidenceExport";
 import { NetworkRiskVisualizer } from "../components/auditor/NetworkRiskVisualizer";
 import { FraudScoreDashboard } from "../components/auditor/FraudScoreDashboard";
 import PlatformVolumeWidget from "../components/auditor/PlatformVolumeWidget";
+import { CryptoPlayground } from "../components/auditor/CryptoPlayground";
+import { ClearingComplianceLog } from "../components/auditor/ClearingComplianceLog";
 import { Sidebar } from "../components/shared/Sidebar";
 import { NotificationProvider } from "../context/NotificationContext";
 import { usePreference } from "../hooks/usePreference";
@@ -30,6 +32,8 @@ import {
   Lock,
   Gauge,
   TrendingUp,
+  Clock,
+  FlaskConical,
 } from "lucide-react";
 import { PrivacyVerification } from "../components/auditor/PrivacyVerification";
 import { SolvencyHUD } from "../components/auditor/SolvencyHUD";
@@ -52,6 +56,8 @@ const AUDITOR_TABS = [
   "soc2",
   "merkle",
   "privacy",
+  "crypto",
+  "clearing",
 ] as const;
 
 type AuditorTab = (typeof AUDITOR_TABS)[number];
@@ -143,6 +149,8 @@ const AuditorContent: React.FC<AuditorProps> = ({ onBack }) => {
     { id: "fraud", label: "Platform Health Score", icon: Gauge },
     { id: "soc2", label: "SOC 2 Evidence", icon: ShieldCheck },
     { id: "privacy", label: "Privacy", icon: ShieldCheck },
+    { id: "crypto", label: "Crypto Playground", icon: FlaskConical },
+    { id: "clearing", label: "Clearing SLA Log", icon: Clock },
   ];
 
   const handleTabChange = (tab: string) => {
@@ -206,6 +214,13 @@ const AuditorContent: React.FC<AuditorProps> = ({ onBack }) => {
 
       case "privacy":
         return <PrivacyVerification />;
+
+      case "crypto":
+        return <CryptoPlayground />;
+
+      case "clearing":
+        return <ClearingComplianceLog />;
+
       default:
         return <AuditorOverview onTabChange={handleTabChange} />;
     }

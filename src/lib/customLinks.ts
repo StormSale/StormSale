@@ -3,20 +3,17 @@
  *
  * Custom short-link client library.
  *
- * Storage strategy (priority order):
- *  1. Shared Upstash Redis via Vercel Serverless Functions (/api/custom-links/*)
- *     — provides globally persistent, cross-device, server-enforced unique slugs.
- *  2. In-memory cache — per-page session cache populated from API responses,
- *     used for synchronous lookup operations (e.g. ShortLinkRedirect render).
+ * Storage strategy:
+ *  - Shared Upstash Redis via same-origin Vercel Serverless Functions
+ *    (/api/custom-links/*) is the ONLY authoritative store — globally
+ *    persistent, cross-device, server-enforced unique slugs.
+ *  - An in-memory session cache is populated from API responses for
+ *    synchronous read helpers. It is never a fallback: when the live API
+ *    fails (network error, 5xx, or a 503 REDIS_NOT_CONFIGURED), the async
+ *    functions throw a CustomLinksApiError carrying the server's message
+ *    and configuration guidance instead of silently serving cached data.
  *
- * Callers that need cross-device resolution should use the async API functions
- * (createCustomShortLink, fetchCustomLinkBySlug, fetchAllCustomLinks, etc.).
- * Synchronous helpers (getCustomLinkBySlug, getAllCustomLinks) operate on the
- * in-memory cache populated by prior async calls.
- *
- * NOTE: window.localStorage is NOT used for persistence. It is retained only
- * for an in-memory session cache warm-up on the ShortLinkRedirect path to
- * avoid an extra network round-trip when the link is already resolved.
+ * NOTE: window.localStorage is NOT used anywhere in this module.
  */
 import type {
   CustomShortLink,
@@ -31,27 +28,90 @@ import { sanitizeRedirectUrl } from "./redirectSanitizer";
 export const STORMSALE_SHORT_DOMAIN = "stormsale.xyz";
 
 // ---------------------------------------------------------------------------
-// API base resolution
+// API endpoints (same-origin; the serverless functions ship with the app)
 // ---------------------------------------------------------------------------
-function apiBase(): string {
-  if (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) {
-    // Point to the same origin for /api/* paths in Vite-served apps
-    return "";
+export const CUSTOM_LINKS_API = {
+  register: () => `/api/custom-links/register`,
+  availability: (slug: string) => `/api/custom-links/availability?slug=${encodeURIComponent(slug)}`,
+  resolve: (slug: string) => `/api/custom-links/resolve?slug=${encodeURIComponent(slug)}`,
+  list: (wallet: string) => `/api/custom-links/list?wallet=${encodeURIComponent(wallet)}`,
+  delete: (slug: string, wallet: string) =>
+    `/api/custom-links/delete?slug=${encodeURIComponent(slug)}&wallet=${encodeURIComponent(wallet)}`,
+} as const;
+
+/**
+ * Error thrown when the live custom-links API cannot serve a request.
+ * Carries the HTTP status (0 for a network failure) and, for the server's
+ * 503 REDIS_NOT_CONFIGURED response, the machine-readable code, the missing
+ * environment variable names, and the setup guidance so the UI can show
+ * exactly what to configure instead of a generic failure.
+ */
+export class CustomLinksApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly missingEnvVars?: string[];
+  readonly guidance?: string;
+
+  constructor(
+    message: string,
+    options: {
+      status: number;
+      code?: string;
+      missingEnvVars?: string[];
+      guidance?: string;
+      cause?: unknown;
+    },
+  ) {
+    super(message, options.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = "CustomLinksApiError";
+    this.status = options.status;
+    this.code = options.code;
+    this.missingEnvVars = options.missingEnvVars;
+    this.guidance = options.guidance;
   }
-  return "";
+
+  /** True when the server reported its Redis store is not configured. */
+  get isConfigError(): boolean {
+    return this.code === "REDIS_NOT_CONFIGURED";
+  }
 }
 
-export const CUSTOM_LINKS_API = {
-  register: () => `${apiBase()}/api/custom-links/register`,
-  availability: (slug: string) =>
-    `${apiBase()}/api/custom-links/availability?slug=${encodeURIComponent(slug)}`,
-  resolve: (slug: string) =>
-    `${apiBase()}/api/custom-links/resolve?slug=${encodeURIComponent(slug)}`,
-  list: (wallet: string) =>
-    `${apiBase()}/api/custom-links/list?wallet=${encodeURIComponent(wallet)}`,
-  delete: (slug: string, wallet: string) =>
-    `${apiBase()}/api/custom-links/delete?slug=${encodeURIComponent(slug)}&wallet=${encodeURIComponent(wallet)}`,
-} as const;
+/** Builds a CustomLinksApiError from a non-2xx API response body. */
+async function apiErrorFromResponse(res: Response, fallback: string): Promise<CustomLinksApiError> {
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: unknown;
+    code?: unknown;
+    missingEnvVars?: unknown;
+    guidance?: unknown;
+  };
+  const serverMessage = typeof data.error === "string" && data.error ? data.error : null;
+  const guidance = typeof data.guidance === "string" && data.guidance ? data.guidance : undefined;
+  const message = serverMessage
+    ? guidance && !serverMessage.includes(guidance)
+      ? `${serverMessage} ${guidance}`
+      : serverMessage
+    : `${fallback}: ${res.status} ${res.statusText}`.trim();
+  return new CustomLinksApiError(message, {
+    status: res.status,
+    code: typeof data.code === "string" ? data.code : undefined,
+    missingEnvVars: Array.isArray(data.missingEnvVars)
+      ? data.missingEnvVars.filter((v): v is string => typeof v === "string")
+      : undefined,
+    guidance,
+  });
+}
+
+/** fetch() wrapper: network failures become a typed error, never a fallback. */
+async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err: unknown) {
+    throw new CustomLinksApiError(
+      "Could not reach the short-link service. Check your connection and try again.",
+      { status: 0, cause: err },
+    );
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Reserved slugs / constants
@@ -192,11 +252,16 @@ export function getCustomLinkBySlug(slug: string): CustomShortLink | null {
  * Populates the in-memory session cache.
  */
 export async function fetchAllCustomLinks(affiliateWallet: string): Promise<CustomShortLink[]> {
-  const res = await fetch(CUSTOM_LINKS_API.list(affiliateWallet));
+  const res = await apiFetch(CUSTOM_LINKS_API.list(affiliateWallet));
   if (!res.ok) {
-    throw new Error(`Failed to fetch custom links: ${res.status} ${res.statusText}`);
+    throw await apiErrorFromResponse(res, "Failed to fetch custom links");
   }
   const links: CustomShortLink[] = await res.json();
+  if (!Array.isArray(links)) {
+    throw new CustomLinksApiError("Short-link service returned an unexpected response.", {
+      status: res.status,
+    });
+  }
   inMemoryLinks = links;
   return links;
 }
@@ -209,34 +274,30 @@ export async function fetchCustomLinkBySlug(slug: string): Promise<CustomShortLi
   const normalized = normalizeSlug(slug);
   if (!normalized) return null;
 
-  try {
-    const res = await fetch(CUSTOM_LINKS_API.resolve(normalized));
-    if (res.status === 404) return null;
-    if (!res.ok) {
-      throw new Error(`Failed to resolve slug '${normalized}': ${res.status} ${res.statusText}`);
-    }
-
-    const link: CustomShortLink = await res.json();
-
-    // Update session cache
-    if (inMemoryLinks === null) {
-      inMemoryLinks = [link];
-    } else {
-      const idx = inMemoryLinks.findIndex((l) => l.slug === link.slug);
-      if (idx >= 0) {
-        inMemoryLinks[idx] = link;
-      } else {
-        inMemoryLinks.unshift(link);
-      }
-    }
-
-    return link;
-  } catch (err: unknown) {
-    if (err instanceof Error && err.message.includes("Failed to resolve slug")) {
-      throw err;
-    }
-    return getCustomLinkBySlug(normalized);
+  // Always resolve against the live store: the server increments the click
+  // counter on every resolve, so serving a cached copy would lose the click.
+  // Failures propagate — there is deliberately no cache fallback.
+  const res = await apiFetch(CUSTOM_LINKS_API.resolve(normalized));
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw await apiErrorFromResponse(res, `Failed to resolve slug '${normalized}'`);
   }
+
+  const link: CustomShortLink = await res.json();
+
+  // Update session cache
+  if (inMemoryLinks === null) {
+    inMemoryLinks = [link];
+  } else {
+    const idx = inMemoryLinks.findIndex((l) => l.slug === link.slug);
+    if (idx >= 0) {
+      inMemoryLinks[idx] = link;
+    } else {
+      inMemoryLinks.unshift(link);
+    }
+  }
+
+  return link;
 }
 
 /**
@@ -253,32 +314,29 @@ export async function checkSlugAvailabilityRemote(
     return { slug: rawSlug, normalizedSlug, isAvailable: false, reason: formatValidation.reason };
   }
 
-  try {
-    const res = await fetch(CUSTOM_LINKS_API.availability(normalizedSlug));
-    if (res.ok) {
-      const data = await res.json().catch(() => ({}));
-      if (typeof data.available === "boolean") {
-        if (data.available) {
-          return { slug: rawSlug, normalizedSlug, isAvailable: true };
-        } else {
-          return {
-            slug: rawSlug,
-            normalizedSlug,
-            isAvailable: false,
-            reason: `Slug '${normalizedSlug}' is already registered by another affiliate.`,
-          };
-        }
-      }
-    }
-    throw new Error(`Unexpected status ${res.status}`);
-  } catch {
-    return {
-      slug: rawSlug,
-      normalizedSlug,
-      isAvailable: false,
-      reason: "Could not verify slug availability. Please try again.",
-    };
+  // Authoritative check against the shared store. API/configuration failures
+  // throw a CustomLinksApiError (with setup guidance for a 503
+  // REDIS_NOT_CONFIGURED) so callers can distinguish "could not verify" from
+  // "slug taken" instead of silently guessing from the local cache.
+  const res = await apiFetch(CUSTOM_LINKS_API.availability(normalizedSlug));
+  if (!res.ok) {
+    throw await apiErrorFromResponse(res, "Could not verify slug availability");
   }
+  const data = (await res.json().catch(() => ({}))) as { available?: unknown };
+  if (typeof data.available !== "boolean") {
+    throw new CustomLinksApiError("Short-link service returned an unexpected response.", {
+      status: res.status,
+    });
+  }
+  if (data.available) {
+    return { slug: rawSlug, normalizedSlug, isAvailable: true };
+  }
+  return {
+    slug: rawSlug,
+    normalizedSlug,
+    isAvailable: false,
+    reason: `Slug '${normalizedSlug}' is already registered by another affiliate.`,
+  };
 }
 
 /**
@@ -382,39 +440,34 @@ export async function createCustomShortLink(input: CreateShortLinkInput): Promis
     trackingParams,
   };
 
-  // 4. POST to shared store — server enforces uniqueness via Redis SET NX
-  try {
-    const res = await fetch(CUSTOM_LINKS_API.register(), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
+  // 4. POST to shared store — server enforces uniqueness via Redis SET NX.
+  // Failures (including 503 REDIS_NOT_CONFIGURED with setup guidance)
+  // propagate as CustomLinksApiError; no local/session link is fabricated.
+  const res = await apiFetch(CUSTOM_LINKS_API.register(), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 
-    if (res.status === 409) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(
-        data.error ?? `Slug '${normalized}' is already registered by another affiliate.`,
-      );
-    }
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error ?? `Registration failed: ${res.status} ${res.statusText}`);
-    }
-
-    const newLink: CustomShortLink = await res.json();
-
-    // Update session cache
-    if (inMemoryLinks === null) {
-      inMemoryLinks = [newLink];
-    } else {
-      inMemoryLinks.unshift(newLink);
-    }
-
-    return newLink;
-  } catch (err: unknown) {
-    if (err instanceof Error) throw err;
-    throw new Error("Could not reach the short-link service. Please try again.", { cause: err });
+  if (!res.ok) {
+    throw await apiErrorFromResponse(
+      res,
+      res.status === 409
+        ? `Slug '${normalized}' is already registered by another affiliate.`
+        : "Registration failed",
+    );
   }
+
+  const newLink: CustomShortLink = await res.json();
+
+  // Update session cache
+  if (inMemoryLinks === null) {
+    inMemoryLinks = [newLink];
+  } else {
+    inMemoryLinks.unshift(newLink);
+  }
+
+  return newLink;
 }
 
 /**
@@ -437,14 +490,13 @@ export async function deleteCustomShortLink(
     throw new Error("Connect the owning wallet to delete this link.");
   }
 
-  const res = await fetch(CUSTOM_LINKS_API.delete(slug, wallet), {
+  const res = await apiFetch(CUSTOM_LINKS_API.delete(slug, wallet), {
     method: "DELETE",
   });
 
   if (res.status === 404) return false;
   if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.error ?? `Deletion failed: ${res.status} ${res.statusText}`);
+    throw await apiErrorFromResponse(res, "Deletion failed");
   }
 
   // Update session cache only on successful 2xx response
