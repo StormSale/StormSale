@@ -12,6 +12,7 @@ import { Button } from "../ui/button";
 import { Card, CardContent } from "../ui/card";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { useNotification } from "../../context/NotificationContext";
+import { decodeSorobanContractError } from "../../lib/stellar";
 import { Clock, Sparkles, Loader2, RefreshCw, AlertOctagon } from "lucide-react";
 
 interface ContractTTLRestorerProps {
@@ -33,6 +34,7 @@ export const ContractTTLRestorer: React.FC<ContractTTLRestorerProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [extending, setExtending] = useState<boolean>(false);
   const [simulationStatus, setSimulationStatus] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [extendTargetLedgers, setExtendTargetLedgers] = useState<number>(DEFAULT_EXTEND_LEDGERS);
 
   const refreshTTL = () => {
@@ -40,9 +42,11 @@ export const ContractTTLRestorer: React.FC<ContractTTLRestorerProps> = ({
     fetchContractInstanceTTL(contractAddress)
       .then((info) => {
         setTtlInfo(info);
+        setLoadError(null);
       })
       .catch((err: unknown) => {
         console.error("Failed to load contract TTL:", err);
+        setLoadError(decodeSorobanContractError(err) || "Failed to load live contract TTL.");
       })
       .finally(() => {
         setLoading(false);
@@ -55,12 +59,14 @@ export const ContractTTLRestorer: React.FC<ContractTTLRestorerProps> = ({
       .then((info) => {
         if (isMounted) {
           setTtlInfo(info);
+          setLoadError(null);
           setLoading(false);
         }
       })
       .catch((err: unknown) => {
         console.error("Failed to load contract TTL:", err);
         if (isMounted) {
+          setLoadError(decodeSorobanContractError(err) || "Failed to load live contract TTL.");
           setLoading(false);
         }
       });
@@ -76,9 +82,12 @@ export const ContractTTLRestorer: React.FC<ContractTTLRestorerProps> = ({
     setSimulationStatus("Simulating Soroban state rent extension...");
 
     try {
+      if (!userAddress) {
+        throw new Error("Connect your wallet before extending contract TTL.");
+      }
       const sim = await simulateExtendContractTTL(
         contractAddress,
-        userAddress || "GDX7...MOCK",
+        userAddress,
         extendTargetLedgers,
       );
       if (!sim.canExtend && sim.error) {
@@ -96,7 +105,7 @@ export const ContractTTLRestorer: React.FC<ContractTTLRestorerProps> = ({
 
       const result = await extendContractInstanceTTL({
         contractId: contractAddress,
-        callerAddress: userAddress || "GDX7...MOCK",
+        callerAddress: userAddress,
         extendToLedgers: extendTargetLedgers,
         walletType: (connectorType as any) || "freighter",
       });
@@ -112,11 +121,11 @@ export const ContractTTLRestorer: React.FC<ContractTTLRestorerProps> = ({
         setTtlInfo(refreshed);
         if (onExtended) onExtended(refreshed);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       showNotification({
         type: "error",
         title: "Extension Failed",
-        message: err?.message || "Failed to extend contract state rent.",
+        message: decodeSorobanContractError(err) || "Failed to extend contract state rent.",
       });
     } finally {
       setExtending(false);
@@ -133,7 +142,54 @@ export const ContractTTLRestorer: React.FC<ContractTTLRestorerProps> = ({
     );
   }
 
-  if (!ttlInfo) return null;
+  if (!ttlInfo) {
+    return (
+      <div className={`space-y-4 ${className}`}>
+        <Card className="border border-slate-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/70 backdrop-blur-md rounded-2xl overflow-hidden shadow-sm">
+          <CardContent className="p-5">
+            <h4 className="text-sm font-bold text-zinc-900 dark:text-white">
+              Contract State Archival & Rent (TTL)
+            </h4>
+            <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 mt-1">
+              {loadError || "Live TTL unavailable from Soroban RPC."}
+            </p>
+            <div className="flex items-center gap-2 mt-3">
+              <select
+                aria-label="Extension duration"
+                value={extendTargetLedgers}
+                onChange={(e) => setExtendTargetLedgers(Number(e.target.value))}
+                className="bg-slate-100 dark:bg-zinc-800 border border-slate-300 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value={100000}>+100,000 ledgers (~5.8 days)</option>
+                <option value={250000}>+250,000 ledgers (~14.5 days)</option>
+                <option value={500000}>+500,000 ledgers (~28.9 days)</option>
+              </select>
+              <Button
+                onClick={handleExtendTTL}
+                disabled={extending}
+                data-testid="btn-1click-extend"
+                variant="outline"
+                className="border-indigo-500/30 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400 font-semibold rounded-xl text-xs px-4 py-2 flex items-center gap-1.5"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>1-Click Extend</span>
+              </Button>
+              <Button
+                onClick={refreshTTL}
+                disabled={loading || extending}
+                variant="ghost"
+                size="sm"
+                className="p-2 h-8 w-8 text-muted-foreground hover:text-foreground rounded-lg"
+                title="Refresh TTL"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className={`space-y-4 ${className}`}>
@@ -250,8 +306,9 @@ export const ContractTTLRestorer: React.FC<ContractTTLRestorerProps> = ({
               </div>
               <p className="text-xs text-muted-foreground">
                 Soroban Network Ledger #{ttlInfo.latestLedger.toLocaleString()} &bull; Live until
-                Ledger #{ttlInfo.liveUntilLedgerSeq.toLocaleString()} (~
-                {ttlInfo.estimatedHumanDuration})
+                Ledger #{ttlInfo.liveUntilLedgerSeq.toLocaleString()} &bull;{" "}
+                {ttlInfo.remainingLedgers.toLocaleString()} ledgers remaining (~
+                {ttlInfo.remainingDays.toFixed(2)} days)
               </p>
             </div>
 

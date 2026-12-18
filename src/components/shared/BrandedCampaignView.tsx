@@ -1,4 +1,4 @@
-import React, { useContext, useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
 import { type AdvertiserBrandConfig, evaluateWcagCompliance } from "../../lib/branding";
 import { Web3Context } from "../../context/Web3Context";
 import {
@@ -15,6 +15,12 @@ import {
 } from "lucide-react";
 import { Button } from "../ui/button";
 import { useCampaignWatchlist } from "../../hooks/useCampaignWatchlist";
+import {
+  fetchCampaignMetadataMap,
+  mergeCampaignMetadata,
+  type CampaignMetadata,
+} from "../../lib/api";
+import { decodeSorobanContractError } from "../../lib/stellar";
 
 interface BrandedCampaignViewProps {
   brandConfig: AdvertiserBrandConfig;
@@ -38,6 +44,22 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
     txHash?: string;
     error?: string;
   } | null>(null);
+
+  const [metadataById, setMetadataById] = useState<Map<number, CampaignMetadata>>(new Map());
+
+  // Merge live backend metadata over campaigns (#702); unavailable metadata
+  // falls back to the existing display name / "Campaign #<id>".
+  useEffect(() => {
+    let cancelled = false;
+    fetchCampaignMetadataMap([101, 102, 103])
+      .then((map) => {
+        if (!cancelled && map.size > 0) setMetadataById(map);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const urlRef =
     typeof window !== "undefined"
@@ -77,7 +99,7 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
     } catch (err) {
       setSaleReceipt({
         campaignId,
-        error: err instanceof Error ? err.message : "Could not record referral sale.",
+        error: decodeSorobanContractError(err) || "Could not record referral sale.",
       });
     } finally {
       setPurchasingCampaignId(null);
@@ -368,11 +390,26 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
                 </div>
 
                 <h4 className="text-lg font-bold text-zinc-900 dark:text-white mt-1">
-                  {camp.name}
+                  {mergeCampaignMetadata(camp.id, metadataById.get(camp.id), camp.name).name}
                 </h4>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
                   Category: {camp.category}
                 </p>
+                {metadataById.get(camp.id)?.description && (
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                    {metadataById.get(camp.id)?.description}
+                  </p>
+                )}
+                {metadataById.get(camp.id)?.productUrl && (
+                  <a
+                    href={metadataById.get(camp.id)?.productUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs underline hover:opacity-80"
+                  >
+                    {metadataById.get(camp.id)?.brand || "View product"}
+                  </a>
+                )}
 
                 <div className="mt-6 p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/50 space-y-2 text-xs">
                   <div className="flex justify-between">

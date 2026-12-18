@@ -5,6 +5,8 @@ import { Label } from "../ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../ui/card";
 import { useSafeWeb3 } from "../../hooks/useWeb3";
 import { useNotification } from "../../context/NotificationContext";
+import { decodeSorobanContractError } from "../../lib/stellar";
+import { postCampaignMetadata } from "../../lib/api";
 import {
   CheckCircle2,
   ChevronRight,
@@ -66,34 +68,43 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
   const handleSignAndDeposit = async () => {
     setIsSigning(true);
     try {
-      let result = {
-        campaignId: 101,
-        txHash:
-          "0x" +
-          Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join(""),
-      };
+      if (typeof createCampaignOnChain !== "function" || !userAddress) {
+        throw new Error("Connect your wallet before creating a campaign. No escrow was deposited.");
+      }
+      const res = await createCampaignOnChain(
+        title,
+        parseFloat(budget) || 1000,
+        parseFloat(commissionRate) || 10,
+        86400,
+        currency,
+      );
+      if (!res?.campaignId || !res?.txHash) {
+        throw new Error("Campaign creation did not confirm on-chain. No escrow was deposited.");
+      }
+      const result = { campaignId: res.campaignId, txHash: res.txHash };
 
-      if (typeof createCampaignOnChain === "function") {
-        const res = await createCampaignOnChain(
-          title,
-          parseFloat(budget) || 1000,
-          parseFloat(commissionRate) || 10,
-          86400,
-          currency,
-        );
-        if (res?.campaignId) {
-          result = {
-            campaignId: res.campaignId,
-            txHash:
-              res.txHash || "0x9f8b2c4d6e8a10123456789abcdef0123456789abcdef0123456789abcdef012",
-          };
-        }
+      // Persist metadata to the live backend keyed by (campaignId, txHash)
+      // immediately after on-chain confirmation (#702). Non-fatal.
+      try {
+        await postCampaignMetadata({
+          campaignId: result.campaignId,
+          txHash: result.txHash,
+          name: title,
+          description: description.trim() || undefined,
+          productUrl: externalUrl.trim() || undefined,
+          advertiserAddress: userAddress,
+        });
+      } catch (metadataError) {
+        console.error("Campaign created, but metadata was not saved:", metadataError);
+        showNotification({
+          type: "warning",
+          title: "Campaign Created — Metadata Not Saved",
+          message: `Campaign #${result.campaignId} is live on-chain, but its title/description could not be saved to the backend. Do not create it again.`,
+        });
       }
 
       setCreatedCampaignId(result.campaignId);
-      setTxHash(
-        result.txHash || "0x9f8b2c4d6e8a10123456789abcdef0123456789abcdef0123456789abcdef012",
-      );
+      setTxHash(result.txHash);
       setIsDepositConfirmed(true);
 
       showNotification({
@@ -118,7 +129,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
       showNotification({
         type: "error",
         title: "Signature or Escrow Failed",
-        message: err instanceof Error ? err.message : "Deposit failed.",
+        message: decodeSorobanContractError(err) || "Deposit failed.",
       });
     } finally {
       setIsSigning(false);
