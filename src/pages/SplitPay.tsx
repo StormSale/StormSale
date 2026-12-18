@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import { Users, Trophy, Briefcase, Plus, Trash2, CheckCircle2, AlertCircle } from "lucide-react";
+import { Users, Trophy, Briefcase, Plus, Trash2, CheckCircle2, AlertCircle, KeyRound } from "lucide-react";
 import { Button } from "../components/ui/button";
+import { TempReceiveModal } from "../components/wallet/TempReceiveModal";
 
 export const TOTAL_BPS = 10_000;
 
@@ -121,6 +122,7 @@ function createEmptyRecipient(index: number): SplitRecipient {
 export function SplitPay() {
   const [totalAmountInput, setTotalAmountInput] = useState<string>("1000");
   const [assetCode, setAssetCode] = useState<string>("USDC");
+  const [activeReceiveRecipientId, setActiveReceiveRecipientId] = useState<string | null>(null);
   const [recipients, setRecipients] = useState<SplitRecipient[]>(() =>
     applyEqualSplit([
       { id: "recipient-1", address: "", label: "Teammate 1", bps: 0 },
@@ -277,13 +279,23 @@ export function SplitPay() {
                 placeholder="Role / Label"
                 className="rounded-md border bg-background px-2.5 py-1.5 text-sm sm:col-span-3"
               />
-              <input
-                type="text"
-                value={recipient.address}
-                onChange={(e) => handleRecipientChange(recipient.id, "address", e.target.value)}
-                placeholder="Stellar G... address"
-                className="rounded-md border bg-background px-2.5 py-1.5 font-mono text-xs sm:col-span-4"
-              />
+              <div className="space-y-1 sm:col-span-4">
+                <input
+                  type="text"
+                  value={recipient.address}
+                  onChange={(e) => handleRecipientChange(recipient.id, "address", e.target.value)}
+                  placeholder="Stellar G... address"
+                  className="w-full rounded-md border bg-background px-2.5 py-1.5 font-mono text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setActiveReceiveRecipientId(recipient.id)}
+                  className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                >
+                  <KeyRound className="h-3 w-3" />
+                  No wallet? Generate Receive Link
+                </button>
+              </div>
               <div className="flex items-center gap-1.5 sm:col-span-2">
                 <input
                   type="number"
@@ -315,6 +327,19 @@ export function SplitPay() {
           ))}
         </div>
       </div>
+
+      <TempReceiveModal
+        isOpen={activeReceiveRecipientId !== null}
+        recipientLabel={
+          recipients.find((r) => r.id === activeReceiveRecipientId)?.label
+        }
+        onClose={() => setActiveReceiveRecipientId(null)}
+        onSelectAddress={(publicKey) => {
+          if (activeReceiveRecipientId) {
+            handleRecipientChange(activeReceiveRecipientId, "address", publicKey);
+          }
+        }}
+      />
     </div>
   );
 }
