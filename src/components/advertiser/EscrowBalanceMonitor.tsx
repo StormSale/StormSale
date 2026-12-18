@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useEscrowBalance, type EscrowTokenBalance } from "../../hooks/useEscrow";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../ui/card";
 import { Button } from "../ui/button";
@@ -67,6 +67,14 @@ export const EscrowBalanceMonitor: React.FC<EscrowBalanceMonitorProps> = ({
     pollingIntervalMs,
     enabled: true,
   });
+
+  useEffect(() => {
+    const onEscrowUpdated = () => {
+      refetch();
+    };
+    window.addEventListener("stormsale:escrow-updated", onEscrowUpdated);
+    return () => window.removeEventListener("stormsale:escrow-updated", onEscrowUpdated);
+  }, [refetch]);
 
   const getAssetColor = (code: string) => {
     switch (code) {

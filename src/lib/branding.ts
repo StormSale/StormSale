@@ -321,6 +321,33 @@ export function saveBrandConfig(advertiserAddress: string, config: AdvertiserBra
 }
 
 /**
+ * Returns the brand configuration actually stored for an advertiser address
+ * or subdomain, or `null` when none was ever saved. Unlike
+ * {@link loadBrandConfig} this never substitutes the default/demo config, so
+ * callers that must not fabricate a brand (e.g. referral-link generation)
+ * can tell "no brand known" apart from a real one.
+ */
+export function findStoredBrandConfig(identifier: string): AdvertiserBrandConfig | null {
+  if (typeof window === "undefined" || !identifier) return null;
+
+  const keys = [
+    `${BRAND_STORAGE_PREFIX}${identifier.toLowerCase()}`,
+    `${BRAND_STORAGE_PREFIX}subdomain_${identifier.toLowerCase()}`,
+  ];
+  for (const key of keys) {
+    const stored = localStorage.getItem(key);
+    if (stored) {
+      try {
+        return JSON.parse(stored) as AdvertiserBrandConfig;
+      } catch {
+        // Corrupt entry: keep looking, then report none stored.
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * Loads brand configuration by advertiser address or subdomain.
  */
 export function loadBrandConfig(identifier?: string): AdvertiserBrandConfig {
@@ -337,27 +364,7 @@ export function loadBrandConfig(identifier?: string): AdvertiserBrandConfig {
     return DEFAULT_BRAND_CONFIG;
   }
 
-  const byAddr = localStorage.getItem(`${BRAND_STORAGE_PREFIX}${identifier.toLowerCase()}`);
-  if (byAddr) {
-    try {
-      return JSON.parse(byAddr);
-    } catch {
-      // Ignore
-    }
-  }
-
-  const bySubdomain = localStorage.getItem(
-    `${BRAND_STORAGE_PREFIX}subdomain_${identifier.toLowerCase()}`,
-  );
-  if (bySubdomain) {
-    try {
-      return JSON.parse(bySubdomain);
-    } catch {
-      // Ignore
-    }
-  }
-
-  return DEFAULT_BRAND_CONFIG;
+  return findStoredBrandConfig(identifier) ?? DEFAULT_BRAND_CONFIG;
 }
 
 /**

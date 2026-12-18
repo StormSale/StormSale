@@ -253,8 +253,11 @@ describe("Validation Schemas & Error Mapping Suite (#74)", () => {
     });
 
     it("validates joinCampaignSchema and verifyAccessSchema", () => {
-      expect(joinCampaignSchema.safeParse({ campaignAddress: validContractId }).success).toBe(true);
-      expect(joinCampaignSchema.safeParse({ campaignAddress: "invalid" }).success).toBe(false);
+      // #711: joining takes the numeric on-chain campaign id, not an address.
+      expect(joinCampaignSchema.safeParse({ campaignId: "1042" }).success).toBe(true);
+      expect(joinCampaignSchema.safeParse({ campaignId: validContractId }).success).toBe(false);
+      expect(joinCampaignSchema.safeParse({ campaignId: "invalid" }).success).toBe(false);
+      expect(joinCampaignSchema.safeParse({ campaignId: "-1" }).success).toBe(false);
 
       expect(
         verifyAccessSchema.safeParse({ campaignAddress: validContractId, saleId: "12" }).success,

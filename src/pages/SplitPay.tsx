@@ -1,121 +1,182 @@
-import { useEffect, useState } from "react";
-import { ExternalLink } from "lucide-react";
-import { useSorobanEventsActions } from "../context/SorobanEventsContext";
-import { getStellarExpertUrl } from "../lib/stellar/explorer";
-import type { SplitReceiptData } from "../lib/splitReceipt";
-import type { SorobanStreamEvent } from "../lib/sorobanEvents";
+import React, { useEffect, useState } from "react";
+import { AlertTriangle, CheckCircle2, Loader2, Split } from "lucide-react";
+import { useWeb3 } from "../contexts/Web3Context";
+import {
+  decodeSorobanContractError,
+  executeSplitContractCall,
+  isPausedContractQuery,
+} from "../lib/stellar";
 
-function parseSplitExecutedEvent(event: SorobanStreamEvent): SplitReceiptData | null {
-  const val = event.value as Record<string, unknown> | undefined;
-  if (!val) return null;
-  const splitId = String(val.splitId ?? val.split_id ?? event.id);
-  const txHash = String(val.txHash ?? val.tx_hash ?? event.id);
-  return {
-    splitId,
-    payer: String(val.payer ?? ""),
-    asset: String(val.asset ?? "XLM"),
-    totalAmount: String(val.totalAmount ?? val.total_amount ?? "0"),
-    recipientCount: Number(val.recipientCount ?? val.recipient_count ?? 0),
-    timestamp: event.ledgerClosedAt || new Date().toISOString(),
-    txHash,
-  };
+interface SplitRecipient {
+  address: string;
+  sharePercent: string;
 }
 
-export function SplitPay() {
-  const { subscribeToTopic } = useSorobanEventsActions();
-  const [history, setHistory] = useState<SplitReceiptData[]>([]);
-  const [loading, setLoading] = useState(true);
+export default function SplitPay() {
+  const { publicKey, walletType, isConnected } = useWeb3();
+  const [isPaused, setIsPaused] = useState(false);
+  const [checkingPause, setCheckingPause] = useState(true);
+  const [totalAmount, setTotalAmount] = useState("100");
+  const [recipients, setRecipients] = useState<SplitRecipient[]>([
+    { address: "", sharePercent: "50" },
+    { address: "", sharePercent: "50" },
+  ]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [txHash, setTxHash] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    fetch("/api/splits", { headers: { Accept: "application/json" } })
-      .then((res) => (res.ok ? res.json() : []))
-      .then((rows: SplitReceiptData[]) => {
-        if (active && Array.isArray(rows)) {
-          setHistory(rows);
-        }
-      })
-      .catch(() => {
-        // Ignore if backend indexer is not configured; live events still hydrate table
+    setCheckingPause(true);
+    isPausedContractQuery()
+      .then((paused) => {
+        if (active) setIsPaused(paused);
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) setCheckingPause(false);
       });
     return () => {
       active = false;
     };
   }, []);
 
-  useEffect(() => {
-    return subscribeToTopic("split/executed", (event) => {
-      const parsed = parseSplitExecutedEvent(event);
-      if (!parsed) return;
-      setHistory((prev) => {
-        if (prev.some((item) => item.splitId === parsed.splitId)) return prev;
-        return [parsed, ...prev];
-      });
-    });
-  }, [subscribeToTopic]);
+  const handleRecipientChange = (index: number, field: keyof SplitRecipient, value: string) => {
+    setRecipients((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, [field]: value } : item)),
+    );
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+    setTxHash(null);
+
+    if (isPaused) {
+      setErrorMessage("Contract is currently paused for maintenance.");
+      return;
+    }
+
+    if (!isConnected || !publicKey) {
+      setErrorMessage("Please connect your Stellar wallet first.");
+      return;
+    }
+
+    const amount = Number(totalAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setErrorMessage("Enter a valid positive XLM amount.");
+      return;
+    }
+
+    const addresses = recipients.map((r) => r.address.trim()).filter(Boolean);
+    const bpsShares = recipients
+      .filter((r) => r.address.trim())
+      .map((r) => Math.round(Number(r.sharePercent) * 100));
+
+    setIsSubmitting(true);
+    try {
+      const res = await executeSplitContractCall(
+        publicKey,
+        addresses,
+        bpsShares,
+        amount,
+        walletType,
+      );
+      setTxHash(res.txHash);
+    } catch (err) {
+      setErrorMessage(decodeSorobanContractError(err));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   return (
-    <div className="container mx-auto px-4 py-8 max-w-5xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Split History</h1>
-        <p className="text-sm text-slate-500 dark:text-slate-400">
-          Live on-chain splits hydrated from Soroban split/executed events.
-        </p>
+    <div className="max-w-2xl mx-auto p-6 space-y-6">
+      <div className="flex items-center gap-3">
+        <Split className="w-6 h-6 text-indigo-500" />
+        <h1 className="text-2xl font-bold">Split Pay</h1>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-slate-200 dark:border-zinc-800 text-xs uppercase text-slate-500 dark:text-slate-400">
-            <tr>
-              <th className="px-4 py-3">Split ID</th>
-              <th className="px-4 py-3">Date</th>
-              <th className="px-4 py-3">Asset</th>
-              <th className="px-4 py-3">Total Amount</th>
-              <th className="px-4 py-3">Recipients</th>
-              <th className="px-4 py-3">Transaction</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200 dark:divide-zinc-800">
-            {loading ? (
-              <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
-                  Loading split history...
-                </td>
-              </tr>
-            ) : history.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
-                  No on-chain splits recorded yet.
-                </td>
-              </tr>
-            ) : (
-              history.map((row) => (
-                <tr key={row.splitId}>
-                  <td className="px-4 py-3 font-mono">#{row.splitId}</td>
-                  <td className="px-4 py-3">{new Date(row.timestamp).toLocaleDateString()}</td>
-                  <td className="px-4 py-3">{row.asset}</td>
-                  <td className="px-4 py-3 font-semibold">{row.totalAmount}</td>
-                  <td className="px-4 py-3">{row.recipientCount}</td>
-                  <td className="px-4 py-3">
-                    <a
-                      href={getStellarExpertUrl("tx", row.txHash)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 hover:underline"
-                    >
-                      Stellar Expert
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      {isPaused && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 p-4 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-200"
+        >
+          <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-amber-400" />
+          <div>
+            <p className="font-semibold">Maintenance Mode Active</p>
+            <p className="text-sm opacity-90">
+              Split Pay is temporarily paused on-chain. Submissions are disabled until the
+              protocol resumes.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {errorMessage && (
+        <div
+          role="alert"
+          className="p-4 rounded-xl border border-red-500/40 bg-red-500/10 text-red-200 text-sm"
+        >
+          {errorMessage}
+        </div>
+      )}
+
+      {txHash && (
+        <div className="flex items-center gap-2 p-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-200 text-sm">
+          <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+          <span>Split executed: {txHash}</span>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className="block text-sm font-medium mb-1">Total Amount (XLM)</label>
+          <input
+            type="number"
+            min="0"
+            step="any"
+            value={totalAmount}
+            onChange={(e) => setTotalAmount(e.target.value)}
+            disabled={isPaused || isSubmitting}
+            className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-slate-900"
+          />
+        </div>
+
+        <div className="space-y-3">
+          <label className="block text-sm font-medium">Recipients</label>
+          {recipients.map((recipient, idx) => (
+            <div key={idx} className="grid grid-cols-3 gap-3">
+              <input
+                type="text"
+                placeholder="G... Stellar address"
+                value={recipient.address}
+                onChange={(e) => handleRecipientChange(idx, "address", e.target.value)}
+                disabled={isPaused || isSubmitting}
+                className="col-span-2 px-3 py-2 rounded-lg border border-slate-700 bg-slate-900"
+              />
+              <input
+                type="number"
+                min="0"
+                max="100"
+                placeholder="Share %"
+                value={recipient.sharePercent}
+                onChange={(e) => handleRecipientChange(idx, "sharePercent", e.target.value)}
+                disabled={isPaused || isSubmitting}
+                className="px-3 py-2 rounded-lg border border-slate-700 bg-slate-900"
+              />
+            </div>
+          ))}
+        </div>
+
+        <button
+          type="submit"
+          disabled={isPaused || checkingPause || isSubmitting}
+          className="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed font-medium flex items-center justify-center gap-2"
+        >
+          {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+          Execute Split
+        </button>
+      </form>
     </div>
   );
 }

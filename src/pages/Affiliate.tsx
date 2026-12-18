@@ -28,6 +28,8 @@ import {
   Award,
   GitBranch,
   ShieldCheck,
+  Star,
+  LineChart,
 } from "lucide-react";
 import { NotificationProvider } from "../context/NotificationContext";
 import { ReferralTreeProvider } from "../context/ReferralTreeContext";
@@ -40,6 +42,8 @@ import { TelegramAlertsCard } from "../components/affiliate/TelegramAlertsCard";
 import { AffiliateIssueReports } from "../components/affiliate/AffiliateIssueReports";
 import { ZKProofGenerator } from "../components/affiliate/ZKProofGenerator";
 import { DisputesManager } from "../components/affiliate/DisputesManager";
+import { CampaignWatchlist } from "../components/affiliate/CampaignWatchlist";
+import { PortfolioPerformance } from "../components/affiliate/PortfolioPerformance";
 import { Button } from "../components/ui/button";
 import { EmptyState } from "../components/shared/EmptyState";
 
@@ -67,6 +71,8 @@ const AFFILIATE_TABS = [
   "settings",
   "security",
   "apply-links",
+  "watchlist",
+  "portfolio",
 ] as const;
 type AffiliateTab = (typeof AFFILIATE_TABS)[number];
 
@@ -100,6 +106,8 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
     { id: "disputes", label: "Disputes & Mediation", icon: Shield },
     { id: "settings", label: "Personalized Settings", icon: Sliders },
     { id: "security", label: "Security & Keys", icon: Shield },
+    { id: "watchlist", label: "My Watchlist", icon: Star },
+    { id: "portfolio", label: "Portfolio Performance", icon: LineChart },
   ];
 
   const renderContent = () => {
@@ -132,6 +140,10 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
         return <AffiliateIssueReports />;
       case "claim-payouts":
         return <ClaimPayouts />;
+      case "watchlist":
+        return <CampaignWatchlist onBrowseCampaigns={() => setActiveTab("telegram-browser")} />;
+      case "portfolio":
+        return <PortfolioPerformance />;
       case "disputes":
         return <DisputesManager />;
       case "settings":

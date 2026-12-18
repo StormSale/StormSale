@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../ui
 import { useTelegram } from "../../hooks/useTelegram";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { useNotification } from "../../context/NotificationContext";
+import { useCampaignWatchlist } from "../../hooks/useCampaignWatchlist";
 import {
   Send,
   Copy,
@@ -15,6 +16,8 @@ import {
   Smartphone,
   Sparkles,
   Users,
+  Star,
+  StarOff,
 } from "lucide-react";
 
 export interface AffiliateCampaignItem {
@@ -98,6 +101,7 @@ export const TelegramCampaignBrowser = () => {
     useTelegram();
   const { userAddress, isConnected, xlmBalance } = useWeb3();
   const { showNotification } = useNotification();
+  const { isWatched, toggleCampaign } = useCampaignWatchlist(userAddress);
 
   const [campaigns, setCampaigns] = useState<AffiliateCampaignItem[]>(DEFAULT_TELEGRAM_CAMPAIGNS);
   const [searchQuery, setSearchQuery] = useState("");
@@ -199,6 +203,30 @@ export const TelegramCampaignBrowser = () => {
     const url = getReferralUrl(campaign.id);
     const shareText = `🔥 Check out "${campaign.name}" on StormSale! Earn ${campaign.commissionRate} in ${campaign.asset}. Join here:`;
     shareReferral(url, shareText);
+  };
+
+  const handleToggleWatchlist = (campaign: AffiliateCampaignItem) => {
+    const watched = toggleCampaign({
+      id: campaign.id,
+      name: campaign.name,
+      advertiser: campaign.advertiser,
+      category: campaign.category,
+      asset: campaign.asset,
+      commissionRate: campaign.commissionRate,
+      clearingPeriod: campaign.clearingPeriod,
+      totalPool: campaign.totalPool,
+      contractAddress: campaign.contractAddress,
+      description: campaign.description,
+      status: "active",
+    });
+    triggerHaptic("selection");
+    showNotification({
+      type: watched ? "success" : "info",
+      title: watched ? "Added to My Watchlist" : "Removed from My Watchlist",
+      message: watched
+        ? `${campaign.name} is now bookmarked. You will be notified when new escrow is deposited.`
+        : `${campaign.name} was removed from your watchlist.`,
+    });
   };
 
   return (
@@ -335,13 +363,42 @@ export const TelegramCampaignBrowser = () => {
                     </CardDescription>
                   </div>
 
-                  <div className="text-right shrink-0">
-                    <div className="text-sm font-extrabold text-emerald-600 dark:text-emerald-400">
-                      {campaign.commissionRate}
+                  <div className="flex items-start gap-2 shrink-0">
+                    <div className="text-right">
+                      <div className="text-sm font-extrabold text-emerald-600 dark:text-emerald-400">
+                        {campaign.commissionRate}
+                      </div>
+                      <div className="text-[10px] text-zinc-400 font-medium">
+                        Clearing: {campaign.clearingPeriod}
+                      </div>
                     </div>
-                    <div className="text-[10px] text-zinc-400 font-medium">
-                      Clearing: {campaign.clearingPeriod}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleWatchlist(campaign)}
+                      data-testid={`watchlist-toggle-${campaign.id}`}
+                      aria-pressed={isWatched(campaign.id)}
+                      aria-label={
+                        isWatched(campaign.id)
+                          ? `Remove ${campaign.name} from watchlist`
+                          : `Add ${campaign.name} to watchlist`
+                      }
+                      title={
+                        isWatched(campaign.id)
+                          ? "Remove from My Watchlist"
+                          : "Bookmark to My Watchlist"
+                      }
+                      className={`rounded-xl border p-2 transition-colors ${
+                        isWatched(campaign.id)
+                          ? "border-amber-200 bg-amber-50 text-amber-500 hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-500/10 dark:hover:bg-amber-500/20"
+                          : "border-slate-200 bg-white text-zinc-400 hover:border-amber-300 hover:text-amber-500 dark:border-zinc-700 dark:bg-zinc-900"
+                      }`}
+                    >
+                      {isWatched(campaign.id) ? (
+                        <Star className="w-4 h-4 fill-current" />
+                      ) : (
+                        <StarOff className="w-4 h-4" />
+                      )}
+                    </button>
                   </div>
                 </div>
               </CardHeader>

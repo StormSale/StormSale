@@ -35,6 +35,14 @@ import {
   syncBackendConversions,
 } from "../../lib/conversionAnalytics";
 import type { CustomerConversion } from "../../lib/cohortAnalysis";
+import {
+  CLAIM_PAYOUT_EVENT,
+  EMPTY_AFFILIATE_KPIS,
+  fetchAffiliateKpis,
+  formatXlm,
+  type AffiliateKpis,
+} from "../../lib/affiliateKpis";
+import { useOptionalSorobanEventsActions } from "../../context/SorobanEventsContext";
 
 const toBase64Url = (bytes: Uint8Array) => {
   let binary = "";
@@ -304,30 +312,56 @@ export const AffiliateOverview: React.FC<AffiliateOverviewProps> = ({
 }) => {
   const { userAddress } = useWeb3();
   const [isQuickGuideOpen, setIsQuickGuideOpen] = useState(false);
-  const [pendingCommission, setPendingCommission] = useState<string>(() => {
-    try {
-      return localStorage.getItem("stormsale.pendingCommission") || "45.50 XLM";
-    } catch {
-      return "45.50 XLM";
-    }
-  });
+  // Live KPIs from Soroban get_sale + indexed claim_payout events (#710).
+  // No local/mock fallback: failures keep clean 0.00 XLM values + an error.
+  const [kpis, setKpis] = useState<AffiliateKpis>(EMPTY_AFFILIATE_KPIS);
+  const [kpisLoading, setKpisLoading] = useState(true);
+  const [kpisError, setKpisError] = useState<string | null>(null);
+  const [kpisRefreshTick, setKpisRefreshTick] = useState(0);
+  const sorobanActions = useOptionalSorobanEventsActions();
+
+  const refreshKpis = useCallback(() => setKpisRefreshTick((tick) => tick + 1), []);
 
   useEffect(() => {
-    const handleUpdate = () => {
-      try {
-        const val = localStorage.getItem("stormsale.pendingCommission");
-        if (val) setPendingCommission(val);
-      } catch {
-        // ignore
-      }
-    };
-    window.addEventListener("storage", handleUpdate);
-    window.addEventListener("stormsale:conversion", handleUpdate);
+    let active = true;
+    setKpisLoading(true);
+    fetchAffiliateKpis(userAddress)
+      .then((next) => {
+        if (!active) return;
+        setKpis(next);
+        setKpisError(null);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setKpis(EMPTY_AFFILIATE_KPIS);
+        setKpisError(err instanceof Error ? err.message : "Live affiliate stats are unavailable.");
+      })
+      .finally(() => {
+        if (active) setKpisLoading(false);
+      });
     return () => {
-      window.removeEventListener("storage", handleUpdate);
-      window.removeEventListener("stormsale:conversion", handleUpdate);
+      active = false;
     };
-  }, []);
+  }, [userAddress, kpisRefreshTick]);
+
+  // Update immediately after a claim settles or a new sale is logged:
+  // local claim_payout dispatch, conversion events, and the live Soroban
+  // event stream (when mounted under SorobanEventsProvider).
+  useEffect(() => {
+    window.addEventListener(CLAIM_PAYOUT_EVENT, refreshKpis);
+    window.addEventListener("stormsale:conversion", refreshKpis);
+    const unsubscribers = sorobanActions
+      ? [
+          sorobanActions.subscribeToTopic("claim_payout", refreshKpis),
+          sorobanActions.subscribeToTopic("log_sale", refreshKpis),
+        ]
+      : [];
+    return () => {
+      window.removeEventListener(CLAIM_PAYOUT_EVENT, refreshKpis);
+      window.removeEventListener("stormsale:conversion", refreshKpis);
+      unsubscribers.forEach((unsubscribe) => unsubscribe());
+    };
+  }, [refreshKpis, sorobanActions]);
 
   const profile = getAffiliateProfile(userAddress || "", userAddress);
   const [conversions, setConversions] = useState<CustomerConversion[]>([]);
@@ -355,26 +389,36 @@ export const AffiliateOverview: React.FC<AffiliateOverviewProps> = ({
     [activeLinks, conversions],
   );
 
-  const displayCvr = analytics.totalClicks > 0 ? analytics.formattedOverallCvr : "3.2%";
+  const displayCvr = analytics.totalClicks > 0 ? analytics.formattedOverallCvr : "0.0%";
   const displayCvrTrend =
     analytics.totalClicks > 0
       ? `${analytics.overallTrend.formattedDelta} vs baseline`
-      : "+0.4% vs last month";
+      : "No clicks recorded yet";
 
+  const kpiChange = kpisLoading
+    ? "Syncing live Testnet sales…"
+    : kpisError
+      ? "Live stats unavailable"
+      : undefined;
   const stats = [
     {
       title: "Pending Commission",
-      value: pendingCommission,
-      change: "Ready to claim",
+      value: formatXlm(kpis.pendingXlm),
+      change: kpiChange ?? "Unaudited or in clearing",
       icon: DollarSign,
     },
     {
-      title: "Total Earnings",
-      value: "$12,847",
-      change: "+18% this month",
+      title: "Ready to Claim",
+      value: formatXlm(kpis.readyToClaimXlm),
+      change: kpiChange ?? "Audited and matured",
+      icon: CheckCircle2,
+    },
+    {
+      title: "Total Claimed",
+      value: formatXlm(kpis.totalClaimedXlm),
+      change: kpiChange ?? `${kpis.claimCount} payout${kpis.claimCount === 1 ? "" : "s"} settled`,
       icon: DollarSign,
     },
-    { title: "Active Campaigns", value: "8", change: "+2 this week", icon: Users },
     {
       title: "Conversion Rate",
       value: displayCvr,
@@ -383,26 +427,14 @@ export const AffiliateOverview: React.FC<AffiliateOverviewProps> = ({
     },
   ];
 
-  const recentPayouts = [
-    {
-      campaign: "Tech Gadgets Pro",
-      amount: "$1,250",
-      date: "2 days ago",
-      status: "Completed",
-    },
-    {
-      campaign: "Web3 Masterclass",
-      amount: "$890",
-      date: "1 week ago",
-      status: "Completed",
-    },
-    {
-      campaign: "Crypto Tools",
-      amount: "$2,150",
-      date: "2 weeks ago",
-      status: "Completed",
-    },
-  ];
+  const recentPayouts = kpis.recentClaims.map((claim) => ({
+    campaign: claim.campaignId ? `Campaign #${claim.campaignId}` : "Commission payout",
+    amount: formatXlm(claim.amountXlm),
+    date: claim.timestampSecs
+      ? new Date(claim.timestampSecs * 1000).toLocaleDateString()
+      : "On-chain",
+    status: "Completed",
+  }));
 
   return (
     <div className="space-y-8">
@@ -464,6 +496,40 @@ export const AffiliateOverview: React.FC<AffiliateOverviewProps> = ({
           );
         })}
       </div>
+
+      {!kpisLoading && kpisError && (
+        <div
+          role="alert"
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-500/10 p-4 text-sm text-red-800 dark:text-red-300"
+        >
+          <span>Live affiliate stats could not be loaded: {kpisError}</span>
+          <Button type="button" variant="outline" size="sm" onClick={refreshKpis}>
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {!kpisLoading && !kpisError && kpis.isEmpty && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/70 dark:bg-indigo-950/30 p-5">
+          <div>
+            <p className="text-sm font-bold text-zinc-900 dark:text-white">
+              No sales yet — your balance is 0.00 XLM
+            </p>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+              Join a campaign and share your referral link; verified Testnet sales will appear here
+              as pending, ready-to-claim, and claimed commission.
+            </p>
+          </div>
+          <Button
+            type="button"
+            onClick={() => setIsQuickGuideOpen(true)}
+            className="shrink-0 bg-indigo-600 hover:bg-indigo-500 text-white rounded-full px-5 font-semibold"
+          >
+            <Zap className="w-4 h-4 mr-2" />
+            Quick Start Guide
+          </Button>
+        </div>
+      )}
 
       <AffiliateLinkGenerator />
 
@@ -543,6 +609,11 @@ export const AffiliateOverview: React.FC<AffiliateOverviewProps> = ({
           </CardHeader>
           <CardContent className="pt-6">
             <div className="space-y-4">
+              {recentPayouts.length === 0 && (
+                <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                  No payouts claimed yet. Settled claim_payout transactions will appear here.
+                </p>
+              )}
               {recentPayouts.map((payout, index) => (
                 <div
                   key={index}
