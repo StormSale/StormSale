@@ -93,7 +93,26 @@ export const DEFAULT_TELEGRAM_CAMPAIGNS: AffiliateCampaignItem[] = [
 export const MOCK_TELEGRAM_CAMPAIGNS = DEFAULT_TELEGRAM_CAMPAIGNS;
 
 export async function fetchTelegramCampaigns(): Promise<AffiliateCampaignItem[]> {
-  return DEFAULT_TELEGRAM_CAMPAIGNS;
+  try {
+    const apiBase =
+      (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) || "";
+    const baseUrl = apiBase ? apiBase.replace(/\/+$/, "") : "";
+    const response = await fetch(`${baseUrl}/api/campaigns?status=active`);
+    if (!response.ok) {
+      return [];
+    }
+    const payload = (await response.json()) as
+      | AffiliateCampaignItem[]
+      | { campaigns?: AffiliateCampaignItem[] };
+    const list = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.campaigns)
+        ? payload.campaigns
+        : [];
+    return list;
+  } catch {
+    return [];
+  }
 }
 
 export const TelegramCampaignBrowser = () => {
@@ -103,7 +122,8 @@ export const TelegramCampaignBrowser = () => {
   const { showNotification } = useNotification();
   const { isWatched, toggleCampaign } = useCampaignWatchlist(userAddress);
 
-  const [campaigns, setCampaigns] = useState<AffiliateCampaignItem[]>(DEFAULT_TELEGRAM_CAMPAIGNS);
+  const [campaigns, setCampaigns] = useState<AffiliateCampaignItem[]>([]);
+  const [, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedAsset, setSelectedAsset] = useState<string>("ALL");
   const [minCommission, setMinCommission] = useState<number>(0);
@@ -111,12 +131,21 @@ export const TelegramCampaignBrowser = () => {
   const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    fetchTelegramCampaigns().then((loaded) => {
-      if (Array.isArray(loaded) && loaded.length > 0) {
-        setCampaigns(loaded);
-      }
-    });
+    let cancelled = false;
+    setIsLoading(true);
+    fetchTelegramCampaigns()
+      .then((loaded) => {
+        if (!cancelled && Array.isArray(loaded)) {
+          setCampaigns(loaded);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      });
     return () => {
+      cancelled = true;
       if (copyTimeoutRef.current) {
         clearTimeout(copyTimeoutRef.current);
       }

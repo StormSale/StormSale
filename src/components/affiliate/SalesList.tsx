@@ -41,6 +41,7 @@ import {
   X,
   AlertTriangle,
   Scale,
+  RefreshCw,
 } from "lucide-react";
 import { getStellarExpertUrl } from "../../lib/stellar/explorer";
 import { NotificationContext } from "../../context/NotificationContext";
@@ -79,6 +80,8 @@ export interface SalesListProps {
   sales?: Sale[];
   /** Optional flag to allow demo mock sales fallback in non-production environments */
   allowDemoFallback?: boolean;
+  /** Optional callback to refresh live on-chain sale state via get_sale */
+  onRefreshSales?: () => Promise<void> | void;
 }
 
 export type SaleStatusFilter = "all" | "claimed" | "unlocked" | "clearing" | "disputed";
@@ -207,8 +210,10 @@ export const createInitialMockSales = (): Sale[] => {
 export const SalesList: React.FC<SalesListProps> = ({
   sales: initialSales,
   allowDemoFallback = false,
+  onRefreshSales,
 }) => {
   const notifContext = useContext(NotificationContext);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [decryptedData, setDecryptedData] = useState<object | null>(null);
   const [decryptError, setDecryptError] = useState<string | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -442,18 +447,41 @@ export const SalesList: React.FC<SalesListProps> = ({
         </div>
         <Card className="border border-slate-200 dark:border-zinc-800 shadow-sm bg-white dark:bg-zinc-900/50 rounded-3xl">
           <CardHeader className="pt-8 px-8 pb-6 border-b border-slate-100 dark:border-zinc-800/50">
-            <div className="flex items-center space-x-4">
-              <div className="w-14 h-14 bg-zinc-900 dark:bg-indigo-600 rounded-xl flex items-center justify-center shadow-md">
-                <Shield className="w-7 h-7 text-white" />
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center space-x-4">
+                <div className="w-14 h-14 bg-zinc-900 dark:bg-indigo-600 rounded-xl flex items-center justify-center shadow-md">
+                  <Shield className="w-7 h-7 text-white" />
+                </div>
+                <div>
+                  <CardTitle className="text-2xl font-bold text-zinc-900 dark:text-white">
+                    Encrypted Sales & Conversions
+                  </CardTitle>
+                  <CardDescription className="text-zinc-500 dark:text-zinc-400 mt-1">
+                    Monitor clearing, contest rejected conversions, and decrypt verified sale details
+                  </CardDescription>
+                </div>
               </div>
-              <div>
-                <CardTitle className="text-2xl font-bold text-zinc-900 dark:text-white">
-                  Encrypted Sales & Conversions
-                </CardTitle>
-                <CardDescription className="text-zinc-500 dark:text-zinc-400 mt-1">
-                  Monitor clearing, contest rejected conversions, and decrypt verified sale details
-                </CardDescription>
-              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isRefreshing}
+                onClick={async () => {
+                  setIsRefreshing(true);
+                  try {
+                    if (onRefreshSales) {
+                      await onRefreshSales();
+                    }
+                  } finally {
+                    setIsRefreshing(false);
+                  }
+                }}
+                aria-label="Refresh live get_sale state"
+                className="inline-flex items-center gap-2"
+              >
+                <RefreshCw className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`} />
+                <span>{isRefreshing ? "Refreshing..." : "Refresh get_sale"}</span>
+              </Button>
             </div>
           </CardHeader>
           <CardContent className="px-8 pb-8 pt-6">

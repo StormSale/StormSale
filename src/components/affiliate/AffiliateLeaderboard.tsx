@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useEffect } from "react";
 import { z } from "zod";
 import {
   Trophy,
@@ -10,17 +10,23 @@ import {
   EyeOff,
   ShieldCheck,
   ChevronRight,
+  ExternalLink,
 } from "lucide-react";
 import { Card, CardContent } from "../ui/card";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
-  getLeaderboardRankings,
+  fetchLiveLeaderboardRankings,
   getAffiliatePrivacy,
   setAffiliatePrivacy,
   MILESTONE_BADGES,
 } from "../../lib/affiliateLeaderboard";
-import type { LeaderboardTimeframe } from "../../types/affiliateLeaderboard";
+import { getStellarExpertUrl } from "../../lib/stellar/explorer";
+import type {
+  AffiliateRankingItem,
+  LeaderboardStats,
+  LeaderboardTimeframe,
+} from "../../types/affiliateLeaderboard";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { useFilterState } from "../../hooks/useFilterState";
 import { useNotification } from "../../context/NotificationContext";
@@ -69,9 +75,34 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
 
   const [selectedProfileAddress, setSelectedProfileAddress] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [isLoading, setIsLoading] = useState(true);
+  const [data, setData] = useState<{ items: AffiliateRankingItem[]; stats: LeaderboardStats }>({
+    items: [],
+    stats: {
+      totalMonthlyVolume: 0,
+      activeAffiliatesCount: 0,
+      totalBadgesClaimed: 0,
+      topAffiliateMonthlyVolume: 0,
+    },
+  });
 
-  const data = useMemo(() => {
-    return getLeaderboardRankings(timeframe, searchQuery, sortBy, userAddress);
+  useEffect(() => {
+    let cancelled = false;
+    setIsLoading(true);
+    fetchLiveLeaderboardRankings(timeframe, searchQuery, sortBy)
+      .then((result) => {
+        if (!cancelled) {
+          setData(result);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [timeframe, searchQuery, sortBy, userAddress, isPrivacyMasked, refreshKey]);
 
   const refreshLeaderboard = () => {
@@ -510,10 +541,18 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60 text-sm">
-              {data.items.length === 0 ? (
+              {isLoading ? (
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-zinc-400 text-sm font-medium">
-                    No affiliates matched your search criteria.
+                    Loading live on-chain leaderboard...
+                  </td>
+                </tr>
+              ) : data.items.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-12 text-center text-zinc-400 text-sm font-medium">
+                    {searchQuery.trim()
+                      ? "No affiliates matched your search criteria."
+                      : "No verified on-chain payouts indexed yet."}
                   </td>
                 </tr>
               ) : (
@@ -581,11 +620,25 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
                                 </span>
                               )}
                             </div>
-                            <span className="text-[11px] font-mono text-zinc-400 block mt-0.5 truncate max-w-[160px] sm:max-w-[240px]">
-                              {affiliate.isPrivacyMasked
-                                ? affiliate.maskedAddress
-                                : affiliate.address}
-                            </span>
+                            <div className="flex items-center gap-2 mt-0.5">
+                              <span className="text-[11px] font-mono text-zinc-400 block truncate max-w-[160px] sm:max-w-[240px]">
+                                {affiliate.isPrivacyMasked
+                                  ? affiliate.maskedAddress
+                                  : affiliate.address}
+                              </span>
+                              {!affiliate.isPrivacyMasked && (
+                                <a
+                                  href={getStellarExpertUrl("account", affiliate.address)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="View verified Stellar Expert profile"
+                                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-500 hover:text-indigo-400"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  Stellar Expert
+                                </a>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </td>

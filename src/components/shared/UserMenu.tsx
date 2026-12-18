@@ -6,9 +6,18 @@ import {
   LayoutDashboard,
   LogOut,
   Pencil,
+  ShieldAlert,
+  ShieldCheck,
   UserRound,
 } from "lucide-react";
 import { useWeb3 } from "../../hooks/useWeb3";
+import { PassphraseBackupModal } from "../auth/PassphraseBackupModal";
+import { SecuritySettingsModal } from "../auth/SecuritySettingsModal";
+import {
+  BACKUP_UPDATED_EVENT,
+  isBackupVerified,
+  loadPassphraseFromVault,
+} from "../../lib/passphraseVault";
 
 const ROLE_OPTIONS = [
   { value: "ADVERTISER", label: "Advertiser", page: "advertiser" },
@@ -41,12 +50,15 @@ function WalletUserMenu({
   onNavigate,
   compact = false,
 }: UserMenuProps & { userAddress: string }) {
-  const { userRole, xlmBalance, updateUserRole, disconnectWallet } = useWeb3();
+  const { userRole, xlmBalance, connectorType, updateUserRole, disconnectWallet } = useWeb3();
   const profileKey = userAddress ? `stormsale.profile.displayName.${userAddress}` : null;
   const [isOpen, setIsOpen] = useState(false);
   const [isEditingName, setIsEditingName] = useState(false);
   const [isUpdatingRole, setIsUpdatingRole] = useState(false);
   const [roleError, setRoleError] = useState<string | null>(null);
+  const [backupVerified, setBackupVerified] = useState(() => isBackupVerified(userAddress));
+  const [backupPassphrase, setBackupPassphrase] = useState<string | null>(null);
+  const [isSecurityOpen, setIsSecurityOpen] = useState(false);
   const [displayName, setDisplayName] = useState(() => {
     if (!profileKey) return "";
     try {
@@ -60,6 +72,18 @@ function WalletUserMenu({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const pendingRoleRef = useRef<string | null>(null);
   const roleUpdateResolverRef = useRef<((updated: boolean) => void) | null>(null);
+
+  useEffect(() => {
+    setBackupVerified(isBackupVerified(userAddress));
+    const onBackupUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ stellarAddress?: string; verified?: boolean }>).detail;
+      if (!detail?.stellarAddress || detail.stellarAddress === userAddress) {
+        setBackupVerified(Boolean(detail?.verified ?? isBackupVerified(userAddress)));
+      }
+    };
+    window.addEventListener(BACKUP_UPDATED_EVENT, onBackupUpdated);
+    return () => window.removeEventListener(BACKUP_UPDATED_EVENT, onBackupUpdated);
+  }, [userAddress]);
 
   useEffect(() => {
     if (pendingRoleRef.current !== userRole) return;
@@ -146,8 +170,26 @@ function WalletUserMenu({
     onNavigate?.(nextRole.page);
   };
 
+  const openBackupPrompt = async () => {
+    const entry = await loadPassphraseFromVault(userAddress);
+    if (entry?.passphrase) {
+      setBackupPassphrase(entry.passphrase);
+    }
+  };
+
   return (
-    <div className="relative" ref={rootRef}>
+    <div className="relative flex items-center gap-2" ref={rootRef}>
+      {connectorType === "passkey" && !backupVerified && (
+        <button
+          type="button"
+          data-testid="backup-reminder-pill"
+          onClick={() => void openBackupPrompt()}
+          className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-900/60 transition-colors"
+        >
+          <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Back up your passphrase</span>
+        </button>
+      )}
       <button
         ref={triggerRef}
         type="button"
@@ -288,6 +330,17 @@ function WalletUserMenu({
                 {role.label} dashboard
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                setIsOpen(false);
+                setIsSecurityOpen(true);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-zinc-700 hover:bg-slate-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            >
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              Security &amp; Recovery
+            </button>
           </div>
 
           <div className="mt-1 border-t border-slate-100 pt-1 dark:border-zinc-800">
@@ -305,6 +358,27 @@ function WalletUserMenu({
           </div>
         </div>
       )}
+
+      {backupPassphrase && (
+        <PassphraseBackupModal
+          isOpen={true}
+          passphrase={backupPassphrase}
+          stellarAddress={userAddress}
+          onVerified={() => {
+            setBackupVerified(true);
+            setBackupPassphrase(null);
+          }}
+          onRemindLater={() => setBackupPassphrase(null)}
+          onClose={() => setBackupPassphrase(null)}
+        />
+      )}
+
+      <SecuritySettingsModal
+        isOpen={isSecurityOpen}
+        onClose={() => setIsSecurityOpen(false)}
+        stellarAddress={userAddress}
+        onOpenBackupModal={(phrase) => setBackupPassphrase(phrase)}
+      />
     </div>
   );
 }

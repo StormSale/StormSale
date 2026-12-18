@@ -615,6 +615,139 @@ export function getLeaderboardRankings(
   };
 }
 
+export interface LiveLeaderboardApiEntry {
+  address: string;
+  claimedVolume?: number;
+  weeklyGrossSales?: number;
+  monthlyGrossSales?: number;
+  allTimeGrossSales?: number;
+  verifiedSalesCount?: number;
+  conversionRate?: number;
+  commissionEarnedXlm?: number;
+  activeCampaigns?: number;
+  joinedAt?: string;
+}
+
+/**
+ * Fetches live affiliate rankings from `${VITE_API_URL}/api/leaderboard` backed by
+ * indexed `payout/claimed` Soroban events. Returns an empty dataset when no payouts
+ * exist or when the endpoint is unavailable (never falls back to mock seed rows).
+ */
+export async function fetchLiveLeaderboardRankings(
+  timeframe: LeaderboardTimeframe = "monthly",
+  search: string = "",
+  sortBy: "sales" | "conversions" | "commission" = "sales",
+): Promise<{ items: AffiliateRankingItem[]; stats: LeaderboardStats }> {
+  const emptyResult: { items: AffiliateRankingItem[]; stats: LeaderboardStats } = {
+    items: [],
+    stats: {
+      totalMonthlyVolume: 0,
+      activeAffiliatesCount: 0,
+      totalBadgesClaimed: 0,
+      topAffiliateMonthlyVolume: 0,
+    },
+  };
+
+  try {
+    const apiBase =
+      (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) || "";
+    const baseUrl = apiBase ? apiBase.replace(/\/+$/, "") : "";
+    const url = `${baseUrl}/api/leaderboard?timeframe=${encodeURIComponent(timeframe)}`;
+
+    const response = await fetch(url);
+    if (!response.ok) {
+      return emptyResult;
+    }
+
+    const payload = (await response.json()) as
+      | LiveLeaderboardApiEntry[]
+      | { entries?: LiveLeaderboardApiEntry[]; leaderboard?: LiveLeaderboardApiEntry[] };
+    const rawEntries = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.entries)
+        ? payload.entries
+        : Array.isArray(payload?.leaderboard)
+          ? payload.leaderboard
+          : [];
+
+    if (rawEntries.length === 0) {
+      return emptyResult;
+    }
+
+    const pool: Omit<AffiliateRankingItem, "rank">[] = rawEntries
+      .filter((entry) => Boolean(entry && entry.address))
+      .map((entry, index) => {
+        const volume = Number(entry.claimedVolume ?? entry.monthlyGrossSales ?? 0);
+        const isMaskedLocally = getAffiliatePrivacy(entry.address);
+        const claimedLocal = getClaimedBadges(entry.address);
+        return {
+          address: entry.address,
+          maskedAddress: maskStellarAddress(entry.address),
+          pseudonym: getMaskedPseudonym(entry.address),
+          isPrivacyMasked: isMaskedLocally,
+          avatarSeed: String(index),
+          weeklyGrossSales: Number(entry.weeklyGrossSales ?? volume),
+          monthlyGrossSales: Number(entry.monthlyGrossSales ?? volume),
+          allTimeGrossSales: Number(entry.allTimeGrossSales ?? volume),
+          verifiedSalesCount: Number(entry.verifiedSalesCount ?? 0),
+          conversionRate: Number(entry.conversionRate ?? 0),
+          commissionEarnedXlm: Number(entry.commissionEarnedXlm ?? volume),
+          activeCampaigns: Number(entry.activeCampaigns ?? 0),
+          joinedAt: entry.joinedAt || new Date().toISOString().slice(0, 10),
+          claimedBadges: claimedLocal,
+        };
+      });
+
+    pool.sort((a, b) => {
+      if (sortBy === "conversions") {
+        return b.verifiedSalesCount - a.verifiedSalesCount;
+      }
+      if (sortBy === "commission") {
+        return b.commissionEarnedXlm - a.commissionEarnedXlm;
+      }
+      if (timeframe === "weekly") {
+        return b.weeklyGrossSales - a.weeklyGrossSales;
+      }
+      if (timeframe === "all-time") {
+        return b.allTimeGrossSales - a.allTimeGrossSales;
+      }
+      return b.monthlyGrossSales - a.monthlyGrossSales;
+    });
+
+    let ranked: AffiliateRankingItem[] = pool.map((item, idx) => ({
+      ...item,
+      rank: idx + 1,
+    }));
+
+    const totalMonthlyVolume = ranked.reduce((acc, curr) => acc + curr.monthlyGrossSales, 0);
+    const totalBadgesClaimed = ranked.reduce((acc, curr) => acc + curr.claimedBadges.length, 0);
+    const topAffiliateMonthlyVolume = ranked[0]?.monthlyGrossSales || 0;
+
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      ranked = ranked.filter(
+        (item) =>
+          item.address.toLowerCase().includes(q) ||
+          item.pseudonym.toLowerCase().includes(q) ||
+          item.maskedAddress.toLowerCase().includes(q) ||
+          String(item.rank) === q,
+      );
+    }
+
+    return {
+      items: ranked.slice(0, 50),
+      stats: {
+        totalMonthlyVolume,
+        activeAffiliatesCount: pool.length,
+        totalBadgesClaimed,
+        topAffiliateMonthlyVolume,
+      },
+    };
+  } catch {
+    return emptyResult;
+  }
+}
+
 /**
  * Returns full profile data for a specific affiliate address, including milestone unlocks
  */
@@ -702,7 +835,7 @@ export function getAffiliateProfile(
 export async function claimMilestoneBadge(
   affiliateAddress: string,
   tier: MilestoneTier,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
 ): Promise<ClaimedMilestoneRecord> {
   const config = MILESTONE_BADGES[tier];
   if (!config) {
