@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback } from "react";
+import { createContext, useContext, useState, useCallback, useEffect } from "react";
 import type { ReactNode } from "react";
 import {
   fetchXlmBalance,
@@ -7,6 +7,7 @@ import {
   fundTestnetAccount,
   getTokenAllowanceQuery,
   approveTokenContractCall,
+  isPausedContractQuery,
   type WalletType,
 } from "../lib/stellar";
 import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
@@ -65,6 +66,21 @@ export function Web3Provider({
   });
   const [tokenAllowance, setTokenAllowance] = useState<number>(0);
   const [connectorType, setConnectorType] = useState<WalletType | null>(null);
+  const [isContractPaused, setIsContractPaused] = useState<boolean>(false);
+
+  const refreshContractPaused = useCallback(async () => {
+    if (connectorType === "demo") return;
+    try {
+      const paused = await isPausedContractQuery();
+      setIsContractPaused(Boolean(paused));
+    } catch {
+      // Keep current paused state if RPC is unreachable
+    }
+  }, [connectorType]);
+
+  useEffect(() => {
+    void refreshContractPaused();
+  }, [refreshContractPaused]);
 
   const [sep10Session, setSep10Session] = useState<Sep10AuthSession | null>(() =>
     getActiveSep10Session(),
@@ -187,6 +203,8 @@ export function Web3Provider({
         amount,
         spender,
         connectorType,
+        isContractPaused,
+        refreshContractPaused,
         assetConfig.contractAddress,
         assetConfig.decimals,
       );
@@ -400,6 +418,8 @@ export function Web3Provider({
         xlmBalance,
         assetBalances,
         connectorType,
+        isContractPaused,
+        refreshContractPaused,
         connectWallet,
         disconnectWallet,
         updateUserRole,

@@ -45,6 +45,8 @@ export interface Web3ContextType {
   xlmBalance: string;
   assetBalances: Record<SupportedEscrowAssetCode, string>;
   connectorType: WalletType | null;
+  isContractPaused?: boolean;
+  refreshContractPaused?: () => Promise<void>;
   connectWallet: (
     connectorType?: WalletType,
     customAddress?: string,

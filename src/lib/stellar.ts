@@ -1502,3 +1502,181 @@ export async function isOperatorContractQuery(
     return false;
   }
 }
+
+/**
+ * Queries an affiliate's on-chain sale record for a given campaign (`get_sale`).
+ */
+export async function getSaleContractQuery(
+  campaignId: number,
+  affiliateAddress: string,
+): Promise<any> {
+  if (!affiliateAddress || !/^G[A-Z0-9]{55}$/.test(affiliateAddress.trim())) {
+    return null;
+  }
+  return rpcFallbackManager.executeWithFallback(async (server) => {
+    const contract = new Contract(STELLAR_CONFIG.contractId);
+    const dummyAccount = new Account(
+      "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "0",
+    );
+
+    const tx = new TransactionBuilder(dummyAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+      .addOperation(
+        contract.call(
+          "get_sale",
+          nativeToScVal(campaignId, { type: "u32" }),
+          new Address(affiliateAddress.trim()).toScVal(),
+        ),
+      )
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+      return scValToNative(sim.result.retval);
+    }
+    return null;
+  });
+}
+
+/**
+ * Queries an address's on-chain role (`get_role`).
+ */
+export async function getRoleContractQuery(targetAddress: string): Promise<string | null> {
+  if (!targetAddress || !/^G[A-Z0-9]{55}$/.test(targetAddress.trim())) {
+    return null;
+  }
+  return rpcFallbackManager.executeWithFallback(async (server) => {
+    const contract = new Contract(STELLAR_CONFIG.contractId);
+    const dummyAccount = new Account(
+      "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "0",
+    );
+
+    const tx = new TransactionBuilder(dummyAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+      .addOperation(contract.call("get_role", new Address(targetAddress.trim()).toScVal()))
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+      const val = scValToNative(sim.result.retval);
+      return val != null ? String(val) : null;
+    }
+    return null;
+  });
+}
+
+/**
+ * Grants an on-chain role to a target address (`grant_role`).
+ */
+export async function grantRoleContractCall(
+  adminAddress: string,
+  targetAddress: string,
+  role: string,
+  walletType: WalletType,
+): Promise<{ txHash: string }> {
+  const args: xdr.ScVal[] = [
+    new Address(adminAddress.trim()).toScVal(),
+    new Address(targetAddress.trim()).toScVal(),
+    nativeToScVal(role, { type: "symbol" }),
+  ];
+  const result = await invokeSorobanMethod(adminAddress, "grant_role", args, walletType);
+  return { txHash: result.txHash };
+}
+
+/**
+ * Revokes an on-chain role from a target address (`revoke_role`).
+ */
+export async function revokeRoleContractCall(
+  adminAddress: string,
+  targetAddress: string,
+  walletType: WalletType,
+): Promise<{ txHash: string }> {
+  const args: xdr.ScVal[] = [
+    new Address(adminAddress.trim()).toScVal(),
+    new Address(targetAddress.trim()).toScVal(),
+  ];
+  const result = await invokeSorobanMethod(adminAddress, "revoke_role", args, walletType);
+  return { txHash: result.txHash };
+}
+
+/**
+ * Queries whether the Soroban contract is currently paused (`is_paused`).
+ */
+export async function isPausedContractQuery(): Promise<boolean> {
+  return rpcFallbackManager.executeWithFallback(async (server) => {
+    const contract = new Contract(STELLAR_CONFIG.contractId);
+    const dummyAccount = new Account(
+      "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "0",
+    );
+
+    const tx = new TransactionBuilder(dummyAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+      .addOperation(contract.call("is_paused"))
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+      return Boolean(scValToNative(sim.result.retval));
+    }
+    return false;
+  });
+}
+
+/**
+ * Toggles the on-chain emergency pause state (`set_paused`).
+ */
+export async function setPausedContractCall(
+  adminAddress: string,
+  paused: boolean,
+  walletType: WalletType,
+): Promise<{ txHash: string }> {
+  const args: xdr.ScVal[] = [
+    new Address(adminAddress.trim()).toScVal(),
+    nativeToScVal(paused, { type: "bool" }),
+  ];
+  const result = await invokeSorobanMethod(adminAddress, "set_paused", args, walletType);
+  return { txHash: result.txHash };
+}
+
+/**
+ * Transfers on-chain Admin ownership to a new address (`transfer_admin`).
+ */
+export async function transferAdminContractCall(
+  currentAdmin: string,
+  newAdmin: string,
+  walletType: WalletType,
+): Promise<{ txHash: string }> {
+  const args: xdr.ScVal[] = [
+    new Address(currentAdmin.trim()).toScVal(),
+    new Address(newAdmin.trim()).toScVal(),
+  ];
+  const result = await invokeSorobanMethod(currentAdmin, "transfer_admin", args, walletType);
+  return { txHash: result.txHash };
+}
+
+/**
+ * Verifies whether a Stellar G... address is funded on Horizon.
+ */
+export async function isAccountFundedOnHorizon(address: string): Promise<boolean> {
+  if (!address || !/^G[A-Z0-9]{55}$/.test(address.trim())) {
+    return false;
+  }
+  try {
+    const res = await fetch(`${STELLAR_CONFIG.horizonUrl}/accounts/${address.trim()}`);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
