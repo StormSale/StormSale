@@ -1302,9 +1302,36 @@ export async function executeSplitContractCall(
   callerAddress: string,
   campaignId: number,
   amount: number,
-  walletType: WalletType = "passkey",
-  decimals: number = 7,
+  walletType?: WalletType,
+  decimals?: number,
+): Promise<{ success: boolean; txHash: string }>;
+export async function executeSplitContractCall(
+  senderAddress: string,
+  recipients: string[],
+  bpsShares: number[],
+  totalAmountXlm: number,
+  walletType?: WalletType,
+): Promise<{ success: boolean; txHash: string }>;
+export async function executeSplitContractCall(
+  callerAddress: string,
+  campaignIdOrRecipients: number | string[],
+  amountOrBpsShares: number | number[],
+  walletTypeOrTotalAmount: WalletType | number = "passkey",
+  decimalsOrWalletType: number | WalletType = 7,
 ): Promise<{ success: boolean; txHash: string }> {
+  if (Array.isArray(campaignIdOrRecipients)) {
+    return executeBatchSplitContractCall(
+      callerAddress,
+      campaignIdOrRecipients,
+      amountOrBpsShares as number[],
+      walletTypeOrTotalAmount as number,
+      (typeof decimalsOrWalletType === "string" ? decimalsOrWalletType : "freighter") as WalletType,
+    );
+  }
+  const campaignId = campaignIdOrRecipients;
+  const amount = amountOrBpsShares as number;
+  const walletType = (typeof walletTypeOrTotalAmount === "string" ? walletTypeOrTotalAmount : "passkey") as WalletType;
+  const decimals = typeof decimalsOrWalletType === "number" ? decimalsOrWalletType : 7;
   if (walletType === "demo" || callerAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
@@ -1408,7 +1435,7 @@ export async function isPausedContractQuery(): Promise<boolean> {
 /**
  * Invokes `execute_split` on the Soroban contract to distribute funds across recipients.
  */
-export async function executeSplitContractCall(
+async function executeBatchSplitContractCall(
   senderAddress: string,
   recipients: string[],
   bpsShares: number[],
@@ -1605,33 +1632,6 @@ export async function revokeRoleContractCall(
   ];
   const result = await invokeSorobanMethod(adminAddress, "revoke_role", args, walletType);
   return { txHash: result.txHash };
-}
-
-/**
- * Queries whether the Soroban contract is currently paused (`is_paused`).
- */
-export async function isPausedContractQuery(): Promise<boolean> {
-  return rpcFallbackManager.executeWithFallback(async (server) => {
-    const contract = new Contract(STELLAR_CONFIG.contractId);
-    const dummyAccount = new Account(
-      "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
-      "0",
-    );
-
-    const tx = new TransactionBuilder(dummyAccount, {
-      fee: BASE_FEE,
-      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
-    })
-      .addOperation(contract.call("is_paused"))
-      .setTimeout(30)
-      .build();
-
-    const sim = await server.simulateTransaction(tx);
-    if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
-      return Boolean(scValToNative(sim.result.retval));
-    }
-    return false;
-  });
 }
 
 /**
