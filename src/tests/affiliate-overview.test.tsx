@@ -185,9 +185,15 @@ describe("AffiliateOverview", () => {
   });
 
   it("re-syncs backend conversions when a stormsale:conversion event fires", async () => {
-    const syncSpy = vi.spyOn(conversionAnalytics, "syncBackendConversions");
+    const wallet = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+    mocks.useWeb3.mockReturnValue({ userAddress: wallet });
+    const syncSpy = vi
+      .spyOn(conversionAnalytics, "syncBackendConversions")
+      .mockResolvedValue({ conversions: [], source: "backend", syncedAt: "" });
     render(<AffiliateOverview />);
     await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(1));
+    // #720: only the connected affiliate's conversions are requested.
+    expect(syncSpy).toHaveBeenCalledWith(undefined, { affiliate: wallet });
 
     window.dispatchEvent(new CustomEvent("stormsale:conversion"));
     await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(2));

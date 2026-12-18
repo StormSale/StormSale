@@ -31,9 +31,11 @@ import { getAffiliateProfile } from "../../lib/affiliateLeaderboard";
 import { VerifiedRevenueBadge } from "./VerifiedRevenueBadge";
 import { getAllCustomLinks } from "../../lib/customLinks";
 import {
+  buildConversionSeries,
   computeAggregateConversionAnalytics,
   syncBackendConversions,
 } from "../../lib/conversionAnalytics";
+import { ConversionTrendChart, type ConversionChartState } from "./ConversionTrendChart";
 import type { CustomerConversion } from "../../lib/cohortAnalysis";
 import {
   CLAIM_PAYOUT_EVENT,
@@ -365,13 +367,37 @@ export const AffiliateOverview: React.FC<AffiliateOverviewProps> = ({
 
   const profile = getAffiliateProfile(userAddress || "", userAddress);
   const [conversions, setConversions] = useState<CustomerConversion[]>([]);
+  // #720: the connected wallet's conversions from /api/conversions?affiliate=.
+  // A failed request is an error state, never zeros or fabricated bars.
+  const [conversionState, setConversionState] = useState<ConversionChartState>({
+    status: "loading",
+  });
+  const [conversionTick, setConversionTick] = useState(0);
+  const retryConversions = useCallback(() => setConversionTick((tick) => tick + 1), []);
 
   useEffect(() => {
     let active = true;
     const fetchConversions = () => {
-      void syncBackendConversions().then((res) => {
-        if (active) setConversions(res.conversions);
-      });
+      if (!userAddress || !/^G[A-Z2-7]{55}$/.test(userAddress.trim())) {
+        setConversions([]);
+        setConversionState({ status: "ready", series: buildConversionSeries([]) });
+        return;
+      }
+      setConversionState((prev) => (prev.status === "ready" ? prev : { status: "loading" }));
+      syncBackendConversions(undefined, { affiliate: userAddress })
+        .then((res) => {
+          if (!active) return;
+          setConversions(res.conversions);
+          setConversionState({ status: "ready", series: buildConversionSeries(res.conversions) });
+        })
+        .catch((err: unknown) => {
+          if (!active) return;
+          setConversions([]);
+          setConversionState({
+            status: "error",
+            message: err instanceof Error ? err.message : "Conversion service unavailable.",
+          });
+        });
     };
 
     fetchConversions();
@@ -381,7 +407,7 @@ export const AffiliateOverview: React.FC<AffiliateOverviewProps> = ({
       active = false;
       window.removeEventListener("stormsale:conversion", fetchConversions);
     };
-  }, []);
+  }, [userAddress, conversionTick]);
 
   const activeLinks = useMemo(() => getAllCustomLinks(), []);
   const analytics = useMemo(
@@ -391,9 +417,11 @@ export const AffiliateOverview: React.FC<AffiliateOverviewProps> = ({
 
   const displayCvr = analytics.totalClicks > 0 ? analytics.formattedOverallCvr : "0.0%";
   const displayCvrTrend =
-    analytics.totalClicks > 0
-      ? `${analytics.overallTrend.formattedDelta} vs baseline`
-      : "No clicks recorded yet";
+    analytics.totalClicks === 0
+      ? "No clicks recorded yet"
+      : analytics.hasBaseline
+        ? `${analytics.overallTrend.formattedDelta} vs baseline`
+        : `${analytics.totalSales} conversion${analytics.totalSales === 1 ? "" : "s"} from ${analytics.totalClicks} clicks`;
 
   const kpiChange = kpisLoading
     ? "Syncing live Testnet sales…"
@@ -530,6 +558,8 @@ export const AffiliateOverview: React.FC<AffiliateOverviewProps> = ({
           </Button>
         </div>
       )}
+
+      <ConversionTrendChart state={conversionState} onRetry={retryConversions} />
 
       <AffiliateLinkGenerator />
 

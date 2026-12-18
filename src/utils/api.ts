@@ -77,6 +77,33 @@ export const fetchConversions = async (campaignId?: string) => {
   }
 };
 
+/**
+ * Conversions credited to one affiliate wallet (#720):
+ * `GET ${API_URL}/conversions?affiliate=<G...>`.
+ *
+ * Unlike {@link fetchConversions}, failures throw: callers must tell "no
+ * conversions yet" (an empty array) apart from "the service is unavailable",
+ * and neither may be filled with fabricated numbers.
+ */
+export const fetchAffiliateConversions = async (
+  affiliate: string,
+  fetchFn: typeof fetch = fetch,
+) => {
+  const address = affiliate.trim();
+  if (!/^G[A-Z2-7]{55}$/.test(address)) {
+    throw new Error("A valid Stellar affiliate address is required.");
+  }
+  const res = await fetchFn(`${API_URL}/conversions?affiliate=${encodeURIComponent(address)}`);
+  if (!res.ok) {
+    throw new Error(`Conversion service request failed (HTTP ${res.status}).`);
+  }
+  const parsed = conversionsListResponseSchema.safeParse(await res.json());
+  if (!parsed.success) {
+    throw new Error("Conversion service returned an unexpected response.");
+  }
+  return parsed.data;
+};
+
 // ---------------------------------------------------------------------------
 // Backend Role Validation Middleware & Role-Specific API Endpoints (#110)
 // ---------------------------------------------------------------------------
