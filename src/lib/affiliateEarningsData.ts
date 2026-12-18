@@ -357,6 +357,7 @@ export function buildPayoutHistory(
  */
 export async function fetchAffiliateEarningsReport(
   walletAddress: string | null,
+  connectorType?: string | null,
 ): Promise<AffiliateEarningsReport> {
   const normalizedWallet = walletAddress?.trim() || "";
 
@@ -374,7 +375,7 @@ export async function fetchAffiliateEarningsReport(
   // 2. Query matured claims from Soroban escrow contract
   let maturedClaims: ClaimableCampaignItem[] = [];
   try {
-    maturedClaims = await fetchAffiliateMaturedClaims(normalizedWallet);
+    maturedClaims = await fetchAffiliateMaturedClaims(normalizedWallet, { connectorType });
   } catch (err) {
     console.warn("[AffiliateEarnings] fetchAffiliateMaturedClaims warning:", err);
   }

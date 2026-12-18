@@ -23,6 +23,8 @@ const WALLET = "GTAXCOMPLIANCE_TEST_WALLET_1234567890";
 const mockWeb3 = {
   userAddress: WALLET,
   isConnected: true,
+  // The demo claim fixtures are scoped to the mock connector (#721).
+  connectorType: "mock",
   claimPayoutOnChain: vi.fn().mockResolvedValue({ txHash: "0xsingle" }),
   batchClaimPayoutsOnChain: vi.fn().mockResolvedValue({
     txHash: "0xbatch",

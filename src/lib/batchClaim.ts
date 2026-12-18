@@ -26,6 +26,7 @@ import {
   buildSwapOperations,
 } from "./sorobanDex";
 import { isAffiliatePaused } from "./fraudRiskEngine";
+import { fetchLiveMaturedClaims, type LiveClaimDeps } from "./liveMaturedClaims";
 declare global {
   interface Window {
     __SIMULATE_LOW_GAS__?: boolean;
@@ -94,7 +95,11 @@ export interface ClaimableCampaignItem {
   claimableXlm: number;
   clearingPeriodDays: number;
   lastSaleDate: string;
-  status: "matured" | "clearing" | "claimed";
+  /**
+   * `pending_audit` and `in_clearing` come from live on-chain reads (#721);
+   * `clearing` is kept for the mock fixtures.
+   */
+  status: "matured" | "clearing" | "claimed" | "pending_audit" | "in_clearing";
   assetCode?: SupportedEscrowAssetCode;
 }
 
@@ -122,46 +127,63 @@ export interface BatchClaimReceipt {
   autoSwap?: AutoSwapReceipt;
 }
 
+export interface MaturedClaimsOptions {
+  /** The connected wallet's connector; fixtures are returned only for "mock". */
+  connectorType?: string | null;
+  /** Injectable on-chain reads, for tests. */
+  deps?: LiveClaimDeps;
+}
+
 /**
- * Mock/Query active campaigns where the affiliate has cleared matured commission payouts.
+ * The affiliate's sales and their claim status (#721).
+ *
+ * Live wallets: every indexed campaign's `get_sale(campaign_id, affiliate)`
+ * and `get_campaign(campaign_id)`, with status derived from on-chain fields
+ * (see {@link fetchLiveMaturedClaims}); failures throw. The demo fixtures are
+ * returned only for the `mock` connector.
  */
 export async function fetchAffiliateMaturedClaims(
-  _affiliateAddress: string,
+  affiliateAddress: string,
+  options: MaturedClaimsOptions = {},
 ): Promise<ClaimableCampaignItem[]> {
-  // In production, queries Soroban contract and Horizon ledger events for cleared sales
-  return [
-    {
-      campaignId: 101,
-      campaignName: "Apex Alpha Performance Tech",
-      advertiserAddress: "GA7QW5KXGPTR4N2K9J2M3N4P5Q6R7S8T9U0V1W2X3Y4Z5A6B7C8D",
-      maturedSalesCount: 4,
-      claimableXlm: 45.5,
-      clearingPeriodDays: 7,
-      lastSaleDate: "2026-10-01",
-      status: "matured",
-    },
-    {
-      campaignId: 204,
-      campaignName: "Nova Quantum Cloud Services",
-      advertiserAddress: "GB4RN8XJLP8M1K3V6P7Q8R9S0T1U2V3W4X5Y6Z7A8B9C0D1E2F3G",
-      maturedSalesCount: 7,
-      claimableXlm: 78.0,
-      clearingPeriodDays: 14,
-      lastSaleDate: "2026-09-28",
-      status: "matured",
-    },
-    {
-      campaignId: 309,
-      campaignName: "Stellar Horizon SaaS Hub",
-      advertiserAddress: "GC1M2N3P4Q5R6S7T8U9V0W1X2Y3Z4A5B6C7D8E9F0G1H2I3J4K5L",
-      maturedSalesCount: 3,
-      claimableXlm: 32.25,
-      clearingPeriodDays: 3,
-      lastSaleDate: "2026-10-08",
-      status: "matured",
-    },
-  ];
+  if (options.connectorType === "mock") return MOCK_MATURED_CLAIMS.map((c) => ({ ...c }));
+  const address = affiliateAddress?.trim() ?? "";
+  if (!/^G[A-Z2-7]{55}$/.test(address)) return [];
+  return fetchLiveMaturedClaims(address, options.deps);
 }
+
+const MOCK_MATURED_CLAIMS: ClaimableCampaignItem[] = [
+  {
+    campaignId: 101,
+    campaignName: "Apex Alpha Performance Tech",
+    advertiserAddress: "GA7QW5KXGPTR4N2K9J2M3N4P5Q6R7S8T9U0V1W2X3Y4Z5A6B7C8D",
+    maturedSalesCount: 4,
+    claimableXlm: 45.5,
+    clearingPeriodDays: 7,
+    lastSaleDate: "2026-10-01",
+    status: "matured",
+  },
+  {
+    campaignId: 204,
+    campaignName: "Nova Quantum Cloud Services",
+    advertiserAddress: "GB4RN8XJLP8M1K3V6P7Q8R9S0T1U2V3W4X5Y6Z7A8B9C0D1E2F3G",
+    maturedSalesCount: 7,
+    claimableXlm: 78.0,
+    clearingPeriodDays: 14,
+    lastSaleDate: "2026-09-28",
+    status: "matured",
+  },
+  {
+    campaignId: 309,
+    campaignName: "Stellar Horizon SaaS Hub",
+    advertiserAddress: "GC1M2N3P4Q5R6S7T8U9V0W1X2Y3Z4A5B6C7D8E9F0G1H2I3J4K5L",
+    maturedSalesCount: 3,
+    claimableXlm: 32.25,
+    clearingPeriodDays: 3,
+    lastSaleDate: "2026-10-08",
+    status: "matured",
+  },
+];
 
 /**
  * Minimum claimable balance per asset required to submit a claim (micro-payout guard).
@@ -252,7 +274,12 @@ export async function executeBatchCommissionClaim(
     if (amountIn <= 0n) {
       throw new Error("Nothing to auto-swap: claimed amount must be greater than zero.");
     }
-    swapQuote = quoteSwap(amountIn, autoSwap.tokenIn, autoSwap.targetToken, autoSwap.maxSlippageBps);
+    swapQuote = quoteSwap(
+      amountIn,
+      autoSwap.tokenIn,
+      autoSwap.targetToken,
+      autoSwap.maxSlippageBps,
+    );
   }
   const autoSwapReceipt = swapQuote ? toAutoSwapReceipt(swapQuote) : undefined;
 

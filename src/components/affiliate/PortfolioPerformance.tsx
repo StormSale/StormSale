@@ -59,6 +59,7 @@ export interface PortfolioPerformanceProps {
 export const PortfolioPerformance = ({ claims: claimsOverride, rates: ratesOverride }: PortfolioPerformanceProps) => {
   const web3 = useSafeWeb3();
   const userAddress = web3?.userAddress ?? "";
+  const connectorType = web3?.connectorType ?? null;
 
   const [claims, setClaims] = useState<PortfolioClaim[]>(
     () => claimsOverride ?? generateDemoPortfolioClaims(),
@@ -87,7 +88,7 @@ export const PortfolioPerformance = ({ claims: claimsOverride, rates: ratesOverr
 
       try {
         const [reportResult, oracleResult] = await Promise.allSettled([
-          fetchAffiliateEarningsReport(userAddress),
+          fetchAffiliateEarningsReport(userAddress, connectorType),
           fetchLiveOracleRates(forceRefresh),
         ]);
 
@@ -138,7 +139,7 @@ export const PortfolioPerformance = ({ claims: claimsOverride, rates: ratesOverr
         setRefreshing(false);
       }
     },
-    [claimsOverride, ratesOverride, userAddress],
+    [claimsOverride, ratesOverride, userAddress, connectorType],
   );
 
   useEffect(() => {

@@ -76,7 +76,17 @@ export interface ClaimPayoutsProps {
 }
 
 export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
-  const { userAddress, batchClaimPayoutsOnChain, claimPayoutOnChain, refreshBalances } = useWeb3();
+  const {
+    userAddress,
+    connectorType,
+    batchClaimPayoutsOnChain,
+    claimPayoutOnChain,
+    refreshBalances,
+  } = useWeb3();
+  // #721: live wallets read their sales from the contract; null = loaded.
+  const [claimsError, setClaimsError] = useState<string | null>(null);
+  const [claimsLoading, setClaimsLoading] = useState(false);
+  const [claimsReloadTick, setClaimsReloadTick] = useState(0);
   const { showNotification } = useNotification();
 
   // Affiliate tax compliance (Issue #457)
@@ -140,20 +150,36 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
   const isDailyCapReached = remainingDailyQuota <= 0;
 
   useEffect(() => {
+    let active = true;
     async function loadClaims() {
-      const data = await fetchAffiliateMaturedClaims(userAddress || "");
-      setCampaigns(data);
-      // Select all matured campaigns by default
-      const matured = data.filter((c) => c.status === "matured").map((c) => c.campaignId);
-      setSelectedIds(matured);
+      setClaimsLoading(true);
+      setClaimsError(null);
+      try {
+        const data = await fetchAffiliateMaturedClaims(userAddress || "", { connectorType });
+        if (!active) return;
+        setCampaigns(data);
+        // Select all matured campaigns by default
+        const matured = data.filter((c) => c.status === "matured").map((c) => c.campaignId);
+        setSelectedIds(matured);
+      } catch (err) {
+        if (!active) return;
+        setCampaigns([]);
+        setSelectedIds([]);
+        setClaimsError(err instanceof Error ? err.message : "Could not read your sales on-chain.");
+      } finally {
+        if (active) setClaimsLoading(false);
+      }
     }
     loadClaims();
-  }, [userAddress]);
+    return () => {
+      active = false;
+    };
+  }, [userAddress, connectorType, claimsReloadTick]);
 
   const selectedCampaigns = campaigns.filter((c) => selectedIds.includes(c.campaignId));
   const totalWithdrawableXlm = calculateTotalClaimableXlm(selectedCampaigns);
   const pendingBalanceXlm = campaigns
-    .filter((c) => c.status !== "claimed")
+    .filter((c) => c.status !== "claimed" && c.status !== "pending_audit")
     .reduce((acc, c) => acc + c.claimableXlm, 0);
   const isBatchBelowMin = isBelowMinClaimThreshold(totalWithdrawableXlm, "XLM");
   const maturedCount = campaigns.filter((c) => c.status === "matured").length;
@@ -789,6 +815,33 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
         </CardHeader>
 
         <CardContent className="p-0">
+          {claimsLoading && (
+            <p role="status" className="px-6 py-4 text-sm font-medium text-zinc-500">
+              Reading your sales from the escrow contract…
+            </p>
+          )}
+          {claimsError && (
+            <div
+              role="alert"
+              data-testid="claims-load-error"
+              className="mx-6 my-4 flex items-center justify-between gap-3 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 p-3 text-sm font-medium text-rose-700 dark:text-rose-300"
+            >
+              <span>Your on-chain sales could not be loaded: {claimsError}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setClaimsReloadTick((t) => t + 1)}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
+          {!claimsLoading && !claimsError && campaigns.length === 0 && connectorType !== "mock" && (
+            <p data-testid="claims-empty" className="px-6 py-4 text-sm font-medium text-zinc-500">
+              No sales have been logged for this wallet on-chain yet.
+            </p>
+          )}
           <div className="overflow-x-auto">
             <Table>
               <TableHeader>
@@ -817,6 +870,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                 {campaigns.map((camp) => {
                   const isMatured = camp.status === "matured";
                   const isClaimed = camp.status === "claimed";
+                  const isPendingAudit = camp.status === "pending_audit";
                   const isSelected = selectedIds.includes(camp.campaignId);
 
                   return (
@@ -885,7 +939,13 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                           ) : (
                             <Clock className="w-3 h-3 text-amber-500" />
                           )}
-                          {isClaimed ? "Claimed" : isMatured ? "Matured • Cleared" : "In Clearing"}
+                          {isClaimed
+                            ? "Claimed"
+                            : isMatured
+                              ? "Matured • Cleared"
+                              : isPendingAudit
+                                ? "Awaiting Auditor Approval"
+                                : "In Clearing"}
                         </span>
                       </TableCell>
 
