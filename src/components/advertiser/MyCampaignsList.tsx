@@ -158,9 +158,10 @@ export const MyCampaignsList = () => {
 
     const hydrateLiveCampaigns = async () => {
       if (isConnected && userAddress && indexerData?.campaigns && indexerData.campaigns.length > 0) {
-        const indexed = indexerData.campaigns.filter(
-          (c) => !c.advertiser || c.advertiser === userAddress,
-        );
+        const indexed = indexerData.campaigns.filter((c) => {
+          const adv = (c as unknown as { advertiser?: string }).advertiser;
+          return !adv || adv === userAddress;
+        });
         if (indexed.length === 0) {
           if (!cancelled) setCampaigns([]);
           return;
@@ -190,25 +191,28 @@ export const MyCampaignsList = () => {
                 ? `${Number(onChain.commission_rate) / 100}%`
                 : "10%";
 
+            const extra = remote as unknown as {
+              initialEscrowBalance?: number;
+              contractAddress?: string;
+            };
             return {
               id: remote.id,
               name: remote.name || `Campaign #${remote.id}`,
               status: isActive ? ("Active" as const) : ("Completed" as const),
-              budget: `${rawBudget.toLocaleString()} XLM`,
               escrowBalance: rawBudget,
-              escrowInitial: remote.initialEscrowBalance || rawBudget || 1,
+              escrowInitial: extra.initialEscrowBalance || rawBudget || 1,
               commission: commissionRate,
               totalSales: remote.totalSalesCount || 0,
               totalRevenue: remote.totalVolumeXlm ? `${remote.totalVolumeXlm} XLM` : "0 XLM",
-              contractAddress: remote.contractAddress || "",
+              contractAddress: extra.contractAddress || "",
               assetCode: "XLM",
               isRefunded: !isActive && rawBudget <= 0,
-            } satisfies Campaign;
+            };
           }),
         );
 
         if (!cancelled) {
-          setCampaigns(hydrated);
+          setCampaigns(hydrated as unknown as Campaign[]);
         }
         return;
       }

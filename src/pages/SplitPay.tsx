@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, Split } from "lucide-react";
-import { useWeb3 } from "../contexts/Web3Context";
+import { useWeb3 } from "../hooks/useWeb3";
 import {
   decodeSorobanContractError,
-  executeSplitContractCall,
+  executeMultiSplitContractCall,
   isPausedContractQuery,
 } from "../lib/stellar";
 
@@ -13,7 +13,7 @@ interface SplitRecipient {
 }
 
 export default function SplitPay() {
-  const { publicKey, walletType, isConnected } = useWeb3();
+  const { userAddress: publicKey, connectorType: walletType, isConnected } = useWeb3();
   const [isPaused, setIsPaused] = useState(false);
   const [checkingPause, setCheckingPause] = useState(true);
   const [totalAmount, setTotalAmount] = useState("100");
@@ -74,12 +74,12 @@ export default function SplitPay() {
 
     setIsSubmitting(true);
     try {
-      const res = await executeSplitContractCall(
+      const res = await executeMultiSplitContractCall(
         publicKey,
         addresses,
         bpsShares,
         amount,
-        walletType,
+        walletType ?? undefined,
       );
       setTxHash(res.txHash);
     } catch (err) {

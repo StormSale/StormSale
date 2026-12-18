@@ -298,6 +298,46 @@ export async function markBackupVerified(stellarAddress: string): Promise<void> 
 /**
  * Clears the encrypted passphrase vault and verification flags from storage.
  */
+export interface EncryptedVaultEnvelope {
+  v: 1;
+  iv: string;
+  ciphertext: string;
+}
+
+export const generateRecoveryPassphrase = generatePassphrase;
+
+export async function deriveEd25519SeedFromPassphrase(passphrase: string): Promise<Uint8Array> {
+  const kp = await deriveKeypairFromPassphrase(passphrase);
+  return new Uint8Array(kp.rawSecretKey());
+}
+
+export async function encryptVaultData(
+  plaintext: Uint8Array,
+  secret: Uint8Array,
+): Promise<EncryptedVaultEnvelope> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const keyMaterial = new Uint8Array(secret).slice(0, 32);
+  const key = await crypto.subtle.importKey("raw", keyMaterial, "AES-GCM", false, ["encrypt"]);
+  const cipherBuf = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new Uint8Array(plaintext));
+  return {
+    v: 1,
+    iv: btoa(String.fromCharCode(...iv)),
+    ciphertext: btoa(String.fromCharCode(...new Uint8Array(cipherBuf))),
+  };
+}
+
+export async function decryptVaultData(
+  envelope: EncryptedVaultEnvelope,
+  secret: Uint8Array,
+): Promise<Uint8Array> {
+  const iv = Uint8Array.from(atob(envelope.iv), (c) => c.charCodeAt(0));
+  const data = Uint8Array.from(atob(envelope.ciphertext), (c) => c.charCodeAt(0));
+  const keyMaterial = new Uint8Array(secret).slice(0, 32);
+  const key = await crypto.subtle.importKey("raw", keyMaterial, "AES-GCM", false, ["decrypt"]);
+  const plainBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, data);
+  return new Uint8Array(plainBuf);
+}
+
 export function clearPassphraseVault(stellarAddress?: string | null): void {
   if (typeof window === "undefined") return;
   try {

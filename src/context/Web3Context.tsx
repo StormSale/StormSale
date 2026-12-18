@@ -173,9 +173,14 @@ export function Web3Provider({
     async (amount: number, spender?: string, assetCode: SupportedEscrowAssetCode = "XLM") => {
       if (!userAddress) throw new Error("Wallet not connected");
       const isCryptographicSigner =
-        connectorType === "passkey" || connectorType === "passphrase";
+        connectorType === "passkey" ||
+        connectorType === "passphrase" ||
+        connectorType === "freighter" ||
+        connectorType === "albedo" ||
+        connectorType === "xbull" ||
+        connectorType === "ledger";
       if (!isCryptographicSigner) {
-        if (connectorType !== "demo") {
+        if (connectorType !== "demo" && connectorType !== "mock") {
           throw new Error(`Allowance approval is not supported for ${connectorType} mode.`);
         }
         setTokenAllowance(amount);
@@ -213,30 +218,7 @@ export function Web3Provider({
   ) => {
     try {
       let address = "";
-      if (type === "freighter") {
-        const isInstalled = await checkFreighterInstalled();
-        if (!isInstalled) {
-          throw new Error(
-            "Freighter extension is not installed. If you are on a mobile device, please select Albedo (Web Wallet) or Demo Account.",
-          );
-        }
-        address = await connectFreighterWallet();
-        const currentNet = await getCurrentNetwork();
-        setNetwork(currentNet);
-      } else if (type === "albedo") {
-        address = await connectAlbedoWallet();
-        setNetwork(STELLAR_CONFIG.network);
-      } else if (type === "xbull") {
-        address = await connectXbullWallet();
-        setNetwork(STELLAR_CONFIG.network);
-      } else if (type === "ledger") {
-        const { connectLedgerDevice, DEFAULT_STELLAR_BIP_PATH } =
-          await import("../lib/ledgerBridge");
-        const path = derivationPath || ledgerBipPath || DEFAULT_STELLAR_BIP_PATH;
-        const info = await connectLedgerDevice(path);
-        address = info.address;
-        setNetwork(STELLAR_CONFIG.network);
-      } else if (type === "passkey") {
+      if (type === "passkey") {
         const {
           authenticateWithPasskey,
           bindPasskeyToAddress,
@@ -258,7 +240,7 @@ export function Web3Provider({
             const passphrase = generatePassphrase();
             const keypair = await deriveKeypairFromPassphrase(passphrase);
             address = keypair.publicKey();
-            const userName = customAddress || "StormSale User";
+            const userName = customAddressOrPassphrase || "StormSale User";
             await bindPasskeyToAddress(address, userName, "Primary Device Passkey");
             await savePassphraseToVault(passphrase, address, false);
           } else {
@@ -268,17 +250,12 @@ export function Web3Provider({
         }
         setNetwork(STELLAR_CONFIG.network);
       } else if (type === "passphrase") {
-        const { unlockPassphraseSession, loadPassphraseVaultRecord } =
-          await import("../lib/passphraseVault");
+        const { deriveKeypairFromPassphrase } = await import("../lib/passphraseVault");
         if (customAddressOrPassphrase && customAddressOrPassphrase.trim().length > 0) {
-          const unlocked = await unlockPassphraseSession(customAddressOrPassphrase);
-          address = unlocked.stellarAddress;
+          const kp = await deriveKeypairFromPassphrase(customAddressOrPassphrase);
+          address = kp.publicKey();
         } else {
-          const existing = loadPassphraseVaultRecord();
-          if (!existing) {
-            throw new Error("Please enter your 12-word recovery passphrase to unlock.");
-          }
-          address = existing.stellarAddress;
+          throw new Error("Please enter your 12-word recovery passphrase to unlock.");
         }
         setNetwork(STELLAR_CONFIG.network);
       } else {
@@ -336,7 +313,6 @@ export function Web3Provider({
     txQueueState.clearQueueState();
     setSep10Session(null);
     clearSep10Session();
-    void import("../lib/passphraseVault").then((m) => m.clearActivePassphraseSession());
     void purgeOnLogout();
   };
 

@@ -56,9 +56,7 @@ export const SplitReceiptView = lazy(() =>
     default: m.SplitReceiptView,
   })),
 );
-export const SplitPay = lazy(() =>
-  import("./pages/SplitPay").then((m) => ({ default: m.SplitPay })),
-);
+export const SplitPay = lazy(() => import("./pages/SplitPay"));
 
 export function IndigoBootLoader({
   isExiting = false,

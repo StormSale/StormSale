@@ -21,7 +21,14 @@ import { isAffiliatePaused } from "./fraudRiskEngine";
 import type { TwoTierCommissionSplit } from "../types/referral";
 
 export type AuthMode = "passkey" | "passphrase" | "demo";
-export type WalletType = AuthMode;
+export type WalletType =
+  | AuthMode
+  | "freighter"
+  | "albedo"
+  | "xbull"
+  | "ledger"
+  | "mock"
+  | "readonly";
 
 export interface StellarAccountInfo {
   address: string;
@@ -45,10 +52,6 @@ export async function signWalletTransaction(
   if (walletType === "passkey") {
     const { signXdrWithPasskey } = await import("./passkeySigner");
     return await signXdrWithPasskey(preparedXdr, STELLAR_CONFIG.networkPassphrase);
-  }
-  if (walletType === "passphrase") {
-    const { signXdrWithPassphrase } = await import("./passphraseVault");
-    return await signXdrWithPassphrase(preparedXdr, STELLAR_CONFIG.networkPassphrase);
   }
   // Demo sandbox fallback
   return preparedXdr;
@@ -1408,7 +1411,7 @@ export async function isPausedContractQuery(): Promise<boolean> {
 /**
  * Invokes `execute_split` on the Soroban contract to distribute funds across recipients.
  */
-export async function executeSplitContractCall(
+export async function executeMultiSplitContractCall(
   senderAddress: string,
   recipients: string[],
   bpsShares: number[],
@@ -1418,11 +1421,8 @@ export async function executeSplitContractCall(
   const totalStroops = BigInt(Math.round(totalAmountXlm * 1e7));
   const args: xdr.ScVal[] = [
     new Address(senderAddress).toScVal(),
-    nativeToScVal(
-      recipients.map((addr) => new Address(addr)),
-      { type: "vec" },
-    ),
-    nativeToScVal(bpsShares, { type: "vec" }),
+    xdr.ScVal.scvVec(recipients.map((addr) => new Address(addr).toScVal())),
+    xdr.ScVal.scvVec(bpsShares.map((bps) => nativeToScVal(bps, { type: "u32" }))),
     nativeToScVal(totalStroops, { type: "i128" }),
   ];
 

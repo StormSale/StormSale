@@ -146,9 +146,7 @@ export async function saveEncryptedPasskeyVault(
     const wrappingSecret = prfSecret ?? getOrCreateDeviceWrappingSecret();
     const plaintext = new TextEncoder().encode(JSON.stringify(records));
     try {
-      const envelope = await encryptVaultData(plaintext, wrappingSecret, {
-        kdf: prfSecret ? "WEBAUTHN-PRF" : "PBKDF2-SHA256",
-      });
+      const envelope = await encryptVaultData(plaintext, wrappingSecret);
       window.localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(envelope));
     } finally {
       zeroizeBytes(plaintext);
@@ -550,12 +548,12 @@ export async function signXdrWithPasskey(
       rawSeed = deriveLegacyRawSeedFromPasskey(record.publicKeySpki);
     }
 
-    const keypair = Keypair.fromRawEd25519Seed(Buffer.from(rawSeed));
+    const keypair = Keypair.fromRawEd25519Seed(Buffer.from(rawSeed!));
     tx.sign(keypair);
     return tx.toXDR();
   } finally {
-    zeroizeBytes(rawSeed);
-    zeroizeBytes(wrappingSecret);
+    if (rawSeed) zeroizeBytes(rawSeed);
+    if (wrappingSecret) zeroizeBytes(wrappingSecret);
   }
 }
 

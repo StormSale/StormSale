@@ -58,8 +58,13 @@ interface UseSorobanOperationsParams {
 
 const isCryptographicSigner = (
   connector: WalletType | null,
-): connector is "passkey" | "passphrase" =>
-  connector === "passkey" || connector === "passphrase";
+): connector is "passkey" | "passphrase" | "freighter" | "albedo" | "xbull" | "ledger" =>
+  connector === "passkey" ||
+  connector === "passphrase" ||
+  connector === "freighter" ||
+  connector === "albedo" ||
+  connector === "xbull" ||
+  connector === "ledger";
 
 export function useSorobanOperations({
   userAddress,
@@ -451,8 +456,8 @@ export function useSorobanOperations({
           return res;
         }
 
-        if (connectorType !== "demo") {
-          throw new Error(`Escrow top-up is not supported for ${connectorType} mode.`);
+        if (connectorType !== "demo" && connectorType !== "mock") {
+          throw new Error(`Escrow top-up is not supported for ${connectorType} wallets.`);
         }
         const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
         if (typeof window !== "undefined" && window.localStorage) {
