@@ -123,7 +123,7 @@ export const TelegramCampaignBrowser = () => {
   const { isWatched, toggleCampaign } = useCampaignWatchlist(userAddress);
 
   const [campaigns, setCampaigns] = useState<AffiliateCampaignItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedAsset, setSelectedAsset] = useState<string>("ALL");
   const [minCommission, setMinCommission] = useState<number>(0);

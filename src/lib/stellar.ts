@@ -21,7 +21,7 @@ import { isAffiliatePaused } from "./fraudRiskEngine";
 import type { TwoTierCommissionSplit } from "../types/referral";
 
 export type AuthMode = "passkey" | "passphrase" | "demo";
-export type WalletType = AuthMode;
+export type WalletType = AuthMode | "freighter" | "albedo" | "xbull" | "ledger" | "mock" | "readonly";
 
 export interface StellarAccountInfo {
   address: string;
@@ -1403,34 +1403,6 @@ export async function isPausedContractQuery(): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-/**
- * Invokes `execute_split` on the Soroban contract to distribute funds across recipients.
- */
-export async function executeSplitContractCall(
-  senderAddress: string,
-  recipients: string[],
-  bpsShares: number[],
-  totalAmountXlm: number,
-  walletType: WalletType = "freighter",
-): Promise<{ success: boolean; txHash: string }> {
-  const totalStroops = BigInt(Math.round(totalAmountXlm * 1e7));
-  const args: xdr.ScVal[] = [
-    new Address(senderAddress).toScVal(),
-    nativeToScVal(
-      recipients.map((addr) => new Address(addr)),
-      { type: "vec" },
-    ),
-    nativeToScVal(bpsShares, { type: "vec" }),
-    nativeToScVal(totalStroops, { type: "i128" }),
-  ];
-
-  const result = await invokeSorobanMethod(senderAddress, "execute_split", args, walletType);
-  return {
-    success: true,
-    txHash: result.txHash,
-  };
 }
 
 /**

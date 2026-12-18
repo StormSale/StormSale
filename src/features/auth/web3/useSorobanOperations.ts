@@ -210,7 +210,13 @@ export function useSorobanOperations({
           `[Soroban] Logging sale for Campaign #${campaignId}: Affiliate=${affiliateAddress}, Amount=${amountXlm} XLM`,
         );
 
-        if (!isWalletExtensionConnector(connectorType) && !isCryptographicSigner(connectorType)) {
+        if (
+          !isCryptographicSigner(connectorType) &&
+          connectorType !== "freighter" &&
+          connectorType !== "albedo" &&
+          connectorType !== "xbull" &&
+          connectorType !== "ledger"
+        ) {
           // #713: never fabricate a sale confirmation. log_sale requires a
           // real Stellar wallet that can sign the Soroban invocation.
           throw new Error(
@@ -223,7 +229,7 @@ export function useSorobanOperations({
           campaignId,
           affiliateAddress,
           amountXlm,
-          connectorType,
+          connectorType ?? undefined,
           recruiterAddress,
           commissionRatePercent,
         );

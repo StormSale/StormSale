@@ -116,6 +116,10 @@ export interface Web3ContextType {
   ) => Promise<{ success: boolean; txHash?: string }>;
 
   registerPasskeyAccount: (userName?: string) => Promise<PasskeyCredentialRecord>;
+  isWalletModalOpen: boolean;
+  openWalletModal: () => void;
+  closeWalletModal: () => void;
+  publicKey?: string | null;
 
   // Token Allowance & Escrow Operations
   tokenAllowance: number;
