@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useProtocolPaused } from "../shared/MaintenanceBanner";
 import { Button } from "../ui/button";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { decodeSorobanContractError } from "../../lib/stellar";
@@ -87,6 +88,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
   const [claimsError, setClaimsError] = useState<string | null>(null);
   const [claimsLoading, setClaimsLoading] = useState(false);
   const [claimsReloadTick, setClaimsReloadTick] = useState(0);
+  const protocolPaused = useProtocolPaused();
   const { showNotification } = useNotification();
 
   // Affiliate tax compliance (Issue #457)
@@ -576,7 +578,11 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
               loading={isBatchClaiming}
               cooldown
               disabled={
-                isBatchClaiming || selectedCampaigns.length === 0 || isFrozen || isBatchBelowMin
+                isBatchClaiming ||
+                selectedCampaigns.length === 0 ||
+                isFrozen ||
+                isBatchBelowMin ||
+                protocolPaused
               }
               className={`w-full rounded-2xl text-white font-extrabold text-sm h-13 px-6 transition-transform border-0 ${
                 isFrozen
@@ -971,7 +977,8 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                               isBelowMinClaimThreshold(camp.claimableXlm, camp.assetCode) ||
                               claimingId === camp.campaignId ||
                               isBatchClaiming ||
-                              isFrozen
+                              isFrozen ||
+                              protocolPaused
                             }
                             onClick={() => handleSingleClaim(camp.campaignId)}
                             className={`rounded-xl text-xs font-semibold h-8 px-3 transition-colors ${

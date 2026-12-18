@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useProtocolPaused } from "../shared/MaintenanceBanner";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { InputGroup, InputField } from "../../components/ui/input-group";
@@ -25,6 +26,7 @@ export const GrantAccessForm = () => {
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const { getCampaignContract } = useWeb3();
+  const protocolPaused = useProtocolPaused();
   const { showNotification } = useNotification();
 
   const clearError = (field: string) => setErrors((prev) => ({ ...prev, [field]: "" }));
@@ -213,6 +215,7 @@ export const GrantAccessForm = () => {
                 type="submit"
                 loading={isLoading}
                 cooldown
+                disabled={protocolPaused}
                 className="w-full h-14 bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white text-lg font-bold shadow-lg rounded-xl transition-all"
               >
                 {isLoading ? (

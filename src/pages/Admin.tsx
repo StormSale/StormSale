@@ -24,13 +24,28 @@ import {
   type ContractPauseState,
   type EmergencyAuditLog,
 } from "../lib/emergencyPause";
+import { setPausedContractCall, type WalletType } from "../lib/stellar";
+import { RoleManagementPanel } from "../components/admin/RoleManagementPanel";
+import { AdminTransferPanel } from "../components/admin/AdminTransferPanel";
 
 interface AdminProps {
   onBack?: () => void;
 }
 
 export const Admin: React.FC<AdminProps> = ({ onBack }) => {
-  const { userAddress, userRole, isConnected, updateUserRole } = useWeb3();
+  const {
+    userAddress,
+    userRole,
+    isConnected,
+    updateUserRole,
+    connectorType,
+    protocolPaused,
+    protocolPauseError,
+    refreshProtocolPaused,
+  } = useWeb3();
+  // Live wallets drive the contract's global flag with `set_paused` (#724).
+  const isLiveWallet = Boolean(userAddress && connectorType && connectorType !== "mock");
+  const [actionError, setActionError] = useState<string | null>(null);
   const [pauseState, setPauseState] = useState<ContractPauseState>(getEmergencyPauseState);
   const [auditLogs, setAuditLogs] = useState<EmergencyAuditLog[]>(getEmergencyAuditLogs);
 
@@ -55,6 +70,7 @@ export const Admin: React.FC<AdminProps> = ({ onBack }) => {
   }, []);
 
   const isAdmin = isConnected && userRole?.toUpperCase() === "ADMIN";
+  const isGlobalPaused = isLiveWallet ? Boolean(protocolPaused) : pauseState.isGlobalPaused;
 
   // Admin-only role visibility check:
   if (!isAdmin) {
@@ -116,6 +132,7 @@ export const Admin: React.FC<AdminProps> = ({ onBack }) => {
         ? "Emergency security pause triggered by platform administrator"
         : "Operational audit completed; normal operations resumed",
     );
+    setActionError(null);
     setShowConfirmModal(true);
   };
 
@@ -125,14 +142,24 @@ export const Admin: React.FC<AdminProps> = ({ onBack }) => {
     }
 
     setIsProcessing(true);
+    setActionError(null);
     try {
       const adminAddr = userAddress || "GAADMIN...ACTIVE";
-      if (confirmTarget === "GLOBAL") {
+      if (confirmTarget === "GLOBAL" && isLiveWallet && userAddress) {
+        await setPausedContractCall(
+          userAddress,
+          confirmAction === "PAUSE",
+          connectorType as WalletType,
+        );
+        await refreshProtocolPaused?.();
+      } else if (confirmTarget === "GLOBAL") {
         setGlobalEmergencyPause(confirmAction === "PAUSE", adminAddr, reasonInput);
       } else {
         setContractPause(confirmTarget, confirmAction === "PAUSE", adminAddr, reasonInput);
       }
       setShowConfirmModal(false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setIsProcessing(false);
     }
@@ -210,7 +237,7 @@ export const Admin: React.FC<AdminProps> = ({ onBack }) => {
 
       <main className="container mx-auto px-4 py-8 max-w-6xl space-y-8">
         {/* Prominent Emergency Status Alert Banner */}
-        {pauseState.isGlobalPaused ? (
+        {isGlobalPaused ? (
           <div
             role="alert"
             className="p-6 rounded-2xl bg-gradient-to-r from-rose-950/80 via-red-900/40 to-slate-950 border-2 border-rose-600 shadow-2xl shadow-rose-950/50 space-y-3 animate-pulse"
@@ -288,6 +315,26 @@ export const Admin: React.FC<AdminProps> = ({ onBack }) => {
           </div>
         )}
 
+        {isLiveWallet && protocolPauseError && (
+          <p data-testid="pause-read-error" className="text-xs text-amber-400">
+            Could not read <code>is_paused()</code>: {protocolPauseError}
+          </p>
+        )}
+
+        {/* On-chain role management (#723) and admin rotation (#725) */}
+        {userAddress && (
+          <div className="grid gap-6 md:grid-cols-2">
+            <RoleManagementPanel
+              admin={userAddress}
+              walletType={(connectorType as WalletType) || "freighter"}
+            />
+            <AdminTransferPanel
+              admin={userAddress}
+              walletType={(connectorType as WalletType) || "freighter"}
+            />
+          </div>
+        )}
+
         {/* Granular Contract Controls */}
         <div className="space-y-4">
           <div className="flex items-center justify-between">
@@ -304,8 +351,7 @@ export const Admin: React.FC<AdminProps> = ({ onBack }) => {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {contractsList.map((contract) => {
-              const isPaused =
-                pauseState.isGlobalPaused || Boolean(pauseState.pausedContracts[contract.key]);
+              const isPaused = isGlobalPaused || Boolean(pauseState.pausedContracts[contract.key]);
               return (
                 <Card
                   key={contract.key}
@@ -341,7 +387,7 @@ export const Admin: React.FC<AdminProps> = ({ onBack }) => {
                         <Button
                           variant="outline"
                           size="sm"
-                          disabled={pauseState.isGlobalPaused}
+                          disabled={isGlobalPaused}
                           onClick={() => handleOpenConfirm(contract.key, "RESUME")}
                           className="h-8 text-xs font-bold border-emerald-500/40 text-emerald-400 hover:bg-emerald-950/40"
                         >
@@ -492,6 +538,16 @@ export const Admin: React.FC<AdminProps> = ({ onBack }) => {
                 </div>
               )}
             </div>
+
+            {actionError && (
+              <p
+                role="alert"
+                data-testid="admin-action-error"
+                className="text-xs font-medium text-rose-400"
+              >
+                {actionError}
+              </p>
+            )}
 
             <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-800">
               <Button

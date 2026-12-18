@@ -1,4 +1,5 @@
 import { Sidebar } from "../components/shared/Sidebar";
+import { MaintenanceBanner } from "../components/shared/MaintenanceBanner";
 import { ThemeToggle } from "../components/shared/ThemeToggle";
 import { JoinCampaignButton } from "../components/affiliate/JoinCampaignButton";
 import { SalesList } from "../components/affiliate/SalesList";
@@ -215,6 +216,7 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.2 }}
           >
+            <MaintenanceBanner />
             {renderContent()}
           </motion.div>
         </div>

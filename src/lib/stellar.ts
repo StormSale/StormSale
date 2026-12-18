@@ -1661,3 +1661,192 @@ export async function isOperatorContractQuery(
     return false;
   }
 }
+
+// ─── Admin entrypoints (#723, #724, #725) ───────────────────────────────────
+
+/** Roles of the escrow contract's `RoleType` enum, in declaration order. */
+export const CONTRACT_ROLES = ["Admin", "Advertiser", "Affiliate", "Auditor"] as const;
+export type ContractRole = (typeof CONTRACT_ROLES)[number];
+
+/**
+ * Turns a failed admin call into a readable message (#723–#725). Contract
+ * error codes go through {@link decodeSorobanContractError}, plus the #16
+ * self-revocation guard #723 specifies; a call to an entrypoint the deployed
+ * contract does not have says so.
+ */
+export function decodeAdminContractError(err: unknown, method?: string): string {
+  const text = err instanceof Error ? err.message : String(err);
+  if (/Error\(Contract,\s*#16\)/.test(text)) return "An admin cannot revoke their own role (#16).";
+  if (/non-?existent contract function|MissingValue|function not found/i.test(text)) {
+    return `The deployed escrow contract does not expose \`${method ?? "this entrypoint"}\` yet.`;
+  }
+  return decodeSorobanContractError(text);
+}
+
+/** `RoleType` is a unit enum: on the wire it is `Vec[Symbol(<variant>)]`. */
+export function roleToScVal(role: ContractRole): xdr.ScVal {
+  return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(role)]);
+}
+
+/** Reads a `RoleType` back from `scValToNative` (`["Advertiser"]`). */
+export function parseContractRole(value: unknown): ContractRole | null {
+  const tag = Array.isArray(value) ? value[0] : value;
+  return CONTRACT_ROLES.find((r) => r === tag) ?? null;
+}
+
+export interface AdminContractDeps {
+  invoke: typeof invokeSorobanMethod;
+  /** Read-only simulation returning the decoded return value. */
+  simulate: (method: string, args: xdr.ScVal[]) => Promise<unknown>;
+}
+
+const READ_ONLY_SOURCE = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+
+async function simulateContractRead(method: string, args: xdr.ScVal[]): Promise<unknown> {
+  // Without a deployed contract there is nothing to read; don't let the
+  // failed lookup register as an RPC outage.
+  if (!StrKey.isValidContract(STELLAR_CONFIG.contractId)) {
+    throw new Error(`No escrow contract is configured, so ${method} cannot be read.`);
+  }
+  return rpcFallbackManager.executeWithFallback(async (server) => {
+    const tx = new TransactionBuilder(new Account(READ_ONLY_SOURCE, "0"), {
+      fee: BASE_FEE,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+      .addOperation(new Contract(STELLAR_CONFIG.contractId).call(method, ...args))
+      .setTimeout(30)
+      .build();
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationSuccess(sim) && sim.result) return scValToNative(sim.result.retval);
+    throw new Error(
+      rpc.Api.isSimulationError(sim) ? sim.error : `${method} simulation returned no result.`,
+    );
+  });
+}
+
+const defaultAdminDeps = (): AdminContractDeps => ({
+  invoke: invokeSorobanMethod,
+  simulate: simulateContractRead,
+});
+
+async function adminInvoke(
+  caller: string,
+  method: string,
+  args: xdr.ScVal[],
+  walletType: WalletType,
+  deps: Partial<AdminContractDeps>,
+): Promise<SorobanInvokeResult> {
+  const { invoke } = { ...defaultAdminDeps(), ...deps };
+  try {
+    return await invoke(caller, method, args, walletType);
+  } catch (err) {
+    throw new Error(decodeAdminContractError(err, method), { cause: err });
+  }
+}
+
+/** `grant_role(admin, target, role)`. */
+export function grantRoleContractCall(
+  admin: string,
+  target: string,
+  role: ContractRole,
+  walletType: WalletType = "freighter",
+  deps: Partial<AdminContractDeps> = {},
+): Promise<SorobanInvokeResult> {
+  return adminInvoke(
+    admin,
+    "grant_role",
+    [new Address(admin).toScVal(), new Address(target).toScVal(), roleToScVal(role)],
+    walletType,
+    deps,
+  );
+}
+
+/** `revoke_role(admin, target)`; the contract refuses self-revocation with #16. */
+export function revokeRoleContractCall(
+  admin: string,
+  target: string,
+  walletType: WalletType = "freighter",
+  deps: Partial<AdminContractDeps> = {},
+): Promise<SorobanInvokeResult> {
+  return adminInvoke(
+    admin,
+    "revoke_role",
+    [new Address(admin).toScVal(), new Address(target).toScVal()],
+    walletType,
+    deps,
+  );
+}
+
+/** `get_role(address)`; null when the address holds no explicit role. */
+export async function getRoleContractQuery(
+  address: string,
+  deps: Partial<AdminContractDeps> = {},
+): Promise<ContractRole | null> {
+  const { simulate } = { ...defaultAdminDeps(), ...deps };
+  try {
+    return parseContractRole(await simulate("get_role", [new Address(address).toScVal()]));
+  } catch (err) {
+    throw new Error(decodeAdminContractError(err, "get_role"), { cause: err });
+  }
+}
+
+/** `set_paused(admin, paused)`. */
+export function setPausedContractCall(
+  admin: string,
+  paused: boolean,
+  walletType: WalletType = "freighter",
+  deps: Partial<AdminContractDeps> = {},
+): Promise<SorobanInvokeResult> {
+  return adminInvoke(
+    admin,
+    "set_paused",
+    [new Address(admin).toScVal(), xdr.ScVal.scvBool(paused)],
+    walletType,
+    deps,
+  );
+}
+
+/**
+ * `is_paused()`, throwing when it cannot be read. {@link isPausedContractQuery}
+ * keeps its fail-open `false` for Split Pay; the shared pause flag (#724)
+ * uses this one so a failed read is reported.
+ */
+export async function readIsPausedContract(
+  deps: Partial<AdminContractDeps> = {},
+): Promise<boolean> {
+  const { simulate } = { ...defaultAdminDeps(), ...deps };
+  try {
+    return (await simulate("is_paused", [])) === true;
+  } catch (err) {
+    throw new Error(decodeAdminContractError(err, "is_paused"), { cause: err });
+  }
+}
+
+/** `transfer_admin(current_admin, new_admin)`. */
+export function transferAdminContractCall(
+  currentAdmin: string,
+  newAdmin: string,
+  walletType: WalletType = "freighter",
+  deps: Partial<AdminContractDeps> = {},
+): Promise<SorobanInvokeResult> {
+  return adminInvoke(
+    currentAdmin,
+    "transfer_admin",
+    [new Address(currentAdmin).toScVal(), new Address(newAdmin).toScVal()],
+    walletType,
+    deps,
+  );
+}
+
+/** True when the account exists on Horizon (i.e. it has been funded). */
+export async function isAccountFundedOnHorizon(
+  address: string,
+  fetchFn: typeof fetch = (...args) => fetch(...args),
+): Promise<boolean> {
+  const res = await fetchFn(
+    `${STELLAR_CONFIG.horizonUrl.replace(/\/$/, "")}/accounts/${encodeURIComponent(address)}`,
+  );
+  if (res.status === 404) return false;
+  if (!res.ok) throw new Error(`Horizon account lookup failed (HTTP ${res.status}).`);
+  return true;
+}

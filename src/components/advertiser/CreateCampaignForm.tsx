@@ -43,6 +43,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { setCampaignVisibility } from "../../lib/campaignAccess";
+import { useProtocolPaused } from "../shared/MaintenanceBanner";
 import { SUPPORTED_ESCROW_ASSETS } from "../../config/stellar";
 import type { SupportedEscrowAssetCode } from "../../config/stellar";
 import { LandingVariantConfig } from "./LandingVariantConfig";
@@ -130,6 +131,7 @@ export const CreateCampaignForm = () => {
   } = useWeb3();
   const { showNotification } = useNotification();
   const { hasCapability, currentRole } = useOrganization();
+  const protocolPaused = useProtocolPaused();
   const canCreateCampaign = hasCapability("campaign:create");
 
   // Numeric calculations
@@ -1298,7 +1300,9 @@ export const CreateCampaignForm = () => {
                       type="submit"
                       loading={isExecuting}
                       cooldown
-                      disabled={isExecuting || !canCreateCampaign || isReserveBlocked}
+                      disabled={
+                        isExecuting || !canCreateCampaign || isReserveBlocked || protocolPaused
+                      }
                       title={
                         exceedsSpendable
                           ? `Budget exceeds your spendable balance of ${formatXlm(spendableXlm)} XLM`
@@ -1353,7 +1357,9 @@ export const CreateCampaignForm = () => {
                     type="submit"
                     loading={isExecuting}
                     cooldown
-                    disabled={isExecuting || !canCreateCampaign || isReserveBlocked}
+                    disabled={
+                      isExecuting || !canCreateCampaign || isReserveBlocked || protocolPaused
+                    }
                     title={
                       exceedsSpendable
                         ? `Budget exceeds your spendable balance of ${formatXlm(spendableXlm)} XLM`

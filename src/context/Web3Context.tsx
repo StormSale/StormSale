@@ -32,6 +32,7 @@ import { useMultiSigState } from "../features/auth/web3/useMultiSigState";
 import { useOptimisticTxQueue } from "../features/auth/web3/useOptimisticTxQueue";
 import { useEvmProvider } from "../features/auth/web3/useEvmProvider";
 import { useSorobanOperations } from "../features/auth/web3/useSorobanOperations";
+import { useProtocolPauseState } from "../features/auth/web3/useProtocolPauseState";
 
 export type { OptimisticAction, Web3ContextType };
 
@@ -371,9 +372,12 @@ export function Web3Provider({
     executeWithOptimismAndQueue: txQueueState.executeWithOptimismAndQueue,
   });
 
+  const protocolPauseState = useProtocolPauseState(connectorType);
+
   return (
     <Web3Context.Provider
       value={{
+        ...protocolPauseState,
         userAddress,
         userRole,
         isConnected,
