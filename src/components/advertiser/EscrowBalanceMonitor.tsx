@@ -18,6 +18,7 @@ import {
 import { CONTRACT_ADDRESSES } from "../../config/contracts";
 import { STELLAR_CONFIG } from "../../config/stellar";
 import { formatStellarAddress } from "../../lib/stellar";
+import { CampaignEscrowBudgets } from "./CampaignEscrowBudgets";
 
 interface EscrowBalanceMonitorProps {
   contractAddress?: string;
@@ -274,6 +275,9 @@ export const EscrowBalanceMonitor: React.FC<EscrowBalanceMonitorProps> = ({
             );
           })}
         </div>
+
+        {/* #700: live per-campaign escrow budgets with low-balance warnings */}
+        <CampaignEscrowBudgets pollingIntervalMs={pollingIntervalMs} />
 
         {/* Footer info: last sync timestamp and network details */}
         <div className="mt-6 pt-4 border-t border-slate-100 dark:border-zinc-800/60 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">

@@ -292,6 +292,7 @@ export async function topUpCampaignEscrowContractCall(
 
   const result = await stellarOperations.invokeSorobanMethod(
     advertiserAddress,
+    // Contract entrypoint: top_up_budget(advertiser, campaign_id: u32, amount: i128).
     "top_up_budget",
     args,
     walletType,
