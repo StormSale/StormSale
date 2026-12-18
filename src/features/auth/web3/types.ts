@@ -74,7 +74,8 @@ export interface Web3ContextType {
     assetCode?: SupportedEscrowAssetCode,
   ) => Promise<{
     success: boolean;
-    campaignId: number;
+    /** Null when the contract result could not be read (see createCampaignContractCall). */
+    campaignId: number | null;
     txHash?: string;
     asset?: SupportedEscrowAssetCode;
   }>;

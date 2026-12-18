@@ -28,14 +28,16 @@ import { LiveDisputeQueue } from "../components/advertiser/LiveDisputeQueue";
 import { useSafeWeb3 } from "../hooks/useWeb3";
 import { EmptyState } from "../components/shared/EmptyState";
 import {
-  ArrowRight,
+  AdvertiserEventLedger,
+  AdvertiserKpiCards,
+} from "../components/advertiser/AdvertiserLiveKpis";
+import { useAdvertiserKpis } from "../hooks/useAdvertiserLive";
+import {
   Plus,
   BarChart3,
   Shield,
   Users,
   Eye,
-  TrendingUp,
-  Megaphone,
   Radio,
   Palette,
   FileSearch,
@@ -205,6 +207,7 @@ const AdvertiserOverview: React.FC<AdvertiserOverviewProps> = ({ onTabChange }) 
       : null;
   const [disputes, setDisputes] = useState<DisputeTicket[]>(() => getDisputes());
   const [showSystemHealth, setShowSystemHealth] = useState(false);
+  const kpiState = useAdvertiserKpis(web3?.userAddress);
 
   const loadDisputes = () => {
     setDisputes(getDisputes());
@@ -408,167 +411,16 @@ const AdvertiserOverview: React.FC<AdvertiserOverviewProps> = ({ onTabChange }) 
         )}
       </div>
 
-      {/* Bento Grid Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-        {/* Main Performance Card */}
-        <Card className="md:col-span-2 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-xl border border-slate-200 dark:border-zinc-800 rounded-[2rem] overflow-hidden shadow-sm hover:shadow-lg transition-all">
-          <CardContent className="p-8 h-full flex flex-col justify-between">
-            <div className="flex justify-between items-start mb-12">
-              <div>
-                <p className="text-sm font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
-                  Total Network ROI
-                </p>
-                <p className="text-5xl font-black text-zinc-900 dark:text-white">
-                  $124,500<span className="text-2xl text-zinc-400">.00</span>
-                </p>
-              </div>
-              <div className="w-12 h-12 bg-indigo-50 dark:bg-indigo-500/10 rounded-2xl flex items-center justify-center border border-indigo-100 dark:border-indigo-500/20">
-                <TrendingUp className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
-              </div>
-            </div>
-
-            {/* Mock Chart Area */}
-            <div className="relative h-32 w-full flex items-end justify-between gap-2 mt-4">
-              {/* Simple mock bar chart */}
-              {[30, 45, 25, 60, 40, 75, 55, 90, 65, 80, 100, 85].map((height, i) => (
-                <div
-                  key={i}
-                  className="w-full bg-indigo-100 dark:bg-indigo-900/30 rounded-t-sm relative group cursor-pointer transition-all hover:bg-indigo-500 dark:hover:bg-indigo-500"
-                  style={{ height: `${height}%` }}
-                ></div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Stacked Small Cards */}
-        <div className="flex flex-col gap-6">
-          <Card className="flex-1 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-xl border border-slate-200 dark:border-zinc-800 rounded-[2rem] shadow-sm hover:shadow-lg transition-all group">
-            <CardContent className="p-6 h-full flex flex-col justify-center">
-              <div className="flex items-center space-x-4">
-                <div className="w-12 h-12 bg-emerald-50 dark:bg-emerald-500/10 rounded-2xl flex items-center justify-center border border-emerald-100 dark:border-emerald-500/20 group-hover:scale-110 transition-transform">
-                  <Megaphone className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
-                    Active Campaigns
-                  </p>
-                  <div className="flex items-baseline space-x-2">
-                    <p className="text-3xl font-black text-zinc-900 dark:text-white">12</p>
-                    <span className="text-xs font-bold text-emerald-500">+2 new</span>
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="flex-1 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-xl border border-slate-200 dark:border-zinc-800 rounded-[2rem] shadow-sm hover:shadow-lg transition-all group">
-            <CardContent className="p-6 h-full flex flex-col justify-center">
-              <div className="flex items-center space-x-4">
-                <div className="w-12 h-12 bg-amber-50 dark:bg-amber-500/10 rounded-2xl flex items-center justify-center border border-amber-100 dark:border-amber-500/20 group-hover:scale-110 transition-transform">
-                  <Users className="w-6 h-6 text-amber-600 dark:text-amber-400" />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
-                    Active Affiliates
-                  </p>
-                  <div className="flex items-baseline space-x-2">
-                    <p className="text-3xl font-black text-zinc-900 dark:text-white">89</p>
-                    <span className="text-xs font-bold text-amber-500">Global</span>
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
+      {/* Live KPIs from the StormSale contract (#699) */}
+      <AdvertiserKpiCards
+        state={kpiState}
+        onCreateCampaign={() => onTabChange("create-campaign")}
+      />
 
       {/* Two Column Layout */}
       <div className="grid lg:grid-cols-2 gap-8">
         {/* On-Chain Event Ledger */}
-        <Card className="border border-slate-200 dark:border-zinc-800 shadow-sm rounded-[2rem] bg-white/50 dark:bg-zinc-900/30 backdrop-blur-md">
-          <CardHeader className="border-b border-slate-100 dark:border-zinc-800/50 p-6 md:p-8">
-            <div className="flex items-center justify-between">
-              <div>
-                <CardTitle className="text-xl font-bold text-zinc-900 dark:text-white">
-                  Event Ledger
-                </CardTitle>
-                <CardDescription className="text-zinc-500 dark:text-zinc-400 mt-1">
-                  Verified on-chain contract interactions
-                </CardDescription>
-              </div>
-              <Shield className="w-6 h-6 text-indigo-500" />
-            </div>
-          </CardHeader>
-          <CardContent className="p-0">
-            <div className="divide-y divide-slate-100 dark:divide-zinc-800/50">
-              {[
-                {
-                  action: "Commission Escrowed",
-                  hash: "8f2b...3a9c",
-                  amount: "450 XLM",
-                  status: "Settled",
-                  statusColor:
-                    "text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10",
-                  time: "2 mins ago",
-                },
-                {
-                  action: "Sale Logged (Encrypted)",
-                  hash: "4b9c...1e2d",
-                  amount: "1,200 XLM",
-                  status: "Pending",
-                  statusColor:
-                    "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/10",
-                  time: "15 mins ago",
-                },
-                {
-                  action: "Contract Deployed",
-                  hash: "9a1e...7f4b",
-                  amount: "—",
-                  status: "Confirmed",
-                  statusColor:
-                    "text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/10",
-                  time: "3 hours ago",
-                },
-              ].map((activity, index) => (
-                <div
-                  key={index}
-                  className="p-6 hover:bg-slate-50 dark:hover:bg-zinc-900/50 transition-colors group cursor-pointer"
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="font-bold text-zinc-900 dark:text-white flex items-center">
-                      {activity.action}
-                    </div>
-                    <div className="font-mono font-bold text-zinc-900 dark:text-white">
-                      {activity.amount}
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between text-xs font-medium">
-                    <div className="flex items-center space-x-3 text-zinc-500 dark:text-zinc-400">
-                      <span className="font-mono bg-slate-100 dark:bg-zinc-800 px-2 py-0.5 rounded-md text-[10px]">
-                        Tx: {activity.hash}
-                      </span>
-                      <span>{activity.time}</span>
-                    </div>
-                    <span
-                      className={`px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider ${activity.statusColor}`}
-                    >
-                      {activity.status}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div className="p-4 border-t border-slate-100 dark:border-zinc-800/50">
-              <Button
-                variant="ghost"
-                className="w-full text-indigo-600 dark:text-indigo-400 font-bold hover:bg-slate-50 dark:hover:bg-zinc-900/50 rounded-xl h-12"
-              >
-                View Explorer <ArrowRight className="w-4 h-4 ml-2" />
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+        <AdvertiserEventLedger state={kpiState} />
 
         {/* Quick Actions */}
         <Card className="border border-slate-200 dark:border-zinc-800 shadow-sm rounded-[2rem] bg-white/50 dark:bg-zinc-900/30 backdrop-blur-md">

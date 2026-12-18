@@ -9,6 +9,7 @@ import {
   type WalletType,
 } from "../../../lib/stellar";
 import { topUpCampaignEscrowContractCall } from "../../../lib/escrowTopUp";
+import { announceCampaignsChanged } from "../../../lib/advertiserLive";
 import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../../../config/stellar";
 import type { SupportedEscrowAssetCode } from "../../../config/stellar";
 import { dispatchWebhookEvent } from "../../../lib/webhookEngine";
@@ -140,7 +141,8 @@ export function useSorobanOperations({
           );
           if (res.success) {
             void dispatchWebhookEvent("campaign.created", {
-              id: `campaign_${res.campaignId}`,
+              // The id is null when the contract result could not be read.
+              id: `campaign_${res.campaignId ?? res.txHash}`,
               event: "campaign.created",
               created_at: new Date().toISOString(),
               campaign_id: res.campaignId,
@@ -388,6 +390,7 @@ export function useSorobanOperations({
           );
           void refreshBalance(userAddress);
           setTimeout(() => refreshBalance(userAddress), 1500);
+          announceCampaignsChanged();
           return res;
         }
 
@@ -446,6 +449,7 @@ export function useSorobanOperations({
             refreshBalance(userAddress);
             refreshTokenAllowance(undefined, assetCode);
           }, 1000);
+          announceCampaignsChanged();
           return res;
         }
 
