@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Users, Trophy, Briefcase, Plus, Trash2, CheckCircle2, AlertCircle, KeyRound, Loader2 } from "lucide-react";
+import { StrKey } from "@stellar/stellar-sdk";
+import { Users, Trophy, Briefcase, Plus, Trash2, CheckCircle2, AlertCircle, KeyRound, Loader2, Save, FolderOpen } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { TempReceiveModal } from "../components/wallet/TempReceiveModal";
 import { resolveRecipient, type RecipientResolution } from "../lib/stellar";
@@ -55,6 +56,117 @@ export function buildExecuteSplitPayload(
     address: r.resolvedAddress ?? r.address.trim(),
     bps: r.bps,
   }));
+}
+
+export const ROSTERS_STORAGE_KEY = "stormsale.splitpay.rosters.v1";
+const ROSTER_KEY_STORAGE = "stormsale.splitpay.roster_key.v1";
+
+export interface TeamRosterRecipient {
+  address: string;
+  label: string;
+  bps: number;
+}
+
+export interface TeamRoster {
+  id: string;
+  name: string;
+  recipients: TeamRosterRecipient[];
+  updatedAt: string;
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function fromBase64(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function getOrCreateRosterKey(storage: Storage): Promise<CryptoKey> {
+  const existing = storage.getItem(ROSTER_KEY_STORAGE);
+  let rawKey: Uint8Array;
+  if (existing) {
+    rawKey = fromBase64(existing);
+  } else {
+    rawKey = globalThis.crypto.getRandomValues(new Uint8Array(32));
+    storage.setItem(ROSTER_KEY_STORAGE, toBase64(rawKey));
+  }
+  return globalThis.crypto.subtle.importKey(
+    "raw",
+    rawKey.buffer as ArrayBuffer,
+    { name: "AES-GCM" },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+/**
+ * Encrypts and saves team rosters to localStorage using AES-GCM.
+ */
+export async function saveTeamRosters(
+  rosters: TeamRoster[],
+  storage: Storage = globalThis.localStorage,
+): Promise<void> {
+  const key = await getOrCreateRosterKey(storage);
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const encoded = new TextEncoder().encode(JSON.stringify(rosters));
+  const ciphertext = await globalThis.crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv.buffer as ArrayBuffer },
+    key,
+    encoded,
+  );
+  const payload = JSON.stringify({
+    iv: toBase64(iv),
+    data: toBase64(new Uint8Array(ciphertext)),
+  });
+  storage.setItem(ROSTERS_STORAGE_KEY, payload);
+}
+
+/**
+ * Loads and decrypts team rosters from localStorage.
+ */
+export async function loadTeamRosters(
+  storage: Storage = globalThis.localStorage,
+): Promise<TeamRoster[]> {
+  const raw = storage.getItem(ROSTERS_STORAGE_KEY);
+  if (!raw) return [];
+  const parsed = JSON.parse(raw) as { iv: string; data: string };
+  const key = await getOrCreateRosterKey(storage);
+  const iv = fromBase64(parsed.iv);
+  const data = fromBase64(parsed.data);
+  const decrypted = await globalThis.crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: iv.buffer as ArrayBuffer },
+    key,
+    data.buffer as ArrayBuffer,
+  );
+  return JSON.parse(new TextDecoder().decode(decrypted)) as TeamRoster[];
+}
+
+/**
+ * Validates saved roster recipient addresses on load.
+ */
+export function validateRosterRecipients(
+  recipients: TeamRosterRecipient[],
+): { valid: boolean; invalidIndices: number[] } {
+  const invalidIndices: number[] = [];
+  recipients.forEach((r, idx) => {
+    const addr = r.address.trim();
+    const isValidRaw = StrKey.isValidEd25519PublicKey(addr);
+    const isFederation = /^[^*\s]+\*[^*\s]+\.[^*\s]+$/.test(addr);
+    if (!isValidRaw && !isFederation) {
+      invalidIndices.push(idx);
+    }
+  });
+  return { valid: invalidIndices.length === 0, invalidIndices };
 }
 
 export interface SplitPreset {
@@ -168,6 +280,23 @@ export function SplitPay() {
   const [totalAmountInput, setTotalAmountInput] = useState<string>("1000");
   const [assetCode, setAssetCode] = useState<string>("USDC");
   const [activeReceiveRecipientId, setActiveReceiveRecipientId] = useState<string | null>(null);
+  const [rosterName, setRosterName] = useState<string>("");
+  const [savedRosters, setSavedRosters] = useState<TeamRoster[]>([]);
+  const [rosterNotice, setRosterNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void loadTeamRosters()
+      .then((rosters) => {
+        if (active) setSavedRosters(rosters);
+      })
+      .catch(() => {
+        if (active) setSavedRosters([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [recipients, setRecipients] = useState<SplitRecipient[]>(() =>
     applyEqualSplit([
       { id: "recipient-1", address: "", label: "Teammate 1", bps: 0 },
@@ -199,6 +328,53 @@ export function SplitPay() {
 
   const handleApplyPreset = (presetId: SplitPreset["id"]) => {
     setRecipients((prev) => applySplitPreset(prev, SPLIT_PRESETS[presetId]));
+  };
+
+  const handleSaveRoster = async () => {
+    const trimmedName = rosterName.trim();
+    if (!trimmedName) {
+      setRosterNotice("Enter a roster name before saving.");
+      return;
+    }
+    const newRoster: TeamRoster = {
+      id: `roster-${Date.now()}`,
+      name: trimmedName,
+      recipients: recipients.map((r) => ({
+        address: r.address.trim(),
+        label: r.label,
+        bps: r.bps,
+      })),
+      updatedAt: new Date().toISOString(),
+    };
+    const next = [newRoster, ...savedRosters.filter((r) => r.name !== trimmedName)];
+    await saveTeamRosters(next);
+    setSavedRosters(next);
+    setRosterName("");
+    setRosterNotice(`Saved encrypted roster "${trimmedName}".`);
+  };
+
+  const handleLoadRoster = (roster: TeamRoster) => {
+    const validation = validateRosterRecipients(roster.recipients);
+    setRecipients(
+      roster.recipients.map((r, idx) => ({
+        id: `recipient-${Date.now()}-${idx}`,
+        address: r.address,
+        label: r.label,
+        bps: r.bps,
+        resolutionStatus: r.address.trim() ? "resolving" : "idle",
+      })),
+    );
+    setRosterNotice(
+      validation.valid
+        ? `Loaded roster "${roster.name}".`
+        : `Loaded "${roster.name}" with ${validation.invalidIndices.length} invalid address(es) — please review.`,
+    );
+  };
+
+  const handleDeleteRoster = async (id: string) => {
+    const next = savedRosters.filter((r) => r.id !== id);
+    await saveTeamRosters(next);
+    setSavedRosters(next);
   };
 
   const handleAddRecipient = () => {
@@ -425,6 +601,53 @@ export function SplitPay() {
             </div>
           ))}
         </div>
+      </div>
+
+      <div className="space-y-3 rounded-xl border bg-card p-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="text-base font-semibold">Saved Team Rosters (Encrypted)</h2>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={rosterName}
+              onChange={(e) => setRosterName(e.target.value)}
+              placeholder="Roster name (e.g. SCF Tranche Team)"
+              className="rounded-md border bg-background px-2.5 py-1.5 text-sm"
+            />
+            <Button type="button" size="sm" variant="outline" onClick={() => void handleSaveRoster()}>
+              <Save className="mr-1.5 h-4 w-4" />
+              Save Roster
+            </Button>
+          </div>
+        </div>
+        {rosterNotice && <p className="text-xs text-muted-foreground">{rosterNotice}</p>}
+        {savedRosters.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {savedRosters.map((roster) => (
+              <div
+                key={roster.id}
+                className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-2.5 py-1 text-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleLoadRoster(roster)}
+                  className="inline-flex items-center gap-1 font-medium hover:underline"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  {roster.name} ({roster.recipients.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteRoster(roster.id)}
+                  aria-label={`Delete ${roster.name}`}
+                  className="text-muted-foreground hover:text-destructive"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <TempReceiveModal
