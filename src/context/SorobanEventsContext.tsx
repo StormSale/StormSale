@@ -231,3 +231,10 @@ export const useSorobanEventsActions = () => {
   // outside a SorobanEventsProvider (isolated tests / previews).
   return actions ?? NOOP_SOROBAN_EVENT_ACTIONS;
 };
+
+/**
+ * Like `useSorobanEventsActions`, but returns undefined outside a provider
+ * (isolated renders/tests) instead of throwing.
+ */
+export const useOptionalSorobanEventsActions = (): SorobanEventsActions | undefined =>
+  useContext(SorobanEventsActionsContext);

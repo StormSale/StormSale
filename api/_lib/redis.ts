@@ -16,21 +16,80 @@ import { Redis } from "@upstash/redis";
 // Lazily instantiated so the module can be imported in tests without env vars.
 let _redis: Redis | null = null;
 
+/** Machine-readable code returned when the Redis store is not configured. */
+export const REDIS_NOT_CONFIGURED_CODE = "REDIS_NOT_CONFIGURED";
+
+export const REDIS_CONFIG_GUIDANCE =
+  "Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN in the Vercel " +
+  "project environment variables (or .env.local for local development) — " +
+  "connect an Upstash Redis database from the Vercel Marketplace " +
+  "(Integrations -> Storage -> Upstash Redis) — then redeploy.";
+
+/**
+ * Distinct, typed error for a missing Redis configuration so API routes can
+ * answer 503 with actionable guidance instead of an unhandled throw / bare
+ * 500 that looks like a transient failure.
+ */
+export class RedisConfigError extends Error {
+  readonly code = REDIS_NOT_CONFIGURED_CODE;
+  readonly missingEnvVars: string[];
+  readonly guidance = REDIS_CONFIG_GUIDANCE;
+
+  constructor(missingEnvVars: string[]) {
+    super(
+      `Redis store is not configured: missing required environment ` +
+        `variable(s) ${missingEnvVars.join(", ")}. ${REDIS_CONFIG_GUIDANCE}`,
+    );
+    this.name = "RedisConfigError";
+    this.missingEnvVars = missingEnvVars;
+  }
+}
+
+export function isRedisConfigError(err: unknown): err is RedisConfigError {
+  return err instanceof RedisConfigError;
+}
+
+/**
+ * Maps an error thrown inside an API route to an HTTP status + JSON body.
+ * Configuration problems are a distinct 503 carrying the error code, the
+ * names of the missing environment variables, and setup guidance; anything
+ * else is a plain 500.
+ */
+export function redisErrorResponse(err: unknown): {
+  status: number;
+  body: Record<string, unknown>;
+} {
+  if (isRedisConfigError(err)) {
+    return {
+      status: 503,
+      body: {
+        error: err.message,
+        code: err.code,
+        missingEnvVars: err.missingEnvVars,
+        guidance: err.guidance,
+      },
+    };
+  }
+  return {
+    status: 500,
+    body: { error: err instanceof Error ? err.message : "Internal server error" },
+  };
+}
+
 export function getRedisClient(): Redis {
   if (_redis) return _redis;
 
   const url = process.env.UPSTASH_REDIS_REST_URL;
   const token = process.env.UPSTASH_REDIS_REST_TOKEN;
 
-  if (!url || !token) {
-    throw new Error(
-      "Missing required environment variables: UPSTASH_REDIS_REST_URL and " +
-        "UPSTASH_REDIS_REST_TOKEN. Connect an Upstash Redis database from " +
-        "the Vercel Marketplace and redeploy.",
-    );
+  const missing: string[] = [];
+  if (!url) missing.push("UPSTASH_REDIS_REST_URL");
+  if (!token) missing.push("UPSTASH_REDIS_REST_TOKEN");
+  if (missing.length > 0) {
+    throw new RedisConfigError(missing);
   }
 
-  _redis = new Redis({ url, token });
+  _redis = new Redis({ url: url as string, token: token as string });
   return _redis;
 }
 

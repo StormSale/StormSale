@@ -42,14 +42,14 @@ export function useOptimisticTxQueue({
   }, [userAddress]);
 
   useEffect(() => {
+    // Fresh authoritative sequence per queued transaction (#713). Failures
+    // propagate to TxQueueManager, which proceeds without a fabricated
+    // sequence; the operation itself fetches the account again when it
+    // builds its transaction.
     txQueueManager.sequenceFetcher = async (addr: string) => {
-      try {
-        const server = rpcFallbackManager.getActiveRpcServer();
-        const acc = await server.getAccount(addr);
-        return acc.sequenceNumber();
-      } catch {
-        return (BigInt(Date.now()) * 1000n).toString();
-      }
+      const server = rpcFallbackManager.getActiveRpcServer();
+      const acc = await server.getAccount(addr);
+      return acc.sequenceNumber();
     };
   }, []);
 
