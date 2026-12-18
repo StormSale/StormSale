@@ -6,6 +6,8 @@ import {
   claimPayoutContractCall,
   refundCampaignEscrowContractCall,
   decodeSorobanContractError,
+  auditSaleContractCall,
+  executeSplitContractCall,
   type WalletType,
 } from "../../../lib/stellar";
 import { topUpCampaignEscrowContractCall } from "../../../lib/escrowTopUp";
@@ -54,13 +56,14 @@ interface UseSorobanOperationsParams {
   ) => Promise<T>;
 }
 
-const isWalletExtensionConnector = (
+const isCryptographicSigner = (
   connector: WalletType | null,
-): connector is "freighter" | "albedo" | "xbull" | "passkey" | "ledger" =>
+): connector is "passkey" | "passphrase" | "freighter" | "albedo" | "xbull" | "ledger" =>
+  connector === "passkey" ||
+  connector === "passphrase" ||
   connector === "freighter" ||
   connector === "albedo" ||
   connector === "xbull" ||
-  connector === "passkey" ||
   connector === "ledger";
 
 export function useSorobanOperations({
@@ -113,7 +116,7 @@ export function useSorobanOperations({
           `[Soroban] Creating campaign "${name}": Budget=${budgetAmount} ${assetCode}, Rate=${commissionRatePercent}%, Clearing=${clearingPeriodSecs}s`,
         );
 
-        if (assetCode !== "XLM" && isWalletExtensionConnector(connectorType)) {
+        if (assetCode !== "XLM" && isCryptographicSigner(connectorType)) {
           const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode];
           if (assetConfig) {
             console.log(
@@ -130,7 +133,7 @@ export function useSorobanOperations({
           }
         }
 
-        if (isWalletExtensionConnector(connectorType)) {
+        if (isCryptographicSigner(connectorType)) {
           const res = await createCampaignContractCall(
             userAddress,
             commissionRatePercent,
@@ -212,7 +215,7 @@ export function useSorobanOperations({
           `[Soroban] Logging sale for Campaign #${campaignId}: Affiliate=${affiliateAddress}, Amount=${amountXlm} XLM`,
         );
 
-        if (!isWalletExtensionConnector(connectorType)) {
+        if (!isCryptographicSigner(connectorType)) {
           // #713: never fabricate a sale confirmation. log_sale requires a
           // real Stellar wallet that can sign the Soroban invocation.
           throw new Error(
@@ -301,7 +304,7 @@ export function useSorobanOperations({
           `[Soroban] Claiming payout for Campaign #${campaignId}${assetCode ? ` in ${assetCode}` : ""} by ${userAddress}`,
         );
 
-        if (isWalletExtensionConnector(connectorType)) {
+        if (isCryptographicSigner(connectorType)) {
           const res = await claimPayoutContractCall(
             userAddress,
             campaignId,
@@ -327,7 +330,7 @@ export function useSorobanOperations({
         }
 
         const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
-        if (connectorType === "mock") {
+        if (connectorType === "demo") {
           try {
             const { fetchAffiliateMaturedClaims } = await import("../../../lib/batchClaim");
             const camps = await fetchAffiliateMaturedClaims(userAddress);
@@ -382,7 +385,7 @@ export function useSorobanOperations({
           `[Soroban] Refunding unused escrow for Campaign #${campaignId} by ${userAddress}`,
         );
 
-        if (isWalletExtensionConnector(connectorType)) {
+        if (isCryptographicSigner(connectorType)) {
           const res = await refundCampaignEscrowContractCall(
             userAddress,
             campaignId,
@@ -437,7 +440,7 @@ export function useSorobanOperations({
           `[Soroban] Topping up escrow for Campaign #${campaignId} by ${userAddress} with ${amount} ${assetCode}`,
         );
 
-        if (isWalletExtensionConnector(connectorType)) {
+        if (isCryptographicSigner(connectorType)) {
           const res = await topUpCampaignEscrowContractCall(
             userAddress,
             campaignId,
@@ -453,7 +456,7 @@ export function useSorobanOperations({
           return res;
         }
 
-        if (connectorType !== "mock") {
+        if (connectorType !== "demo" && connectorType !== "mock") {
           throw new Error(`Escrow top-up is not supported for ${connectorType} wallets.`);
         }
         const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
@@ -500,11 +503,11 @@ export function useSorobanOperations({
     const res = await executeBatchCommissionClaim(
       userAddress,
       campaigns,
-      connectorType || "freighter",
+      connectorType || "passkey",
       splitPlan,
       autoSwap,
     );
-    if (connectorType === "mock") {
+    if (connectorType === "demo") {
       setXlmBalance((prev) => (parseFloat(prev || "0") + res.totalClaimedXlm).toFixed(2));
     } else {
       setTimeout(() => refreshBalance(userAddress), 1000);
@@ -563,6 +566,48 @@ export function useSorobanOperations({
     },
   });
 
+  const auditSaleOnChain = async (campaignId: number, saleId: string, approved: boolean) => {
+    if (!userAddress) throw new Error("Wallet not connected");
+    return executeWithOptimismAndQueue(
+      "audit_sale",
+      `Audit sale ${saleId} on Campaign #${campaignId}`,
+      () => ({
+        previousSnapshot: {
+          xlmBalance,
+          assetBalances: { ...assetBalances },
+          tokenAllowance,
+        },
+      }),
+      async () => {
+        const signerMode: WalletType = isCryptographicSigner(connectorType)
+          ? connectorType
+          : "demo";
+        return auditSaleContractCall(userAddress, campaignId, saleId, approved, signerMode);
+      },
+    );
+  };
+
+  const executeSplitOnChain = async (campaignId: number, amount: number) => {
+    if (!userAddress) throw new Error("Wallet not connected");
+    return executeWithOptimismAndQueue(
+      "execute_split",
+      `Execute commission split for Campaign #${campaignId}`,
+      () => ({
+        previousSnapshot: {
+          xlmBalance,
+          assetBalances: { ...assetBalances },
+          tokenAllowance,
+        },
+      }),
+      async () => {
+        const signerMode: WalletType = isCryptographicSigner(connectorType)
+          ? connectorType
+          : "demo";
+        return executeSplitContractCall(userAddress, campaignId, amount, signerMode);
+      },
+    );
+  };
+
   return {
     createCampaignOnChain,
     logSaleOnChain,
@@ -570,6 +615,8 @@ export function useSorobanOperations({
     refundCampaignEscrow,
     topUpCampaignEscrow,
     batchClaimPayoutsOnChain,
+    auditSaleOnChain,
+    executeSplitOnChain,
     factoryContract,
     getCampaignContract,
   };
