@@ -23,6 +23,7 @@ import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
 import type { SupportedEscrowAssetCode } from "../config/stellar";
 import { CONTRACT_ADDRESSES } from "../config/contracts";
 import { rpcFallbackManager } from "./rpcFallback";
+import { createCampaignScArgs, parseCampaignId, targetedCampaignScArgs } from "./advertiserLive";
 import { addErrorBreadcrumb } from "./errorTracking";
 import { calculateTwoTierCommission, getRecruiterForAffiliate } from "./referralTree";
 import { isAffiliatePaused } from "./fraudRiskEngine";
@@ -1007,7 +1008,7 @@ export async function createCampaignContractCall(
   assetCode: SupportedEscrowAssetCode = "XLM",
 ): Promise<{
   success: boolean;
-  campaignId: number;
+  campaignId: number | null;
   txHash: string;
   asset: SupportedEscrowAssetCode;
   assetAddress: string;
@@ -1027,16 +1028,15 @@ export async function createCampaignContractCall(
       assetAddress: assetConfig.contractAddress,
     };
   }
-  const rateBasisPoints = Math.floor(commissionRatePercent * 100);
-
   // The deployed Soroban contract's create_campaign entrypoint accepts exactly 4 arguments:
-  // (advertiser: Address, commission_rate: u32, clearing_period: u32, budget: i128)
-  const args: xdr.ScVal[] = [
-    new Address(advertiserAddress).toScVal(),
-    nativeToScVal(rateBasisPoints, { type: "u32" }),
-    nativeToScVal(clearingPeriodSecs, { type: "u32" }),
-    nativeToScVal(budgetStroops, { type: "i128" }),
-  ];
+  // (advertiser: Address, commission_rate: u32, clearing_period: u32, budget: i128).
+  // The pre-flight fee simulation builds the same arguments.
+  const args = createCampaignScArgs({
+    advertiser: advertiserAddress,
+    commissionRatePercent,
+    clearingPeriodSecs,
+    budgetStroops,
+  });
 
   const result = await stellarOperations.invokeSorobanMethod(
     advertiserAddress,
@@ -1044,10 +1044,10 @@ export async function createCampaignContractCall(
     args,
     walletType,
   );
-  const campaignId =
-    typeof result.resultValue === "number"
-      ? result.resultValue
-      : Math.floor(Math.random() * 9000) + 1000;
+  // create_campaign returns the new id (u32). If it cannot be read, report
+  // that instead of inventing one: the escrow is already locked, and a share
+  // link must never point at a made-up campaign.
+  const campaignId = parseCampaignId(result.resultValue);
 
   return {
     success: true,
@@ -1073,7 +1073,7 @@ export async function createTargetedCampaignContractCall(
   assetCode: SupportedEscrowAssetCode = "XLM",
 ): Promise<{
   success: boolean;
-  campaignId: number;
+  campaignId: number | null;
   txHash: string;
   audience: AudienceType;
   asset: SupportedEscrowAssetCode;
@@ -1096,16 +1096,14 @@ export async function createTargetedCampaignContractCall(
     };
   }
 
-  const rateBasisPoints = Math.floor(commissionRatePercent * 100);
-  const audienceCode = audience === "B2B" ? 1 : 0;
-
-  const args: xdr.ScVal[] = [
-    new Address(advertiserAddress).toScVal(),
-    nativeToScVal(rateBasisPoints, { type: "u32" }),
-    nativeToScVal(clearingPeriodSecs, { type: "u32" }),
-    nativeToScVal(budgetStroops, { type: "i128" }),
-    nativeToScVal(audienceCode, { type: "u32" }),
-  ];
+  // The pre-flight fee simulation builds the same arguments.
+  const args = targetedCampaignScArgs({
+    advertiser: advertiserAddress,
+    commissionRatePercent,
+    clearingPeriodSecs,
+    budgetStroops,
+    audience,
+  });
 
   const result = await stellarOperations.invokeSorobanMethod(
     advertiserAddress,
@@ -1113,10 +1111,8 @@ export async function createTargetedCampaignContractCall(
     args,
     walletType,
   );
-  const campaignId =
-    typeof result.resultValue === "number"
-      ? result.resultValue
-      : Math.floor(Math.random() * 9000) + 1000;
+  // As with create_campaign: an unreadable id is reported, never invented.
+  const campaignId = parseCampaignId(result.resultValue);
 
   return {
     success: true,

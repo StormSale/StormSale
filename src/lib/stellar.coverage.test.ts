@@ -572,9 +572,29 @@ describe("contract call wrappers", () => {
       stellar.createCampaignContractCall(PUBKEY, 10, 3600, 100, "freighter"),
     ).resolves.toMatchObject({ campaignId: 42 });
 
+    // No readable result: the id is reported unknown, never invented (#698).
     await expect(
       stellar.createCampaignContractCall(PUBKEY, 10, 3600, 100, "freighter"),
-    ).resolves.toMatchObject({ success: true });
+    ).resolves.toMatchObject({ success: true, campaignId: null });
+    invoke.mockRestore();
+  });
+
+  it("creates targeted campaigns without inventing an id", async () => {
+    const invoke = vi
+      .spyOn(stellar.stellarOperations, "invokeSorobanMethod")
+      .mockResolvedValueOnce({ success: true, txHash: "hash", resultValue: 9 })
+      .mockResolvedValueOnce({ success: true, txHash: "hash", resultValue: "garbage" });
+
+    await expect(
+      stellar.createTargetedCampaignContractCall(PUBKEY, 10, 3600, 100, "B2B", "freighter"),
+    ).resolves.toMatchObject({ campaignId: 9, audience: "B2B" });
+    const args = invoke.mock.calls[0][2];
+    expect(invoke.mock.calls[0][1]).toBe("create_targeted_campaign");
+    expect(args).toHaveLength(5);
+
+    await expect(
+      stellar.createTargetedCampaignContractCall(PUBKEY, 10, 3600, 100, "B2C", "freighter"),
+    ).resolves.toMatchObject({ campaignId: null, audience: "B2C" });
     invoke.mockRestore();
   });
 
