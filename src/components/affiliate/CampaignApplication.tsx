@@ -11,6 +11,8 @@ import {
 } from "../../components/ui/card";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { useNotification } from "../../context/NotificationContext";
+import { useCampaignAccessSync } from "../../hooks/useCampaignAccessSync";
+import { submitApplicationLive, syncCampaignPolicy } from "../../lib/applicationsApi";
 import {
   MAX_CHANNELS,
   MAX_MESSAGE_LENGTH,
@@ -29,8 +31,15 @@ import { Check, Clock, Copy, Link2, Lock, Plus, Send, Trash2, XCircle } from "lu
  * Public campaigns skip straight to the link.
  */
 export const CampaignApplication = () => {
-  const { userAddress } = useWeb3();
+  const { userAddress, isConnected, connectorType } = useWeb3();
   const { showNotification } = useNotification();
+  // #716: live wallets keep applications on the backend so the advertiser
+  // sees them on their own device, and an approval unlocks the link here.
+  const live = Boolean(isConnected && userAddress && connectorType && connectorType !== "mock");
+  const { state: syncState } = useCampaignAccessSync(
+    live && userAddress ? { affiliate: userAddress } : null,
+  );
+  const [submitting, setSubmitting] = useState(false);
   const [campaignInput, setCampaignInput] = useState("");
   const [campaignId, setCampaignId] = useState<string | null>(null);
   const [channels, setChannels] = useState<string[]>([""]);
@@ -89,19 +98,35 @@ export const CampaignApplication = () => {
   const lookUp = (e: React.FormEvent) => {
     e.preventDefault();
     setTrackingLink(null);
+    let id: string;
     try {
-      setCampaignId(normalizeCampaignId(campaignInput));
+      id = normalizeCampaignId(campaignInput);
     } catch (err) {
       setCampaignId(null);
       showNotification({ type: "error", title: "Invalid Campaign ID", message: errorMessage(err) });
+      return;
+    }
+    setCampaignId(id);
+    if (live) {
+      // The advertiser set the campaign's visibility on their device; fetch it.
+      syncCampaignPolicy(id).catch((err) =>
+        showNotification({
+          type: "error",
+          title: "Could Not Load Campaign Access",
+          message: errorMessage(err),
+        }),
+      );
     }
   };
 
-  const apply = (e: React.FormEvent) => {
+  const apply = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!campaignId || !userAddress) return;
+    if (!campaignId || !userAddress || submitting) return;
+    const input = { campaignId, affiliate: userAddress, channels, message };
+    setSubmitting(true);
     try {
-      submitApplication({ campaignId, affiliate: userAddress, channels, message });
+      if (live) await submitApplicationLive(input);
+      else submitApplication(input);
       setChannels([""]);
       setMessage("");
       showNotification({
@@ -111,6 +136,8 @@ export const CampaignApplication = () => {
       });
     } catch (err) {
       showNotification({ type: "error", title: "Could Not Apply", message: errorMessage(err) });
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -171,6 +198,15 @@ export const CampaignApplication = () => {
         </CardHeader>
 
         <CardContent className="px-6 sm:px-8 pb-8 pt-6 space-y-6">
+          {syncState.status === "error" && (
+            <p
+              role="alert"
+              className="text-sm font-medium text-rose-600 dark:text-rose-400"
+              data-testid="application-sync-error"
+            >
+              Application status could not be refreshed: {syncState.message}
+            </p>
+          )}
           {!userAddress ? (
             <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">
               Connect your wallet to apply or generate tracking links.
@@ -339,9 +375,13 @@ export const CampaignApplication = () => {
                     </p>
                   </div>
 
-                  <Button type="submit" className="w-full h-12 rounded-xl font-bold">
+                  <Button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full h-12 rounded-xl font-bold"
+                  >
                     <Send className="w-4 h-4 mr-2" />
-                    Submit Application
+                    {submitting ? "Submitting…" : "Submit Application"}
                   </Button>
                 </form>
               )}
