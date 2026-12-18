@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Button } from "../ui/button";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { decodeSorobanContractError } from "../../lib/stellar";
+import { dispatchClaimPayoutEvent } from "../../lib/affiliateKpis";
 import { useNotification } from "../../context/NotificationContext";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
@@ -283,6 +284,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
         prev.map((c) => (selectedIds.includes(c.campaignId) ? { ...c, status: "claimed" } : c)),
       );
       setSelectedIds([]);
+      dispatchClaimPayoutEvent({ txHash: resultReceipt.txHash });
 
       if (shouldDeliverAffiliateNotification("payout")) {
         const swapNote = resultReceipt.autoSwap
@@ -362,6 +364,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
         prev.map((c) => (c.campaignId === campaignId ? { ...c, status: "claimed" } : c)),
       );
       void refreshBalances?.();
+      dispatchClaimPayoutEvent({ txHash: res.txHash, campaignId });
       if (shouldDeliverAffiliateNotification("payout")) {
         showNotification({
           type: "success",

@@ -493,7 +493,7 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     expect(mockRes.campaignId).toBeDefined();
   });
 
-  it("logs sales and claims affiliate payouts in both freighter and mock modes", async () => {
+  it("logs sales with a real wallet and claims affiliate payouts in freighter and mock modes", async () => {
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
     // Freighter mode
@@ -527,11 +527,10 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
       );
     });
 
-    let mockSaleRes: any;
-    await act(async () => {
-      mockSaleRes = await result.current.logSaleOnChain(2, "GAFFILIATE_WALLET_ADDRESS", 150);
-    });
-    expect(mockSaleRes.success).toBe(true);
+    // #713: log_sale never fabricates a confirmation without a real wallet
+    await expect(
+      result.current.logSaleOnChain(2, "GAFFILIATE_WALLET_ADDRESS", 150),
+    ).rejects.toThrow(/log_sale requires a connected Stellar wallet/);
 
     let mockClaimRes: any;
     await act(async () => {

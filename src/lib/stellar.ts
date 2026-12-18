@@ -953,6 +953,9 @@ export async function invokeSorobanMethod(
 
   // 8. Poll for ledger confirmation with silent fallback
   const txHash = sendResponse.hash;
+  if (!txHash) {
+    throw new Error("Soroban submission returned no transaction hash; not confirmed on-chain.");
+  }
   let attempts = 0;
   const maxAttempts = 25;
   const initialPollDelayMs = 1500;
@@ -982,7 +985,7 @@ export async function invokeSorobanMethod(
       };
     } else if (statusResponse.status === "FAILED") {
       throw new Error(
-        `Soroban execution reverted on ledger. Check contract preconditions or balance.`,
+        `Soroban execution reverted on ledger (tx ${txHash}). Check contract preconditions or balance.`,
       );
     }
   }
