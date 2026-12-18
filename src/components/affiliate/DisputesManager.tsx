@@ -3,14 +3,30 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../ui
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { getDisputes, createDisputeTicket, type DisputeTicket } from "../../lib/disputesManager";
+import { useSafeWeb3 } from "../../hooks/useWeb3";
+import { LiveDisputesPanel } from "./LiveDisputesPanel";
 import { ShieldAlert, CheckCircle, Clock, AlertTriangle, Send } from "lucide-react";
 
+/**
+ * Live wallets file and track disputes through the backend (#717); the
+ * mock-connector sandbox keeps the local ticket list below.
+ */
 export const DisputesManager: React.FC = () => {
+  const web3 = useSafeWeb3();
+  const address = web3?.userAddress ?? null;
+  const live = Boolean(
+    web3?.isConnected && address && web3.connectorType && web3.connectorType !== "mock",
+  );
+  if (live && address) return <LiveDisputesPanel affiliate={address} />;
+  return <LocalDisputesManager />;
+};
+
+const LocalDisputesManager: React.FC = () => {
   const [disputes, setDisputes] = useState<DisputeTicket[]>(() => getDisputes());
   const [txHash, setTxHash] = useState("");
   const [reason, setReason] = useState("unpaid_commission");
   const [description, setDescription] = useState("");
-  const [amount, setAmount] = useState("120 XLM");
+  const [amount, setAmount] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const loadDisputes = () => {
