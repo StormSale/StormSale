@@ -150,7 +150,7 @@ export async function extendContractInstanceTTL({
   walletType = "freighter",
 }: ExtendTTLParams): Promise<ExtendTTLResult> {
   // If mock wallet or sandbox, simulate state update directly
-  if (walletType === "mock" || !callerAddress) {
+  if (walletType === "demo" || !callerAddress) {
     const currentCached = mockTTLStore.get(contractId) || {
       latestLedger: 1_250_000,
       liveUntilLedgerSeq: 1_250_000 + 8_500,
