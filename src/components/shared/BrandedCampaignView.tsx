@@ -14,13 +14,13 @@ import {
   StarOff,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { useCampaignWatchlist } from "../../hooks/useCampaignWatchlist";
 import {
   fetchCampaignMetadataMap,
   mergeCampaignMetadata,
   type CampaignMetadata,
 } from "../../lib/api";
 import { decodeSorobanContractError } from "../../lib/stellar";
-import { useCampaignWatchlist } from "../../hooks/useCampaignWatchlist";
 
 interface BrandedCampaignViewProps {
   brandConfig: AdvertiserBrandConfig;

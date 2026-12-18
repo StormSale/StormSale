@@ -509,24 +509,6 @@ export const BatchSaleUploader: React.FC = () => {
           break;
         }
 
-        successes++;
-
-        // Update row to success
-        setParseResult((prev) => {
-          if (!prev) return prev;
-          const updated = prev.rows.map((r) =>
-            r.rowNumber === row.rowNumber ? { ...r, onChainStatus: "success" as const, txHash } : r,
-          );
-          return { ...prev, rows: updated };
-        });
-
-        setLoggingProgress((prev) => ({
-          ...prev,
-          successCount: successes,
-        }));
-      } catch (err: unknown) {
-        fails++;
-        const errorMsg = decodeSorobanContractError(err) || "On-chain transaction failed";
         const row = targetRows[i];
 
         setParseResult((prev) => {
