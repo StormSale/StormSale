@@ -33,7 +33,15 @@ export interface SorobanEventEngineOptions {
   fetchFn?: typeof fetch;
 }
 
-export const DEFAULT_TOPIC_FILTERS = ["create_campaign", "log_sale", "claim_payout"];
+// "sale_logged" / "sale_audited" are the normalized names for the contract's
+// two-symbol topics ('sale', 'logged') and ('sale', 'audited') (#709).
+export const DEFAULT_TOPIC_FILTERS = [
+  "create_campaign",
+  "log_sale",
+  "claim_payout",
+  "sale_logged",
+  "sale_audited",
+];
 export const DEFAULT_POLL_INTERVAL_MS = 3000;
 export const DEFAULT_MAX_BACKGROUND_MS = 30000; // 30s max backoff when blurred
 export const DEFAULT_MAX_BACKOFF_MS = 30000;
@@ -57,6 +65,10 @@ export function computeExponentialBackoff(
  */
 export function parseEventTopicName(topics: string[]): string | undefined {
   if (!topics || topics.length === 0) return undefined;
+  // Two-symbol sale topics (#709): ('sale', 'logged') / ('sale', 'audited').
+  const lowered = topics.map((t) => String(t).toLowerCase());
+  if (lowered[0] === "sale" && lowered[1] === "logged") return "sale_logged";
+  if (lowered[0] === "sale" && lowered[1] === "audited") return "sale_audited";
   for (const topic of topics) {
     for (const filter of DEFAULT_TOPIC_FILTERS) {
       if (topic.toLowerCase().includes(filter.toLowerCase())) {

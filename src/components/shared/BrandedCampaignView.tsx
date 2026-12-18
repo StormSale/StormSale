@@ -1,6 +1,10 @@
-import React, { useContext, useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
 import { type AdvertiserBrandConfig, evaluateWcagCompliance } from "../../lib/branding";
 import { Web3Context } from "../../context/Web3Context";
+import { getCampaignContractQuery, type CampaignContractData } from "../../lib/stellar";
+import { isValidReferralStellarAddress, parseCampaignIdParam } from "../../lib/referralAttribution";
+import { useCheckoutAttribution } from "../../hooks/useCheckoutAttribution";
+import { fetchCampaign } from "../../utils/api";
 import {
   Shield,
   CheckCircle2,
@@ -17,16 +21,104 @@ interface BrandedCampaignViewProps {
   brandConfig: AdvertiserBrandConfig;
   onClose?: () => void;
   isStandalone?: boolean;
+  /** Campaign to load; defaults to the `?c=` URL parameter (#706). */
+  campaignId?: number | string | null;
+}
+
+interface CampaignBackendMetadata {
+  name?: string;
+  description?: string;
+  category?: string;
+}
+
+type CampaignLoadState =
+  | { status: "missing" | "invalid" | "loading" }
+  | {
+      status: "loaded";
+      campaign: CampaignContractData;
+      metadata: CampaignBackendMetadata | null;
+    }
+  | { status: "not-found" }
+  | { status: "error"; message: string };
+
+/** Formats an on-chain commission rate (basis points) as a percentage. */
+export function formatCampaignCommission(commissionRateBps: number): string {
+  const percent = commissionRateBps / 100;
+  return `${Number.isInteger(percent) ? percent : percent.toFixed(2).replace(/0$/, "")}%`;
+}
+
+/** Formats a smallest-unit escrow balance (7 decimals) with its asset code. */
+export function formatCampaignBudget(stroops: bigint, assetCode: string = "XLM"): string {
+  const negative = stroops < 0n;
+  const absolute = negative ? -stroops : stroops;
+  const whole = (absolute / 10_000_000n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const fraction = (absolute % 10_000_000n).toString().padStart(7, "0").replace(/0+$/, "");
+  return `${negative ? "-" : ""}${whole}${fraction ? `.${fraction}` : ""} ${assetCode}`;
+}
+
+/** Formats an on-chain clearing period (seconds) for display. */
+export function formatClearingPeriod(clearingPeriodSecs: number): string {
+  if (!Number.isFinite(clearingPeriodSecs) || clearingPeriodSecs <= 0) return "Immediate";
+  const units: Array<[number, string]> = [
+    [86_400, "day"],
+    [3_600, "hour"],
+    [60, "minute"],
+    [1, "second"],
+  ];
+  const parts: string[] = [];
+  let remaining = Math.floor(clearingPeriodSecs);
+  for (const [size, label] of units) {
+    const value = Math.floor(remaining / size);
+    if (value > 0) {
+      parts.push(`${value} ${label}${value === 1 ? "" : "s"}`);
+      remaining -= value * size;
+    }
+    if (parts.length === 2) break;
+  }
+  return parts.join(" ");
+}
+
+export interface CampaignAvailability {
+  purchasable: boolean;
+  label: "Active" | "Closed" | "Out of Budget";
+}
+
+/** A campaign can only take purchases while active with budget remaining. */
+export function getCampaignAvailability(campaign: CampaignContractData): CampaignAvailability {
+  if (!campaign.active) return { purchasable: false, label: "Closed" };
+  if (campaign.remaining_budget <= 0n) return { purchasable: false, label: "Out of Budget" };
+  return { purchasable: true, label: "Active" };
+}
+
+function metadataString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim().slice(0, 280) : undefined;
+}
+
+function toBackendMetadata(value: unknown): CampaignBackendMetadata | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  const metadata: CampaignBackendMetadata = {
+    name: metadataString(record.name ?? record.title),
+    description: metadataString(record.description),
+    category: metadataString(record.category),
+  };
+  return metadata.name || metadata.description || metadata.category ? metadata : null;
+}
+
+function shortAddress(address: string): string {
+  return address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
 }
 
 export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
   brandConfig,
   onClose,
   isStandalone = false,
+  campaignId: campaignIdProp,
 }) => {
   const contrast = evaluateWcagCompliance(brandConfig.primaryColor);
   const textColor = contrast.recommendedTextColor;
   const web3 = useContext(Web3Context);
+  const userAddress = web3?.userAddress ?? null;
   const [copiedCampaignId, setCopiedCampaignId] = useState<number | null>(null);
   const [purchasingCampaignId, setPurchasingCampaignId] = useState<number | null>(null);
   const [saleReceipt, setSaleReceipt] = useState<{
@@ -34,18 +126,82 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
     txHash?: string;
     error?: string;
   } | null>(null);
+  const [reloadCount, setReloadCount] = useState(0);
 
-  const urlRef =
-    typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("ref") || ""
-      : "";
-  const activeAffiliateRef = urlRef || web3?.userAddress || "";
+  const [rawCampaignId] = useState<string | null>(() => {
+    if (campaignIdProp !== undefined && campaignIdProp !== null) return String(campaignIdProp);
+    if (typeof window === "undefined") return null;
+    return new URLSearchParams(window.location.search).get("c");
+  });
+  const campaignId = parseCampaignIdParam(rawCampaignId);
+  const [loadState, setLoadState] = useState<CampaignLoadState>(() =>
+    rawCampaignId === null || rawCampaignId === ""
+      ? { status: "missing" }
+      : campaignId === null
+        ? { status: "invalid" }
+        : { status: "loading" },
+  );
+
+  const { attribution, selfReferralBlocked } = useCheckoutAttribution(userAddress, campaignId);
+
+  // Load the live campaign from the Soroban contract, enriched with backend
+  // metadata when that service has any. No mock fallback (#706).
+  useEffect(() => {
+    if (campaignId === null) {
+      setLoadState(
+        rawCampaignId === null || rawCampaignId === ""
+          ? { status: "missing" }
+          : { status: "invalid" },
+      );
+      return;
+    }
+    let cancelled = false;
+    setLoadState({ status: "loading" });
+    void (async () => {
+      const [contractResult, metadataResult] = await Promise.allSettled([
+        getCampaignContractQuery(campaignId),
+        fetchCampaign(String(campaignId)),
+      ]);
+      if (cancelled) return;
+      if (contractResult.status === "rejected") {
+        setLoadState({
+          status: "error",
+          message:
+            contractResult.reason instanceof Error
+              ? contractResult.reason.message
+              : "Could not read this campaign from Stellar.",
+        });
+        return;
+      }
+      if (!contractResult.value) {
+        setLoadState({ status: "not-found" });
+        return;
+      }
+      setLoadState({
+        status: "loaded",
+        campaign: contractResult.value,
+        metadata:
+          metadataResult.status === "fulfilled" ? toBackendMetadata(metadataResult.value) : null,
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [campaignId, rawCampaignId, reloadCount]);
+
+  const campaign = loadState.status === "loaded" ? loadState.campaign : null;
+  const availability = campaign ? getCampaignAvailability(campaign) : null;
+  const attributedAffiliate = attribution?.affiliateAddress ?? "";
+  // Copying a referral link shares the connected wallet when it is a real
+  // Stellar address; otherwise it re-shares the attributed affiliate.
+  const shareableRef =
+    userAddress && isValidReferralStellarAddress(userAddress) ? userAddress : attributedAffiliate;
 
   const handleCopyReferralLink = async (campaignId: number) => {
     if (typeof window === "undefined") return;
     const base = `${window.location.origin}/?brand=${encodeURIComponent(brandConfig.subdomain)}`;
-    const link = activeAffiliateRef
-      ? `${base}&c=${campaignId}&ref=${encodeURIComponent(activeAffiliateRef)}`
+    const link = shareableRef
+      ? `${base}&c=${campaignId}&ref=${encodeURIComponent(shareableRef)}`
       : `${base}&c=${campaignId}`;
     try {
       await navigator.clipboard.writeText(link);
@@ -57,6 +213,20 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
   };
 
   const handleTestSale = async (campaignId: number) => {
+    if (!campaign || !availability?.purchasable) {
+      setSaleReceipt({
+        campaignId,
+        error: `This campaign is ${availability?.label.toLowerCase() ?? "unavailable"} and cannot take purchases.`,
+      });
+      return;
+    }
+    if (selfReferralBlocked) {
+      setSaleReceipt({
+        campaignId,
+        error: "Self-referral is not allowed: the connected wallet is the attributed affiliate.",
+      });
+      return;
+    }
     if (!web3?.isConnected || typeof web3.logSaleOnChain !== "function") {
       setSaleReceipt({
         campaignId,
@@ -64,11 +234,23 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
       });
       return;
     }
-    const affiliateTarget = activeAffiliateRef || web3.userAddress || "";
+    // Credit the attributed affiliate captured from the referral link; with
+    // no attribution the connected wallet is credited for the test purchase.
+    const affiliateTarget = attributedAffiliate || web3.userAddress || "";
+    if (!affiliateTarget) {
+      setSaleReceipt({ campaignId, error: "No affiliate is attributed to this checkout yet." });
+      return;
+    }
     setPurchasingCampaignId(campaignId);
     setSaleReceipt(null);
     try {
-      const res = await web3.logSaleOnChain(campaignId, affiliateTarget, 100);
+      const res = await web3.logSaleOnChain(
+        campaignId,
+        affiliateTarget,
+        100,
+        undefined,
+        campaign.commissionRatePercent,
+      );
       setSaleReceipt({ campaignId, txHash: res.txHash });
     } catch (err) {
       setSaleReceipt({
@@ -79,36 +261,6 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
       setPurchasingCampaignId(null);
     }
   };
-
-  const mockCampaigns = [
-    {
-      id: 101,
-      name: "Apex Ultra Pro SaaS Launch",
-      commission: "25%",
-      avgPayout: "120 XLM",
-      escrowLocked: "5,000 XLM",
-      clearingDays: 7,
-      category: "Software & Cloud",
-    },
-    {
-      id: 102,
-      name: "Quantum Enterprise AI Bridge",
-      commission: "18%",
-      avgPayout: "240 XLM",
-      escrowLocked: "12,500 XLM",
-      clearingDays: 14,
-      category: "Enterprise AI",
-    },
-    {
-      id: 103,
-      name: "Stellar Cross-Border Remittance App",
-      commission: "30%",
-      avgPayout: "75 XLM",
-      escrowLocked: "8,200 XLM",
-      clearingDays: 3,
-      category: "Fintech",
-    },
-  ];
 
   return (
     <div
@@ -248,10 +400,10 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
                 className="text-2xl sm:text-3xl font-black"
                 style={{ color: brandConfig.primaryColor }}
               >
-                25%
+                {campaign ? formatCampaignCommission(campaign.commission_rate) : "—"}
               </div>
               <div className="text-xs text-zinc-500 dark:text-zinc-400 font-semibold mt-1">
-                Top Commission Rate
+                Campaign Commission Rate
               </div>
             </div>
             <div>
@@ -259,23 +411,28 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
                 className="text-2xl sm:text-3xl font-black"
                 style={{ color: brandConfig.secondaryColor }}
               >
-                25,700 XLM
+                {campaign
+                  ? formatCampaignBudget(
+                      campaign.remaining_budget,
+                      campaign.assetCode ?? (campaign.asset ? "units" : "XLM"),
+                    )
+                  : "—"}
               </div>
               <div className="text-xs text-zinc-500 dark:text-zinc-400 font-semibold mt-1">
-                Active Escrow Locked
+                Remaining Escrow Budget
               </div>
             </div>
             <div>
               <div className="text-2xl sm:text-3xl font-black text-emerald-600 dark:text-emerald-400">
-                100%
+                {availability ? availability.label : "—"}
               </div>
               <div className="text-xs text-zinc-500 dark:text-zinc-400 font-semibold mt-1">
-                On-Chain Guaranteed
+                Campaign Status
               </div>
             </div>
             <div>
               <div className="text-2xl sm:text-3xl font-black text-purple-600 dark:text-purple-400">
-                3 - 14 Days
+                {campaign ? formatClearingPeriod(campaign.clearing_period) : "—"}
               </div>
               <div className="text-xs text-zinc-500 dark:text-zinc-400 font-semibold mt-1">
                 Maturity Clearing Window
@@ -285,48 +442,130 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
         </div>
       </div>
 
-      {/* Available Campaigns Grid */}
+      {/* Live Campaign (from ?c=, read from the Soroban contract) */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <div className="flex flex-col md:flex-row md:items-end justify-between mb-8">
           <div>
             <h3 className="text-2xl sm:text-3xl font-black tracking-tight">
-              Active Campaigns on Stellar Escrow
+              Campaign on Stellar Escrow
             </h3>
             <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-              Affiliates join campaigns directly on Soroban smart contracts with automated postbacks
+              Live terms read directly from the Soroban escrow contract
             </p>
           </div>
-          <div className="mt-4 md:mt-0 flex items-center space-x-2 text-xs font-mono text-zinc-500">
-            <span>Decentralized IPFS Metadata:</span>
-            <span className="font-bold text-zinc-800 dark:text-zinc-200">
-              {brandConfig.ipfsHash || "ipfs://bafybeic7stormsalebrand"}
-            </span>
-          </div>
+          {brandConfig.ipfsHash && (
+            <div className="mt-4 md:mt-0 flex items-center space-x-2 text-xs font-mono text-zinc-500">
+              <span>Decentralized IPFS Metadata:</span>
+              <span className="font-bold text-zinc-800 dark:text-zinc-200">
+                {brandConfig.ipfsHash}
+              </span>
+            </div>
+          )}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {mockCampaigns.map((camp) => (
+        {loadState.status === "missing" && (
+          <div
+            data-testid="live-campaign-missing"
+            className="max-w-2xl mx-auto bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl p-8 text-center space-y-2"
+          >
+            <h4 className="text-lg font-bold">Open a campaign link</h4>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">
+              This page shows one live campaign. Add its id to the link, for example{" "}
+              <span className="font-mono">
+                ?brand={brandConfig.subdomain}&amp;c=&lt;campaignId&gt;
+              </span>
+              , to load its on-chain terms.
+            </p>
+          </div>
+        )}
+
+        {loadState.status === "invalid" && (
+          <div
+            data-testid="live-campaign-invalid"
+            role="alert"
+            className="max-w-2xl mx-auto bg-white dark:bg-zinc-900 border border-rose-200 dark:border-rose-900 rounded-3xl p-8 text-center space-y-2"
+          >
+            <h4 className="text-lg font-bold">Invalid campaign link</h4>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">
+              The campaign id in this link is not a whole-number campaign id. Check the link and try
+              again.
+            </p>
+          </div>
+        )}
+
+        {loadState.status === "loading" && (
+          <div
+            data-testid="live-campaign-loading"
+            role="status"
+            className="max-w-2xl mx-auto bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl p-8 text-center"
+          >
+            <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">
+              Loading campaign #{campaignId} from Stellar…
+            </p>
+          </div>
+        )}
+
+        {(loadState.status === "not-found" || loadState.status === "error") && (
+          <div
+            data-testid="live-campaign-unavailable"
+            role="alert"
+            className="max-w-2xl mx-auto bg-white dark:bg-zinc-900 border border-rose-200 dark:border-rose-900 rounded-3xl p-8 text-center space-y-4"
+          >
+            <div className="space-y-2">
+              <h4 className="text-lg font-bold">
+                {loadState.status === "not-found"
+                  ? `Campaign #${campaignId} was not found on-chain`
+                  : "Could not load this campaign"}
+              </h4>
+              <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                {loadState.status === "not-found"
+                  ? "No campaign with this id exists in the escrow contract. Check the link and try again."
+                  : loadState.message}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setReloadCount((count) => count + 1)}
+              className="rounded-xl font-semibold text-xs"
+            >
+              Retry
+            </Button>
+          </div>
+        )}
+
+        {loadState.status === "loaded" && campaign && availability && (
+          <div className="max-w-2xl mx-auto">
             <div
-              key={camp.id}
+              data-testid="live-campaign-card"
               className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl p-6 shadow-sm hover:shadow-xl transition-all flex flex-col justify-between"
             >
               <div>
                 <div className="flex items-center justify-between text-xs font-semibold text-zinc-500 mb-2">
                   <span className="px-2.5 py-1 bg-slate-100 dark:bg-zinc-800 rounded-full font-mono">
-                    #{camp.id}
+                    #{campaign.id}
                   </span>
-                  <span className="text-emerald-600 dark:text-emerald-400 font-bold flex items-center">
+                  <span
+                    data-testid="live-campaign-status"
+                    className={
+                      availability.purchasable
+                        ? "text-emerald-600 dark:text-emerald-400 font-bold flex items-center"
+                        : "text-rose-600 dark:text-rose-400 font-bold flex items-center"
+                    }
+                  >
                     <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
-                    Escrow Funded
+                    {availability.label}
                   </span>
                 </div>
 
                 <h4 className="text-lg font-bold text-zinc-900 dark:text-white mt-1">
-                  {camp.name}
+                  {loadState.metadata?.name ?? `Campaign #${campaign.id}`}
                 </h4>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  Category: {camp.category}
-                </p>
+                {(loadState.metadata?.description || loadState.metadata?.category) && (
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    {loadState.metadata.description ?? `Category: ${loadState.metadata.category}`}
+                  </p>
+                )}
 
                 <div className="mt-6 p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/50 space-y-2 text-xs">
                   <div className="flex justify-between">
@@ -335,41 +574,87 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
                       className="font-bold text-base"
                       style={{ color: brandConfig.primaryColor }}
                     >
-                      {camp.commission}
+                      {formatCampaignCommission(campaign.commission_rate)}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-zinc-500">Avg Affiliate Payout:</span>
+                    <span className="text-zinc-500">Remaining Budget:</span>
                     <span className="font-bold text-zinc-800 dark:text-zinc-200">
-                      {camp.avgPayout}
+                      {formatCampaignBudget(
+                        campaign.remaining_budget,
+                        campaign.assetCode ?? (campaign.asset ? "units" : "XLM"),
+                      )}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-zinc-500">Locked Campaign Escrow:</span>
+                    <span className="text-zinc-500">Clearing Period:</span>
                     <span className="font-bold text-zinc-800 dark:text-zinc-200">
-                      {camp.escrowLocked}
+                      {formatClearingPeriod(campaign.clearing_period)}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-zinc-500">Clearing Maturity:</span>
+                    <span className="text-zinc-500">Status:</span>
                     <span className="font-bold text-zinc-800 dark:text-zinc-200">
-                      {camp.clearingDays} Days
+                      {campaign.active ? "Active" : "Closed"}
                     </span>
                   </div>
+                  {campaign.advertiser && (
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">Advertiser:</span>
+                      <span
+                        className="font-bold font-mono text-zinc-800 dark:text-zinc-200"
+                        title={campaign.advertiser}
+                      >
+                        {shortAddress(campaign.advertiser)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  data-testid="checkout-affiliate"
+                  className="mt-4 p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 text-xs space-y-1"
+                >
+                  {selfReferralBlocked ? (
+                    <p className="text-rose-600 dark:text-rose-400 font-semibold">
+                      Self-referral is not allowed: the connected wallet is the attributed
+                      affiliate, so no affiliate will be credited for this checkout.
+                    </p>
+                  ) : attribution ? (
+                    <>
+                      <p className="text-zinc-500">Affiliate credited at checkout:</p>
+                      <p
+                        className="font-bold font-mono text-zinc-800 dark:text-zinc-200 break-all"
+                        title={attribution.affiliateAddress}
+                      >
+                        {shortAddress(attribution.affiliateAddress)}
+                      </p>
+                      <p className="text-zinc-500">
+                        Attribution saved until{" "}
+                        {new Date(attribution.expiresAt).toLocaleDateString()}.
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-zinc-500">
+                      No affiliate attributed yet. Open a referral link (
+                      <span className="font-mono">?c={campaign.id}&amp;ref=G…</span>) and the
+                      affiliate will be saved here for checkout.
+                    </p>
+                  )}
                 </div>
               </div>
 
               <div className="mt-6 space-y-2.5">
                 <Button
                   type="button"
-                  onClick={() => handleCopyReferralLink(camp.id)}
+                  onClick={() => handleCopyReferralLink(campaign.id)}
                   style={{
                     backgroundColor: brandConfig.primaryColor,
                     color: textColor,
                   }}
                   className="w-full rounded-xl font-bold text-sm shadow hover:opacity-90 flex items-center justify-center gap-2"
                 >
-                  {copiedCampaignId === camp.id ? (
+                  {copiedCampaignId === campaign.id ? (
                     <>
                       <Check className="w-4 h-4" />
                       <span>Referral Link Copied</span>
@@ -385,32 +670,39 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={purchasingCampaignId === camp.id}
-                  onClick={() => handleTestSale(camp.id)}
+                  data-testid="live-campaign-test-purchase"
+                  disabled={
+                    purchasingCampaignId === campaign.id ||
+                    !availability.purchasable ||
+                    selfReferralBlocked
+                  }
+                  onClick={() => handleTestSale(campaign.id)}
                   className="w-full rounded-xl font-semibold text-xs flex items-center justify-center gap-2"
                 >
                   <ShoppingBag className="w-3.5 h-3.5" />
                   <span>
-                    {purchasingCampaignId === camp.id
+                    {purchasingCampaignId === campaign.id
                       ? "Recording Sale..."
-                      : "Complete Test Purchase (100 XLM)"}
+                      : availability.purchasable
+                        ? "Complete Test Purchase (100 XLM)"
+                        : `Test Purchase Unavailable (${availability.label})`}
                   </span>
                 </Button>
 
-                {saleReceipt?.campaignId === camp.id && saleReceipt.txHash && (
+                {saleReceipt?.campaignId === campaign.id && saleReceipt.txHash && (
                   <p className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 break-all">
                     Sale recorded: {saleReceipt.txHash.slice(0, 18)}...
                   </p>
                 )}
-                {saleReceipt?.campaignId === camp.id && saleReceipt.error && (
+                {saleReceipt?.campaignId === campaign.id && saleReceipt.error && (
                   <p className="text-[11px] text-rose-600 dark:text-rose-400">
                     {saleReceipt.error}
                   </p>
                 )}
               </div>
             </div>
-          ))}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Footer */}

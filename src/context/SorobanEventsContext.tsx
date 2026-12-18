@@ -114,11 +114,13 @@ export const SorobanEventsProvider: React.FC<SorobanEventsProviderProps> = ({
     const label =
       topicName === "create_campaign"
         ? "New Campaign Created"
-        : topicName === "log_sale"
+        : topicName === "log_sale" || topicName === "sale_logged"
           ? "Affiliate Sale Logged"
-          : topicName === "claim_payout"
-            ? "Payout Claim Settled"
-            : `Event: ${topicName || "Soroban Contract"}`;
+          : topicName === "sale_audited"
+            ? "Sale Approved by Auditor"
+            : topicName === "claim_payout"
+              ? "Payout Claim Settled"
+              : `Event: ${topicName || "Soroban Contract"}`;
 
     showNotification({
       type: "info",
