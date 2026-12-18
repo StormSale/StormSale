@@ -54,6 +54,12 @@ import {
 } from "../../lib/stellar";
 import { STELLAR_CONFIG } from "../../config/stellar";
 import {
+  explorerTxUrl,
+  fetchAdvertiserCampaigns,
+  isOnChainTxHash,
+} from "../../lib/advertiserCampaigns";
+import { RefundEscrowDialog } from "./RefundEscrowDialog";
+import {
   type AutoTopUpConfig,
   getDefaultAutoTopUpConfig,
   getStoredAutoTopUpConfig,
@@ -91,7 +97,62 @@ export { initialMockCampaigns, mockCampaigns };
  * and refundable balance claims.
  */
 export const MyCampaignsList = () => {
-  const [campaigns, setCampaigns] = useState<Campaign[]>(initialMockCampaigns);
+  const {
+    refundCampaignEscrow,
+    topUpCampaignEscrow,
+    tokenAllowance,
+    approveTokenAllowance,
+    refreshTokenAllowance,
+    refreshBalances,
+    isConnected,
+    userAddress,
+    connectorType,
+  } = useWeb3();
+
+  // #691: a connected non-mock wallet sees only its on-chain campaigns. The
+  // fixtures remain for the mock connector and the disconnected preview.
+  const isLive = Boolean(isConnected && userAddress && connectorType && connectorType !== "mock");
+  const [campaigns, setCampaigns] = useState<Campaign[]>(() =>
+    isLive ? [] : initialMockCampaigns,
+  );
+  const [liveLoad, setLiveLoad] = useState<
+    | { status: "idle" }
+    | { status: "loading" }
+    | { status: "ready" }
+    | { status: "error"; message: string }
+  >({ status: isLive ? "loading" : "idle" });
+  const [liveReloadKey, setLiveReloadKey] = useState(0);
+
+  useEffect(() => {
+    if (!isLive || !userAddress) {
+      setLiveLoad({ status: "idle" });
+      setCampaigns(initialMockCampaigns);
+      return;
+    }
+    let cancelled = false;
+    setLiveLoad({ status: "loading" });
+    setCampaigns([]);
+    fetchAdvertiserCampaigns(userAddress)
+      .then((live) => {
+        if (cancelled) return;
+        setCampaigns(live);
+        setLiveLoad({ status: "ready" });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setLiveLoad({
+          status: "error",
+          message: error instanceof Error ? error.message : "Could not load on-chain campaigns.",
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLive, userAddress, liveReloadKey]);
+
+  // #693: refund confirmation dialog and the last confirmed refund per campaign.
+  const [refundDialogCampaign, setRefundDialogCampaign] = useState<Campaign | null>(null);
+  const [refundTxByCampaign, setRefundTxByCampaign] = useState<Record<string, string>>({});
   const [filters, setFilters] = useFilterState<CampaignFilters>(
     CAMPAIGN_FILTERS_KEY,
     campaignFiltersSchema,
@@ -130,17 +191,6 @@ export const MyCampaignsList = () => {
   const [formConfig, setFormConfig] = useState<AutoTopUpConfig | null>(null);
   const [customAllowanceAmount, setCustomAllowanceAmount] = useState<string>("5000");
 
-  const {
-    refundCampaignEscrow,
-    topUpCampaignEscrow,
-    tokenAllowance,
-    approveTokenAllowance,
-    refreshTokenAllowance,
-    isConnected,
-    userAddress,
-    connectorType,
-  } = useWeb3();
-
   // Subgraph / Goldsky Indexer Query Integration with RPC Fallback (#202)
   const {
     data: indexerData,
@@ -164,14 +214,17 @@ export const MyCampaignsList = () => {
               totalRevenue: remote.totalVolumeXlm
                 ? `${remote.totalVolumeXlm} XLM`
                 : local.totalRevenue,
-              escrowBalance: remote.remainingEscrowBalance ?? local.escrowBalance,
+              // Live budgets come from get_campaign, not the indexer copy.
+              escrowBalance: isLive
+                ? local.escrowBalance
+                : (remote.remainingEscrowBalance ?? local.escrowBalance),
             };
           }
           return local;
         });
       });
     }
-  }, [indexerData]);
+  }, [indexerData, isLive]);
   const { showNotification } = useNotification();
   const { hasCapability, currentRole } = useOrganization();
   const canRefillEscrow = hasCapability("escrow:refill");
@@ -682,15 +735,6 @@ export const MyCampaignsList = () => {
       return;
     }
 
-    if (campaign.status !== "Completed") {
-      showNotification({
-        type: "error",
-        title: "Campaign Still Active",
-        message: "Escrow refunds are only permitted for ended or completed campaigns",
-      });
-      return;
-    }
-
     if (campaign.isRefunded || campaign.escrowBalance <= 0) {
       showNotification({
         type: "info",
@@ -725,9 +769,27 @@ export const MyCampaignsList = () => {
       return;
     }
 
-    setRefundingCampaignId(campaign.id);
-    const refundAmount = campaign.escrowBalance;
+    setRefundDialogCampaign(campaign);
+  };
 
+  /**
+   * Submits `refund_escrow(advertiser, campaign_id)` after the advertiser
+   * confirmed the refundable budget. The contract refunds the whole remaining
+   * budget and sets `active: false`; it has no pause check, so this works while
+   * the protocol is paused (#693).
+   */
+  const executeRefund = async (campaign: Campaign, refundAmount: number) => {
+    const campaignId = campaign.onChainId ?? Number(campaign.id);
+    if (!Number.isInteger(campaignId) || campaignId < 0) {
+      showNotification({
+        type: "error",
+        title: "Refund Failed",
+        message: `Campaign "${campaign.name}" has no on-chain id.`,
+      });
+      return;
+    }
+
+    setRefundingCampaignId(campaign.id);
     try {
       showNotification({
         type: "info",
@@ -735,18 +797,39 @@ export const MyCampaignsList = () => {
         message: `Withdrawing ${refundAmount.toLocaleString()} XLM unused escrow on Soroban...`,
       });
 
-      const result = await refundCampaignEscrow(parseInt(campaign.id) || 1);
+      const result = await refundCampaignEscrow(campaignId);
+      if (isLive && !isOnChainTxHash(result?.txHash)) {
+        throw new Error("The refund was not confirmed on-chain (no transaction hash returned).");
+      }
 
       setCampaigns((prev) =>
-        prev.map((c) => (c.id === campaign.id ? { ...c, escrowBalance: 0, isRefunded: true } : c)),
+        prev.map((c) =>
+          c.id === campaign.id
+            ? {
+                ...c,
+                status: "Completed",
+                escrowBalance: 0,
+                currentBalanceXlm: 0,
+                isRefunded: true,
+              }
+            : c,
+        ),
       );
+      if (result?.txHash) {
+        setRefundTxByCampaign((prev) => ({ ...prev, [campaign.id]: result.txHash as string }));
+      }
+      setRefundDialogCampaign(null);
+      void refreshBalances?.();
 
       showNotification({
         type: "success",
         title: "Escrow Refund Confirmed!",
         message: `Successfully refunded ${refundAmount.toLocaleString()} XLM to ${
           userAddress ? formatStellarAddress(userAddress) : "your wallet"
-        }. Tx: ${result.txHash ? result.txHash.slice(0, 10) + "..." : "Confirmed"}`,
+        }. Tx: ${result?.txHash ? result.txHash.slice(0, 10) + "..." : "Confirmed"}`,
+        ...(isOnChainTxHash(result?.txHash)
+          ? { actionLabel: "View on Stellar Expert", actionUrl: explorerTxUrl(result.txHash) }
+          : {}),
       });
     } catch (error: unknown) {
       console.error("Error refunding escrow:", error);
@@ -754,7 +837,7 @@ export const MyCampaignsList = () => {
       showNotification({
         type: "error",
         title: "Refund Failed",
-        message,
+        message: decodeSorobanContractError(new Error(message)),
       });
     } finally {
       setRefundingCampaignId(null);
@@ -1087,7 +1170,51 @@ export const MyCampaignsList = () => {
       </div>
 
       {/* Campaign cards */}
-      {filtered.length === 0 ? (
+      {isLive && liveLoad.status === "loading" ? (
+        <Card className="border border-slate-200 dark:border-zinc-800 shadow-sm rounded-2xl bg-white dark:bg-zinc-900/50">
+          <CardContent className="py-20 text-center">
+            <RefreshCw className="w-8 h-8 mx-auto mb-4 animate-spin text-indigo-500" />
+            <p role="status" className="text-zinc-500 dark:text-zinc-400 font-medium">
+              Loading your on-chain campaigns…
+            </p>
+          </CardContent>
+        </Card>
+      ) : isLive && liveLoad.status === "error" ? (
+        <Card className="border border-rose-200 dark:border-rose-900/50 shadow-sm rounded-2xl bg-white dark:bg-zinc-900/50">
+          <CardContent className="py-16 text-center">
+            <AlertTriangle className="w-8 h-8 mx-auto mb-4 text-rose-500" />
+            <div role="alert">
+              <h3 className="text-lg font-bold text-zinc-900 dark:text-white mb-2">
+                Could not load your campaigns
+              </h3>
+              <p className="text-sm text-zinc-500 dark:text-zinc-400 mb-6">{liveLoad.message}</p>
+            </div>
+            <Button type="button" onClick={() => setLiveReloadKey((k) => k + 1)}>
+              <RefreshCw className="w-4 h-4 mr-2" />
+              Retry
+            </Button>
+          </CardContent>
+        </Card>
+      ) : isLive && campaigns.length === 0 ? (
+        <Card
+          data-testid="live-campaigns-empty"
+          className="border border-slate-200 dark:border-zinc-800 shadow-sm rounded-2xl bg-white dark:bg-zinc-900/50"
+        >
+          <CardContent className="py-20 text-center">
+            <div className="w-20 h-20 bg-indigo-50 dark:bg-indigo-950/40 rounded-full flex items-center justify-center mx-auto mb-6">
+              <Plus className="w-10 h-10 text-indigo-500" />
+            </div>
+            <h3 className="text-xl font-bold text-zinc-900 dark:text-white mb-2">
+              Create your first live campaign
+            </h3>
+            <p className="text-zinc-500 dark:text-zinc-400 mb-8 max-w-md mx-auto">
+              No campaigns owned or operated by{" "}
+              {userAddress ? formatStellarAddress(userAddress) : "this wallet"} exist on-chain yet.
+              Use Create Campaign to lock an escrow budget on Soroban.
+            </p>
+          </CardContent>
+        </Card>
+      ) : filtered.length === 0 ? (
         <Card className="border border-slate-200 dark:border-zinc-800 shadow-sm rounded-2xl bg-white dark:bg-zinc-900/50">
           <CardContent className="py-20 text-center">
             <div className="w-20 h-20 bg-slate-100 dark:bg-zinc-800 rounded-full flex items-center justify-center mx-auto mb-6">
@@ -1455,6 +1582,16 @@ export const MyCampaignsList = () => {
                               Escrow Refunded ({campaign.escrowInitial.toLocaleString()} XLM
                               Settled)
                             </span>
+                            {isOnChainTxHash(refundTxByCampaign[campaign.id]) && (
+                              <a
+                                href={explorerTxUrl(refundTxByCampaign[campaign.id])}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-indigo-600 dark:text-indigo-400 underline"
+                              >
+                                View tx
+                              </a>
+                            )}
                           </div>
                         ) : isLargeRefund(campaign.escrowBalance) ? (
                           (() => {
@@ -1615,6 +1752,18 @@ export const MyCampaignsList = () => {
                           <Button
                             type="button"
                             variant="outline"
+                            disabled={!hasCapability("escrow:refund") || isRefundingThis}
+                            onClick={() => handleRefund(campaign)}
+                            title="Close campaign and refund remaining escrow"
+                            aria-label={`Close ${campaign.name} and refund escrow`}
+                            className="h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800"
+                          >
+                            <RotateCcw className="w-4 h-4 text-zinc-600 dark:text-zinc-400" />
+                          </Button>
+
+                          <Button
+                            type="button"
+                            variant="outline"
                             onClick={() => openConfigModal(campaign)}
                             title="Configure Automated Escrow Top-Up"
                             className="h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800"
@@ -1727,6 +1876,16 @@ export const MyCampaignsList = () => {
               ),
             );
           }}
+        />
+      )}
+
+      {refundDialogCampaign && (
+        <RefundEscrowDialog
+          campaign={refundDialogCampaign}
+          live={isLive}
+          isSubmitting={refundingCampaignId === refundDialogCampaign.id}
+          onCancel={() => setRefundDialogCampaign(null)}
+          onConfirm={(amount) => void executeRefund(refundDialogCampaign, amount)}
         />
       )}
 
