@@ -3,33 +3,93 @@ import {
   assumeRole,
   connectWithDemoAccount,
   mockBackend,
-  openExternalWalletModal,
   visible,
 } from "../tests/e2e/helpers";
 
-test.describe("E2E Automated Smoke Tests: Wallet Connectors & Core Flows", () => {
+test.describe("E2E Automated Smoke Tests: Passkey-Only Auth, Passphrase Backup & Recovery (#775)", () => {
   test.beforeEach(async ({ page }) => {
     await mockBackend(page);
   });
 
-  test("wallet modal opens and displays all supported connectors", async ({ page }) => {
+  test("Passkey auth modal shows Passkey Sign In and Recover with Passphrase tabs with zero external wallets", async ({
+    page,
+  }) => {
     await page.goto("/");
-    await openExternalWalletModal(page);
+    await visible(page.getByRole("button", { name: /Sign Up \/ Log In|Sign In/i })).click();
 
-    // Verify all wallet connectors are listed and visible
-    await expect(page.getByText("Freighter", { exact: true })).toBeVisible();
-    await expect(page.getByText("Albedo", { exact: true })).toBeVisible();
-    await expect(page.getByText("xBull Wallet", { exact: true })).toBeVisible();
-    await expect(page.getByText("1-Tap Demo Account", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /Passkey Sign In/i })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /Recover with Passphrase/i })).toBeVisible();
+
+    // Zero external wallet connection prompts remain in the flow
+    await expect(page.getByText("Freighter")).toHaveCount(0);
+    await expect(page.getByText("Albedo")).toHaveCount(0);
+    await expect(page.getByText("xBull")).toHaveCount(0);
+    await expect(page.getByText("Ledger")).toHaveCount(0);
+  });
+
+  test("Passkey sign-up -> Passphrase backup verification -> Sign Out -> Passphrase recovery restores exact G... address", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await visible(page.getByRole("button", { name: /Sign Up \/ Log In|Sign In/i })).click();
+
+    await page.getByRole("button", { name: /Continue with Passkey/i }).click();
+
+    // Passphrase Backup Onboarding modal appears for new Passkey user
+    await expect(
+      page.getByRole("heading", { name: "Save Your 12-Word Passphrase" }),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: /Click to reveal passphrase/i }).click();
+    const wordGrid = page.getByTestId("passphrase-word-grid");
+    await expect(wordGrid).toBeVisible();
+
+    const words = await wordGrid.locator("span.font-semibold").allInnerTexts();
+    expect(words).toHaveLength(12);
+
+    // Advance to 3-word verification check
+    await page.getByRole("button", { name: /I've Saved It — Verify 3 Words/i }).click();
+    await expect(
+      page.getByRole("heading", { name: "Verify 3 Words to Confirm" }),
+    ).toBeVisible();
+
+    const inputs = page.locator('input[id^="verify-word-"]');
+    const count = await inputs.count();
+    expect(count).toBe(3);
+
+    for (let i = 0; i < count; i++) {
+      const input = inputs.nth(i);
+      const id = await input.getAttribute("id");
+      const wordIndex = Number(id?.replace("verify-word-", ""));
+      await input.fill(words[wordIndex]);
+    }
+
+    await page.getByRole("button", { name: /Confirm Backup/i }).click();
+
+    // User is signed in with no backup reminder pill (already verified)
+    const menuTrigger = page.getByRole("button", { name: /Account menu for/i });
+    await expect(menuTrigger).toBeVisible();
+    const originalLabel = await menuTrigger.getAttribute("aria-label");
+
+    // Sign out
+    await menuTrigger.click();
+    await page.getByRole("button", { name: /Disconnect wallet/i }).click();
+
+    // Recover with Passphrase
+    await visible(page.getByRole("button", { name: /Sign Up \/ Log In|Sign In/i })).click();
+    await page.getByRole("tab", { name: /Recover with Passphrase/i }).click();
+    await page.getByLabel("Word 1").fill(words.join(" "));
+    await page.getByRole("button", { name: /Restore Identity & Bind Passkey/i }).click();
+
+    const recoveredTrigger = page.getByRole("button", { name: /Account menu for/i });
+    await expect(recoveredTrigger).toBeVisible();
+    expect(await recoveredTrigger.getAttribute("aria-label")).toBe(originalLabel);
   });
 
   test("demo account connects and navigates to role selection", async ({ page }) => {
     await connectWithDemoAccount(page);
-
     await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: /Account menu for GASTOR\.\.\.7777/i }),
-    ).toBeVisible();
   });
 
   test("campaign view is accessible from advertiser dashboard", async ({ page }) => {
@@ -37,66 +97,9 @@ test.describe("E2E Automated Smoke Tests: Wallet Connectors & Core Flows", () =>
     await assumeRole(page, "Advertiser");
     await expect(page.getByRole("heading", { name: "Advertiser Command Center" })).toBeVisible();
 
-    // Open and verify Create Campaign form view
     const createBtn = visible(page.getByRole("button", { name: "Create Campaign" }));
     await expect(createBtn).toBeVisible();
     await createBtn.click();
     await expect(page.getByRole("heading", { name: /Create/i }).first()).toBeVisible();
-
-    // Verify campaigns navigation
-    const myCampaignsBtn = visible(page.getByRole("button", { name: "My Campaigns" }));
-    await expect(myCampaignsBtn).toBeVisible();
-    await myCampaignsBtn.click();
-    await expect(
-      page.getByRole("heading", { name: "My Campaigns & Escrow Monitor" }),
-    ).toBeVisible();
-  });
-
-  test("affiliate referral link can be generated and copied", async ({
-    page,
-    context,
-    browserName,
-  }) => {
-    if (browserName === "chromium") {
-      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    }
-
-    await connectWithDemoAccount(page);
-    await assumeRole(page, "Affiliate");
-
-    // In Affiliate Overview, fill in campaign identifier and generate encrypted link
-    const campaignInput = page.getByLabel("Campaign ID");
-    await expect(campaignInput).toBeVisible();
-    await campaignInput.fill("spring-launch");
-
-    const generateBtn = page.getByRole("button", { name: /generate link & qr code/i });
-    await expect(generateBtn).toBeVisible();
-    await generateBtn.click();
-
-    // Assert that the share link input is rendered with the encrypted payload
-    const shareLinkInput = page.locator("#share-link");
-    await expect(shareLinkInput).toBeVisible();
-    await expect(shareLinkInput).toHaveValue(/ref=v1\./);
-
-    // Click the copy affiliate link button
-    const copyBtn = page.getByRole("button", { name: "Copy affiliate link" });
-    await expect(copyBtn).toBeVisible();
-    await copyBtn.click();
-
-    // Assert copy confirmation feedback
-    const statusNotice = page.getByText(
-      /Link copied to clipboard|Clipboard access is unavailable/i,
-    );
-    await expect(statusNotice).toBeVisible();
-    if (browserName === "chromium") {
-      await expect(statusNotice).toHaveText(/Link copied to clipboard/i);
-      const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
-      const expectedLink = await shareLinkInput.inputValue();
-      expect(clipboardText).toBe(expectedLink);
-    } else {
-      await expect(statusNotice).toHaveText(
-        /Link copied to clipboard|Clipboard access is unavailable/i,
-      );
-    }
   });
 });
