@@ -5,6 +5,7 @@ import {
   logSaleContractCall,
   claimPayoutContractCall,
   refundCampaignEscrowContractCall,
+  decodeSorobanContractError,
   type WalletType,
 } from "../../../lib/stellar";
 import { topUpCampaignEscrowContractCall } from "../../../lib/escrowTopUp";
@@ -209,54 +210,45 @@ export function useSorobanOperations({
           `[Soroban] Logging sale for Campaign #${campaignId}: Affiliate=${affiliateAddress}, Amount=${amountXlm} XLM`,
         );
 
-        if (isWalletExtensionConnector(connectorType)) {
-          const res = await logSaleContractCall(
-            userAddress,
-            campaignId,
-            affiliateAddress,
-            amountXlm,
-            connectorType,
-            recruiterAddress,
-            commissionRatePercent,
+        if (!isWalletExtensionConnector(connectorType)) {
+          // #713: never fabricate a sale confirmation. log_sale requires a
+          // real Stellar wallet that can sign the Soroban invocation.
+          throw new Error(
+            `log_sale requires a connected Stellar wallet (Freighter, Albedo, xBull, Ledger, or Passkey); current connector: ${connectorType ?? "none"}.`,
           );
-          if (!res.success) {
-            return res;
-          }
-
-          const split = recordReferralSale({
-            campaignId,
-            saleAmountXlm: amountXlm,
-            sellingAffiliateAddress: affiliateAddress,
-            totalCommissionRatePercent: commissionRatePercent ?? 10.0,
-            txHash: res.txHash,
-          });
-
-          void dispatchWebhookEvent("conversion.confirmed", {
-            id: `sale_${res.txHash}`,
-            event: "conversion.confirmed",
-            created_at: new Date().toISOString(),
-            campaign_id: campaignId,
-            affiliate_address: affiliateAddress,
-            sale_amount_xlm: amountXlm,
-            commission_earned_xlm: split.sellingAffiliateCommissionXlm,
-            recruiter_address: split.recruiterAddress,
-            recruiter_override_xlm: split.recruiterOverrideCommissionXlm,
-            tx_hash: res.txHash,
-          });
-
-          return { ...res, split };
         }
 
-        const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
+        const res = await logSaleContractCall(
+          userAddress,
+          campaignId,
+          affiliateAddress,
+          amountXlm,
+          connectorType,
+          recruiterAddress,
+          commissionRatePercent,
+        );
+        if (!res.success || !res.txHash) {
+          const detail =
+            res && typeof res === "object" && "error" in res
+              ? String((res as { error?: unknown }).error ?? "")
+              : "";
+          throw new Error(
+            decodeSorobanContractError(
+              detail || "log_sale returned no transaction hash; sale is not confirmed on-chain.",
+            ),
+          );
+        }
+
         const split = recordReferralSale({
           campaignId,
           saleAmountXlm: amountXlm,
           sellingAffiliateAddress: affiliateAddress,
           totalCommissionRatePercent: commissionRatePercent ?? 10.0,
-          txHash: mockTxHash,
+          txHash: res.txHash,
         });
+
         void dispatchWebhookEvent("conversion.confirmed", {
-          id: `sale_${mockTxHash}`,
+          id: `sale_${res.txHash}`,
           event: "conversion.confirmed",
           created_at: new Date().toISOString(),
           campaign_id: campaignId,
@@ -265,13 +257,10 @@ export function useSorobanOperations({
           commission_earned_xlm: split.sellingAffiliateCommissionXlm,
           recruiter_address: split.recruiterAddress,
           recruiter_override_xlm: split.recruiterOverrideCommissionXlm,
-          tx_hash: mockTxHash,
+          tx_hash: res.txHash,
         });
-        return {
-          success: true,
-          txHash: mockTxHash,
-          split,
-        };
+
+        return { ...res, split };
       },
       `${amountXlm} XLM`,
     );

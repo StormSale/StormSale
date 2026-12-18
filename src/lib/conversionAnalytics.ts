@@ -7,7 +7,7 @@
  *  - Calculates click-to-sale ratios (CVR %) for active short-links and aggregate portfolios.
  *  - Computes trend directions ("up" | "down" | "neutral") and delta percentages against baselines.
  *  - Synchronizes link performance in real-time with backend conversion records.
- *  - Resilient to network/offline mode with deterministic fallback conversion data.
+ *  - No mock/demo fallback: backend failures propagate to the caller.
  */
 
 import type { CustomShortLink } from "../types/affiliateLink";
@@ -50,86 +50,10 @@ export interface AggregateConversionAnalytics {
 
 export interface SyncConversionsResult {
   conversions: CustomerConversion[];
-  source: "backend" | "mock";
+  /** Always the live backend — there is no demo/mock fallback. */
+  source: "backend";
   syncedAt: string;
 }
-
-/**
- * Deterministic default conversion records used when backend API is unreachable
- * or operating in offline/demo preview environments.
- */
-export const DEFAULT_DEMO_CONVERSIONS: CustomerConversion[] = [
-  {
-    id: "conv-101",
-    customerRef: "CUST_STORM_101",
-    affiliateAddress: "Gwallet-one",
-    affiliateName: "Affiliate Pro",
-    campaignId: "7",
-    campaignName: "Technology Campaign",
-    amount: 150,
-    timestamp: new Date(Date.now() - 2 * 86400 * 1000).toISOString(),
-  },
-  {
-    id: "conv-102",
-    customerRef: "CUST_STORM_102",
-    affiliateAddress: "Gwallet-one",
-    affiliateName: "Affiliate Pro",
-    campaignId: "7",
-    campaignName: "Technology Campaign",
-    amount: 280,
-    timestamp: new Date(Date.now() - 3 * 86400 * 1000).toISOString(),
-  },
-  {
-    id: "conv-103",
-    customerRef: "CUST_STORM_103",
-    affiliateAddress: "Gwallet-one",
-    affiliateName: "Affiliate Pro",
-    campaignId: "7",
-    campaignName: "Technology Campaign",
-    amount: 95,
-    timestamp: new Date(Date.now() - 5 * 86400 * 1000).toISOString(),
-  },
-  {
-    id: "conv-104",
-    customerRef: "CUST_STORM_104",
-    affiliateAddress: "Gwallet-one",
-    affiliateName: "Affiliate Pro",
-    campaignId: "7",
-    campaignName: "Technology Campaign",
-    amount: 320,
-    timestamp: new Date(Date.now() - 9 * 86400 * 1000).toISOString(),
-  },
-  {
-    id: "conv-105",
-    customerRef: "CUST_STORM_105",
-    affiliateAddress: "Gwallet-one",
-    affiliateName: "Affiliate Pro",
-    campaignId: "7",
-    campaignName: "Technology Campaign",
-    amount: 210,
-    timestamp: new Date(Date.now() - 14 * 86400 * 1000).toISOString(),
-  },
-  {
-    id: "conv-106",
-    customerRef: "CUST_STORM_106",
-    affiliateAddress: "Gaffiliate-wallet",
-    affiliateName: "Affiliate Pro",
-    campaignId: "spring-launch",
-    campaignName: "Spring Launch",
-    amount: 120,
-    timestamp: new Date(Date.now() - 1 * 86400 * 1000).toISOString(),
-  },
-  {
-    id: "conv-107",
-    customerRef: "CUST_STORM_107",
-    affiliateAddress: "Gaffiliate-wallet",
-    affiliateName: "Affiliate Pro",
-    campaignId: "spring-launch",
-    campaignName: "Spring Launch",
-    amount: 450,
-    timestamp: new Date(Date.now() - 4 * 86400 * 1000).toISOString(),
-  },
-];
 
 /**
  * Calculates Click-to-Sale Ratio (CVR %) with 2 decimal places precision.
@@ -328,32 +252,19 @@ export function computeAggregateConversionAnalytics(
 }
 
 /**
- * Fetches real-time conversions from backend API (/conversions endpoint)
- * with graceful fallback to demo conversions if backend is unreachable.
+ * Fetches real-time conversions from the backend API (/conversions endpoint).
+ * An empty backend response is a real result (zero conversions) and is
+ * returned as-is; failures propagate. There is deliberately no demo/mock
+ * fallback — fabricated conversions must never be presented as live data.
  */
 export async function syncBackendConversions(campaignId?: string): Promise<SyncConversionsResult> {
-  const syncedAt = new Date().toISOString();
-  try {
-    const data = await fetchConversions(campaignId);
-    if (Array.isArray(data) && data.length > 0) {
-      return {
-        conversions: data as CustomerConversion[],
-        source: "backend",
-        syncedAt,
-      };
-    }
-  } catch (error) {
-    console.warn("Backend conversion sync failed, using cached/mock analytics:", error);
+  const data = await fetchConversions(campaignId);
+  if (!Array.isArray(data)) {
+    throw new Error("Conversion service returned an unexpected response.");
   }
-
-  // Graceful fallback for local development & preview environments
-  const filteredMock = campaignId
-    ? DEFAULT_DEMO_CONVERSIONS.filter((c) => c.campaignId === campaignId)
-    : DEFAULT_DEMO_CONVERSIONS;
-
   return {
-    conversions: filteredMock,
-    source: "mock",
-    syncedAt,
+    conversions: data as CustomerConversion[],
+    source: "backend",
+    syncedAt: new Date().toISOString(),
   };
 }

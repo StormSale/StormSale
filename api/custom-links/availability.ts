@@ -10,9 +10,10 @@
  * Responses:
  *   200 OK — { available: boolean, slug: string }
  *   400 — { error: "Missing required query parameter: slug." }
+ *   503 — { error, code: "REDIS_NOT_CONFIGURED", missingEnvVars, guidance }
  */
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { getRedisClient, slugKey } from "../_lib/redis";
+import { getRedisClient, redisErrorResponse, slugKey } from "../_lib/redis";
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "GET") {
@@ -33,7 +34,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       available: exists === 0,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal server error";
-    return res.status(500).json({ error: message });
+    const { status, body } = redisErrorResponse(err);
+    return res.status(status).json(body);
   }
 }
