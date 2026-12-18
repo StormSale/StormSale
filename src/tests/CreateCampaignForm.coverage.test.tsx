@@ -111,6 +111,18 @@ async function fillValidForm(budget = "5") {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Campaign metadata POST (#702) goes to the live backend; stub it here.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ campaignId: 7 }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        }),
+    ),
+  );
+
   web3.current = makeWeb3();
   reserve.current = makeReserve();
 });

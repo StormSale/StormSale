@@ -4,9 +4,9 @@ import type {
   WebhookDeliveryAttempt,
   WebhookEventType,
   ConversionPayloadData,
-  SimulationMode,
 } from "../types/webhook";
-import { generateWebhookSecret, generateWebhookSignature } from "./webhookSecurity";
+import { generateWebhookSecret } from "./webhookSecurity";
+import { dispatchWebhookViaBackend, registerWebhook, type BackendDeliveryAttempt } from "./api";
 import { addErrorBreadcrumb } from "./errorTracking";
 
 const STORAGE_ENDPOINTS_KEY = "stormsale_webhook_endpoints_v1";
@@ -86,42 +86,11 @@ function generateUUID(): string {
 }
 
 /**
- * Generate default seed endpoints dynamically without hardcoded secrets
+ * No seeded demo endpoints: live Testnet execution must only dispatch to
+ * endpoints the advertiser actually registered (#705).
  */
 export function createDefaultWebhookEndpoints(): WebhookEndpoint[] {
-  return [
-    {
-      id: "wh_crm_hubspot",
-      name: "HubSpot Enterprise CRM (Demo)",
-      url: "https://api.crm.stormsale-demo.org/v1/conversions",
-      secret: generateWebhookSecret(),
-      events: ["conversion.confirmed", "payout.claimed"],
-      isActive: true,
-      createdAt: new Date(Date.now() - 86400000 * 2).toISOString(),
-      description: "Production CRM ingestion endpoint for affiliate sale attribute tracking",
-      simulationMode: "mock_200",
-      failureCount: 0,
-      totalDeliveries: 12,
-      lastDeliveryStatus: "delivered",
-      lastDeliveryAt: new Date(Date.now() - 3600000).toISOString(),
-    },
-    {
-      id: "wh_retry_queue_demo",
-      name: "Billing Ingestion Gateway (Flaky Retry Demo)",
-      url: "https://billing-webhook.stormsale-demo.org/postbacks",
-      secret: generateWebhookSecret(),
-      events: ["conversion.confirmed", "commission.escrowed"],
-      isActive: true,
-      createdAt: new Date(Date.now() - 86400000).toISOString(),
-      description:
-        "Simulates transient 503 service unavailable to demonstrate automated exponential backoff",
-      simulationMode: "mock_flaky",
-      failureCount: 2,
-      totalDeliveries: 8,
-      lastDeliveryStatus: "retrying",
-      lastDeliveryAt: new Date(Date.now() - 120000).toISOString(),
-    },
-  ];
+  return [];
 }
 
 // In-memory cache for SSR, Node testing, and active runtime
@@ -163,20 +132,19 @@ export function getRegisteredEndpoints(): WebhookEndpoint[] {
   if (typeof window !== "undefined" && window.localStorage) {
     const raw = localStorage.getItem(STORAGE_ENDPOINTS_KEY);
     if (!raw) {
-      const defaults = createDefaultWebhookEndpoints();
-      localStorage.setItem(STORAGE_ENDPOINTS_KEY, JSON.stringify(defaults));
-      memoryEndpoints = defaults;
+      memoryEndpoints = [];
     } else {
       try {
-        memoryEndpoints = JSON.parse(raw);
+        const parsed = JSON.parse(raw);
+        memoryEndpoints = Array.isArray(parsed) ? parsed : [];
       } catch {
-        memoryEndpoints = createDefaultWebhookEndpoints();
+        memoryEndpoints = [];
       }
     }
   }
 
   if (!memoryEndpoints) {
-    memoryEndpoints = createDefaultWebhookEndpoints();
+    memoryEndpoints = [];
   }
   return memoryEndpoints;
 }
@@ -199,6 +167,32 @@ export function saveWebhookEndpoint(endpoint: WebhookEndpoint): WebhookEndpoint[
     localStorage.setItem(STORAGE_ENDPOINTS_KEY, JSON.stringify(updated));
   }
   return updated;
+}
+
+/**
+ * Registers an endpoint with the live backend (URL + secret hash only, via
+ * POST /api/webhooks) and persists it locally with the backend id. Throws
+ * when the backend is unreachable so the UI never claims registration that
+ * did not happen.
+ */
+export async function registerWebhookEndpoint(
+  endpoint: WebhookEndpoint,
+): Promise<WebhookEndpoint[]> {
+  const registration = await registerWebhook({
+    id: endpoint.backendId || endpoint.id,
+    name: endpoint.name,
+    url: endpoint.url,
+    secret: endpoint.secret,
+    events: endpoint.events,
+    isActive: endpoint.isActive,
+    description: endpoint.description,
+  });
+  return saveWebhookEndpoint({
+    ...endpoint,
+    backendId: registration.backendId || endpoint.backendId || endpoint.id,
+    secretHash: registration.secretHash,
+    simulationMode: "live",
+  });
 }
 
 /**
@@ -353,21 +347,23 @@ export interface DispatchExecutionResult {
   signatureHeader: string;
   error?: string;
   isPermanentFailure?: boolean;
+  /** Retry attempts reported by the backend, oldest first. */
+  backendAttempts?: BackendDeliveryAttempt[];
 }
 
 /**
- * Execute HTTP POST or simulated HTTP response
- * Fresh HMAC signature is generated dynamically for each attempt
+ * Executes delivery through the live backend dispatch endpoint (#705): the
+ * backend performs the real HTTP POST to the registered URL with HMAC
+ * signing server-side and returns the destination status code and retry
+ * logs. There is no simulation/mock mode and no direct browser dispatch.
  */
 export async function executeHttpDispatch(
   delivery: WebhookDelivery,
   endpoint?: WebhookEndpoint,
   timeoutMs = DEFAULT_DELIVERY_TIMEOUT_MS,
+  isTest = false,
 ): Promise<DispatchExecutionResult> {
   const startTime = Date.now();
-  const mode: SimulationMode = endpoint?.simulationMode || "live";
-  const secret = endpoint?.secret || generateWebhookSecret();
-
   if (!isSafeWebhookUrl(delivery.url)) {
     return {
       success: false,
@@ -380,147 +376,46 @@ export async function executeHttpDispatch(
       isPermanentFailure: true,
     };
   }
-
-  // Generate fresh HMAC signature with current attempt timestamp
-  const { signatureHeader, timestamp } = await generateWebhookSignature({
-    payload: delivery.payload,
-    secret,
-  });
-
-  // Simulation handlers for demonstration and sandbox evaluation
-  if (mode === "mock_200") {
-    await new Promise((r) => setTimeout(r, 50));
-    return {
-      success: true,
-      httpStatusCode: 200,
-      statusText: "OK",
-      signatureHeader,
-      responseBody: JSON.stringify({
-        status: "success",
-        received_at: new Date().toISOString(),
-        crm_record_id: `CRM_REC_${Math.floor(100000 + Math.random() * 900000)}`,
-        signature_verified: true,
-      }),
-      durationMs: Date.now() - startTime,
-    };
-  }
-
-  if (mode === "mock_500") {
-    await new Promise((r) => setTimeout(r, 50));
-    return {
-      success: false,
-      httpStatusCode: 500,
-      statusText: "Internal Server Error",
-      signatureHeader,
-      responseBody: JSON.stringify({
-        error: "CRM Database connection pool exhausted",
-        code: "ERR_DB_TIMEOUT",
-        retryable: true,
-      }),
-      durationMs: Date.now() - startTime,
-      error: "HTTP 500: Internal Server Error from remote CRM host",
-    };
-  }
-
-  if (mode === "mock_503") {
-    await new Promise((r) => setTimeout(r, 50));
-    return {
-      success: false,
-      httpStatusCode: 503,
-      statusText: "Service Unavailable",
-      signatureHeader,
-      responseBody: JSON.stringify({
-        error: "CRM Ingestion API is currently under maintenance",
-        retry_after: 30,
-      }),
-      durationMs: Date.now() - startTime,
-      error: "HTTP 503: Service Unavailable",
-    };
-  }
-
-  if (mode === "mock_flaky") {
-    await new Promise((r) => setTimeout(r, 50));
-    const attempt = delivery.attempts + 1;
-    if (attempt < 3) {
-      return {
-        success: false,
-        httpStatusCode: 503,
-        statusText: "Service Unavailable (Transient)",
-        signatureHeader,
-        responseBody: JSON.stringify({
-          error: `Transient backend queue lock (attempt ${attempt} of 3 before recovery)`,
-          retry_in_progress: true,
-        }),
-        durationMs: Date.now() - startTime,
-        error: "HTTP 503: Transient Service Unavailable",
-      };
-    } else {
-      return {
-        success: true,
-        httpStatusCode: 200,
-        statusText: "OK (Recovered)",
-        signatureHeader,
-        responseBody: JSON.stringify({
-          status: "success",
-          message: "CRM Recovered! Postback processed after exponential retry backoff.",
-          recovered_on_attempt: attempt,
-          crm_record_id: `CRM_RETRY_REC_${Math.floor(100000 + Math.random() * 900000)}`,
-        }),
-        durationMs: Date.now() - startTime,
-      };
-    }
-  }
-
-  // Real HTTP dispatch
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
   try {
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      "User-Agent": "StormSale-Conversion-Webhook-Engine/1.0",
-      "X-StormSale-Signature": signatureHeader,
-      "X-StormSale-Event": delivery.event,
-      "X-StormSale-Delivery-Id": delivery.id,
-      "X-StormSale-Timestamp": timestamp.toString(),
-    };
-
-    const res = await fetch(delivery.url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(delivery.payload),
-      signal: controller.signal,
-    });
-
-    const responseText = await res.text();
-    const durationMs = Date.now() - startTime;
-
+    const result = await Promise.race([
+      dispatchWebhookViaBackend({
+        webhookId: endpoint?.backendId || delivery.webhookId,
+        event: delivery.event,
+        payload: delivery.payload,
+        deliveryId: delivery.id,
+        isTest,
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("Backend webhook dispatch timed out.")), timeoutMs),
+      ),
+    ]);
+    const success = result.httpStatusCode >= 200 && result.httpStatusCode < 300;
     return {
-      success: res.ok,
-      httpStatusCode: res.status,
-      statusText: res.statusText || (res.ok ? "OK" : "Error"),
-      signatureHeader,
-      responseBody: responseText.slice(0, 1000),
-      durationMs,
-      error: res.ok ? undefined : `HTTP ${res.status}: ${res.statusText}`,
+      success,
+      httpStatusCode: result.httpStatusCode,
+      statusText: result.statusText,
+      signatureHeader: result.signatureHeader,
+      responseBody: result.responseBody.slice(0, 1000),
+      durationMs: result.durationMs || Date.now() - startTime,
+      error: success
+        ? undefined
+        : result.error || `HTTP ${result.httpStatusCode}: ${result.statusText}`,
+      backendAttempts: result.attempts,
     };
   } catch (err: unknown) {
-    const durationMs = Date.now() - startTime;
-    const message = err instanceof Error ? err.message : "Network dispatch failure";
+    const message = err instanceof Error ? err.message : "Backend dispatch failure";
     return {
       success: false,
       httpStatusCode: 0,
-      statusText: "Network/Connection Failure",
-      signatureHeader,
+      statusText: "Backend Unreachable",
+      signatureHeader: "",
       responseBody: JSON.stringify({
         error: message,
-        hint: "Target host refused connection or CORS policy prevented browser dispatch.",
+        hint: "The StormSale backend (VITE_API_URL) could not dispatch this webhook. Check backend availability and retry.",
       }),
-      durationMs,
+      durationMs: Date.now() - startTime,
       error: message,
     };
-  } finally {
-    clearTimeout(timeoutId);
   }
 }
 
@@ -530,6 +425,7 @@ export async function executeHttpDispatch(
 export async function dispatchDelivery(
   deliveryId: string,
   endpoints?: WebhookEndpoint[],
+  isTest = false,
 ): Promise<WebhookDelivery | null> {
   // Clear any scheduled retry timer for this delivery
   clearPendingRetryTimer(deliveryId);
@@ -558,7 +454,12 @@ export async function dispatchDelivery(
   const endpoint = allEndpoints.find((ep) => ep.id === delivery.webhookId);
 
   try {
-    const result = await executeHttpDispatch(delivery, endpoint);
+    const result = await executeHttpDispatch(
+      delivery,
+      endpoint,
+      DEFAULT_DELIVERY_TIMEOUT_MS,
+      isTest,
+    );
     const now = new Date().toISOString();
     const newAttemptNumber = delivery.attempts + 1;
 
@@ -581,8 +482,26 @@ export async function dispatchDelivery(
       error: result.error,
     };
 
-    delivery.attempts = newAttemptNumber;
-    delivery.logs = [...delivery.logs, attemptLog];
+    if (result.backendAttempts && result.backendAttempts.length > 0) {
+      // Prefer the backend's own retry logs so history reflects the actual
+      // server-side attempts and destination status codes.
+      const backendLogs: WebhookDeliveryAttempt[] = result.backendAttempts.map((attempt, i) => ({
+        attemptNumber: delivery.attempts + i + 1,
+        timestamp: attempt.timestamp,
+        httpStatusCode: attempt.httpStatusCode,
+        statusText: attempt.statusText,
+        durationMs: attempt.durationMs,
+        requestHeaders: attemptLog.requestHeaders,
+        requestPayload: delivery.payload,
+        responseBody: attempt.responseBody,
+        error: attempt.error,
+      }));
+      delivery.attempts = delivery.attempts + backendLogs.length;
+      delivery.logs = [...delivery.logs, ...backendLogs];
+    } else {
+      delivery.attempts = newAttemptNumber;
+      delivery.logs = [...delivery.logs, attemptLog];
+    }
     delivery.updatedAt = now;
 
     const getFreshEndpoint = () =>
@@ -864,7 +783,7 @@ export async function dispatchTestDummyPayload(
         };
 
   const delivery = await createDeliveryRecord(endpoint, eventType, dummyPayload);
-  return await dispatchDelivery(delivery.id);
+  return await dispatchDelivery(delivery.id, undefined, true);
 }
 
 /**

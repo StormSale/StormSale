@@ -1,7 +1,23 @@
-import React from "react";
+import React, { useContext, useEffect, useState } from "react";
 import { type AdvertiserBrandConfig, evaluateWcagCompliance } from "../../lib/branding";
-import { Shield, CheckCircle2, ArrowRight, Sparkles, X } from "lucide-react";
+import { Web3Context } from "../../context/Web3Context";
+import {
+  Shield,
+  CheckCircle2,
+  ArrowRight,
+  Sparkles,
+  X,
+  Copy,
+  Check,
+  ShoppingBag,
+} from "lucide-react";
 import { Button } from "../ui/button";
+import {
+  fetchCampaignMetadataMap,
+  mergeCampaignMetadata,
+  type CampaignMetadata,
+} from "../../lib/api";
+import { decodeSorobanContractError } from "../../lib/stellar";
 
 interface BrandedCampaignViewProps {
   brandConfig: AdvertiserBrandConfig;
@@ -16,6 +32,75 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
 }) => {
   const contrast = evaluateWcagCompliance(brandConfig.primaryColor);
   const textColor = contrast.recommendedTextColor;
+  const web3 = useContext(Web3Context);
+  const [copiedCampaignId, setCopiedCampaignId] = useState<number | null>(null);
+  const [purchasingCampaignId, setPurchasingCampaignId] = useState<number | null>(null);
+  const [saleReceipt, setSaleReceipt] = useState<{
+    campaignId: number;
+    txHash?: string;
+    error?: string;
+  } | null>(null);
+
+  const [metadataById, setMetadataById] = useState<Map<number, CampaignMetadata>>(new Map());
+
+  // Merge live backend metadata over campaigns (#702); unavailable metadata
+  // falls back to the existing display name / "Campaign #<id>".
+  useEffect(() => {
+    let cancelled = false;
+    fetchCampaignMetadataMap([101, 102, 103])
+      .then((map) => {
+        if (!cancelled && map.size > 0) setMetadataById(map);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const urlRef =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("ref") || ""
+      : "";
+  const activeAffiliateRef = urlRef || web3?.userAddress || "";
+
+  const handleCopyReferralLink = async (campaignId: number) => {
+    if (typeof window === "undefined") return;
+    const base = `${window.location.origin}/?brand=${encodeURIComponent(brandConfig.subdomain)}`;
+    const link = activeAffiliateRef
+      ? `${base}&c=${campaignId}&ref=${encodeURIComponent(activeAffiliateRef)}`
+      : `${base}&c=${campaignId}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopiedCampaignId(campaignId);
+      setTimeout(() => setCopiedCampaignId((prev) => (prev === campaignId ? null : prev)), 2000);
+    } catch {
+      // Fallback if clipboard is blocked
+    }
+  };
+
+  const handleTestSale = async (campaignId: number) => {
+    if (!web3?.isConnected || typeof web3.logSaleOnChain !== "function") {
+      setSaleReceipt({
+        campaignId,
+        error: "Sign in first to record a verified referral sale on Stellar Testnet.",
+      });
+      return;
+    }
+    const affiliateTarget = activeAffiliateRef || web3.userAddress || "";
+    setPurchasingCampaignId(campaignId);
+    setSaleReceipt(null);
+    try {
+      const res = await web3.logSaleOnChain(campaignId, affiliateTarget, 100);
+      setSaleReceipt({ campaignId, txHash: res.txHash });
+    } catch (err) {
+      setSaleReceipt({
+        campaignId,
+        error: decodeSorobanContractError(err) || "Could not record referral sale.",
+      });
+    } finally {
+      setPurchasingCampaignId(null);
+    }
+  };
 
   const mockCampaigns = [
     {
@@ -64,7 +149,8 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
         <div className="flex items-center space-x-2">
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
           <span className="font-mono text-zinc-400">
-            https://{brandConfig.subdomain}.stormsale.io
+            https://
+            {brandConfig.customDomain || `${brandConfig.subdomain}.stormsale.io`}
           </span>
           <span className="bg-zinc-800 text-[10px] uppercase font-bold px-2 py-0.5 rounded text-zinc-300">
             Verified Merchant Subdomain
@@ -258,11 +344,26 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
                 </div>
 
                 <h4 className="text-lg font-bold text-zinc-900 dark:text-white mt-1">
-                  {camp.name}
+                  {mergeCampaignMetadata(camp.id, metadataById.get(camp.id), camp.name).name}
                 </h4>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
                   Category: {camp.category}
                 </p>
+                {metadataById.get(camp.id)?.description && (
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                    {metadataById.get(camp.id)?.description}
+                  </p>
+                )}
+                {metadataById.get(camp.id)?.productUrl && (
+                  <a
+                    href={metadataById.get(camp.id)?.productUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs underline hover:opacity-80"
+                  >
+                    {metadataById.get(camp.id)?.brand || "View product"}
+                  </a>
+                )}
 
                 <div className="mt-6 p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/50 space-y-2 text-xs">
                   <div className="flex justify-between">
@@ -295,16 +396,54 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
                 </div>
               </div>
 
-              <div className="mt-6">
+              <div className="mt-6 space-y-2.5">
                 <Button
+                  type="button"
+                  onClick={() => handleCopyReferralLink(camp.id)}
                   style={{
                     backgroundColor: brandConfig.primaryColor,
                     color: textColor,
                   }}
-                  className="w-full rounded-xl font-bold text-sm shadow hover:opacity-90"
+                  className="w-full rounded-xl font-bold text-sm shadow hover:opacity-90 flex items-center justify-center gap-2"
                 >
-                  Join Campaign as Affiliate
+                  {copiedCampaignId === camp.id ? (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>Referral Link Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4" />
+                      <span>Join & Copy Referral Link</span>
+                    </>
+                  )}
                 </Button>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={purchasingCampaignId === camp.id}
+                  onClick={() => handleTestSale(camp.id)}
+                  className="w-full rounded-xl font-semibold text-xs flex items-center justify-center gap-2"
+                >
+                  <ShoppingBag className="w-3.5 h-3.5" />
+                  <span>
+                    {purchasingCampaignId === camp.id
+                      ? "Recording Sale..."
+                      : "Complete Test Purchase (100 XLM)"}
+                  </span>
+                </Button>
+
+                {saleReceipt?.campaignId === camp.id && saleReceipt.txHash && (
+                  <p className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 break-all">
+                    Sale recorded: {saleReceipt.txHash.slice(0, 18)}...
+                  </p>
+                )}
+                {saleReceipt?.campaignId === camp.id && saleReceipt.error && (
+                  <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                    {saleReceipt.error}
+                  </p>
+                )}
               </div>
             </div>
           ))}

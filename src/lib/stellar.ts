@@ -134,6 +134,8 @@ export async function connectAlbedoWallet(): Promise<string> {
   });
 }
 
+export { signFreighterTransaction };
+
 /**
  * Signs a transaction with Albedo web popup.
  */
@@ -233,9 +235,8 @@ export async function signWalletTransaction(
     const { signLedgerTransaction } = await import("./ledgerBridge");
     return await signLedgerTransaction(preparedXdr);
   } else if (walletType === "passkey") {
-    const { authenticateWithPasskey } = await import("./passkeySigner");
-    await authenticateWithPasskey();
-    return preparedXdr;
+    const { signXdrWithPasskey } = await import("./passkeySigner");
+    return await signXdrWithPasskey(preparedXdr, STELLAR_CONFIG.networkPassphrase);
   } else {
     // Mock / Read-only fallback
     return preparedXdr;
@@ -954,9 +955,12 @@ export async function invokeSorobanMethod(
   const txHash = sendResponse.hash;
   let attempts = 0;
   const maxAttempts = 25;
+  const initialPollDelayMs = 1500;
+  const maxPollDelayMs = 10000;
 
   while (attempts < maxAttempts) {
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const pollDelayMs = Math.min(initialPollDelayMs * 2 ** attempts, maxPollDelayMs);
+    await new Promise((resolve) => setTimeout(resolve, pollDelayMs));
     attempts++;
 
     const statusResponse = await rpcFallbackManager.executeWithFallback(async (activeServer) => {
@@ -984,7 +988,7 @@ export async function invokeSorobanMethod(
   }
 
   throw new Error(
-    `Transaction timed out awaiting confirmation after ${maxAttempts} attempts. Hash: ${txHash}`,
+    `Transaction confirmation timed out after ${maxAttempts} attempts. Check transaction ${txHash} status or resume tracking this hash before considering resubmission.`,
   );
 }
 
@@ -1022,12 +1026,13 @@ export async function createCampaignContractCall(
   }
   const rateBasisPoints = Math.floor(commissionRatePercent * 100);
 
+  // The deployed Soroban contract's create_campaign entrypoint accepts exactly 4 arguments:
+  // (advertiser: Address, commission_rate: u32, clearing_period: u32, budget: i128)
   const args: xdr.ScVal[] = [
     new Address(advertiserAddress).toScVal(),
     nativeToScVal(rateBasisPoints, { type: "u32" }),
     nativeToScVal(clearingPeriodSecs, { type: "u32" }),
     nativeToScVal(budgetStroops, { type: "i128" }),
-    new Address(assetConfig.contractAddress).toScVal(),
   ];
 
   const result = await stellarOperations.invokeSorobanMethod(
@@ -1100,6 +1105,49 @@ export async function logSaleContractCall(
     txHash: result.txHash,
     split,
   };
+}
+
+const SOROBAN_CONTRACT_ERRORS: Record<number, string> = {
+  1: "Contract is already initialized. No action is needed — refresh and continue with the existing contract.",
+  2: "Escrow contract is not initialized yet. Ask the contract admin to initialize it before retrying.",
+  3: "Unauthorized: this wallet does not have the required on-chain role. Use Request Role to ask for the Advertiser or Auditor role, then retry.",
+  4: "Invalid amount: the value must be greater than zero. Check the amount and try again.",
+  5: "Campaign not found on-chain. Verify the campaign ID and try again.",
+  6: "No recorded sale found for this campaign and affiliate. Log the sale first, then retry.",
+  7: "This sale's commission has already been claimed. No further action is needed.",
+  8: "Clearing period has not elapsed yet — the payout is still maturing. Wait for the clearing window to end, then retry.",
+  9: "Sale has not been approved by an Auditor yet. Ask an Auditor to approve it, then retry.",
+  10: "Campaign escrow has insufficient remaining budget. Use Top Up Budget to add funds, then retry.",
+  11: "Campaign is no longer active. Create a new campaign or reactivate this one before retrying.",
+  // Codes #12-#16 are not yet documented in this repo; messages stay
+  // human-readable with a safe recovery step instead of raw HostError text.
+  12: "The contract rejected this operation because a campaign limit was exceeded. Reduce the amount or split the operation, then retry.",
+  13: "The contract rejected this operation because the campaign state does not allow it right now. Refresh the campaign status, then retry.",
+  14: "The contract rejected this operation because a required approval or allowance is missing. Approve the token allowance, then retry.",
+  15: "The contract rejected this operation because the deadline or clearing window is invalid. Check the dates and periods, then retry.",
+  16: "The contract rejected this operation due to an internal escrow condition. Refresh, verify balances and roles, then retry; contact support if it persists.",
+};
+
+/**
+ * Decodes Soroban `Error(Contract, #N)` messages into clear user-facing text
+ * with an actionable recovery hint. Raw `HostError` strings are never
+ * returned: unknown contract codes get a generic explanation, and other
+ * errors pass through unchanged so validation messages stay intact.
+ */
+export function decodeSorobanContractError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error ?? "Transaction failed.");
+  const match = raw.match(/Error\(Contract,\s*#(\d+)\)/i);
+  if (match) {
+    const code = Number(match[1]);
+    return (
+      SOROBAN_CONTRACT_ERRORS[code] ??
+      `The contract rejected this transaction (error #${code}). Refresh, verify balances, roles and campaign status, then retry.`
+    );
+  }
+  if (/hosterror/i.test(raw)) {
+    return "The Soroban contract rejected this transaction. Refresh, verify balances, roles and campaign status, then retry.";
+  }
+  return raw;
 }
 
 /**

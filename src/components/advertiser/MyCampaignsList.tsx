@@ -1,4 +1,20 @@
 import { useState, useCallback, useRef, useEffect } from "react";
+import { useIndexerQuery } from "../../hooks/useIndexerQuery";
+import { useFilterState } from "../../hooks/useFilterState";
+import { CAMPAIGN_HISTORY_QUERY, type IndexerCampaign } from "../../lib/indexer/goldskyIndexer";
+import {
+  CAMPAIGN_FILTERS_KEY,
+  DEFAULT_CAMPAIGN_FILTERS,
+  campaignFiltersSchema,
+  initialMockCampaigns,
+  mockCampaigns,
+  statusConfig,
+  type Campaign,
+  type CampaignFilters,
+  type CampaignStatus,
+} from "../../features/b2b/campaigns/types";
+import { AutoTopUpSettingsModal } from "../../features/b2b/campaigns/AutoTopUpSettingsModal";
+import { ManualTopUpModal } from "../../features/b2b/campaigns/ManualTopUpModal";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
 import {
@@ -18,7 +34,6 @@ import {
   SlidersHorizontal,
   RefreshCw,
   ShieldCheck,
-  X,
   AlertCircle,
   Clock,
   Sparkles,
@@ -32,7 +47,8 @@ import { Input } from "../../components/ui/input";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { useNotification } from "../../context/NotificationContext";
 import { useOrganization } from "../../hooks/useOrganization";
-import { formatStellarAddress } from "../../lib/stellar";
+import { decodeSorobanContractError, formatStellarAddress } from "../../lib/stellar";
+import { fetchCampaignMetadataMap, mergeCampaignMetadata } from "../../lib/api";
 import {
   type AutoTopUpConfig,
   getDefaultAutoTopUpConfig,
@@ -60,174 +76,8 @@ import {
   extendContractInstanceTTL,
 } from "../../lib/contractTTL";
 
-export type CampaignStatus = "Active" | "Paused" | "Completed";
-
-export interface Campaign {
-  id: string;
-  onChainId?: number;
-  name: string;
-  status: CampaignStatus;
-  commissionRate: number;
-  clearingPeriod: string;
-  totalSales: number;
-  totalRevenue: string;
-  totalCommissions: string;
-  affiliates: number;
-  createdAt: string;
-  contractAddress: string;
-  escrowInitial: number; // Initial escrow budget (XLM)
-  escrowBalance: number; // Current remaining escrow balance (XLM)
-  isRefunded?: boolean;
-  currentBalanceXlm?: number;
-  initialBudgetXlm?: number;
-  refillThresholdPercent?: number;
-  ttlRemainingLedgers?: number;
-}
-
-export const initialMockCampaigns: Campaign[] = [
-  {
-    id: "1",
-    onChainId: 1,
-    name: "Tech Gadgets Pro",
-    status: "Active",
-    commissionRate: 10,
-    clearingPeriod: "14 Days",
-    totalSales: 124,
-    totalRevenue: "$24,800",
-    totalCommissions: "$2,480",
-    affiliates: 12,
-    createdAt: "2026-04-01",
-    contractAddress: "CA7Q...1234",
-    escrowInitial: 5000,
-    escrowBalance: 3250, // 65.0% - Healthy
-    initialBudgetXlm: 5000,
-    currentBalanceXlm: 3250,
-    refillThresholdPercent: 15,
-    isRefunded: false,
-    ttlRemainingLedgers: 7850, // Low TTL (< 10k ledgers) - requires restoration!
-  },
-  {
-    id: "2",
-    onChainId: 2,
-    name: "Web3 Masterclass",
-    status: "Active",
-    commissionRate: 15,
-    clearingPeriod: "7 Days",
-    totalSales: 89,
-    totalRevenue: "$44,500",
-    totalCommissions: "$6,675",
-    affiliates: 8,
-    createdAt: "2026-04-15",
-    contractAddress: "CB9E...5678",
-    escrowInitial: 10000,
-    escrowBalance: 750, // 7.5% - LOW ESCROW ALERT (< 10%)
-    initialBudgetXlm: 10000,
-    currentBalanceXlm: 750,
-    refillThresholdPercent: 15,
-    isRefunded: false,
-    ttlRemainingLedgers: 420000, // Healthy
-  },
-  {
-    id: "3",
-    onChainId: 3,
-    name: "Crypto Tools Suite",
-    status: "Paused",
-    commissionRate: 12,
-    clearingPeriod: "30 Days",
-    totalSales: 67,
-    totalRevenue: "$33,500",
-    totalCommissions: "$4,020",
-    affiliates: 6,
-    createdAt: "2026-03-20",
-    contractAddress: "CC2K...9012",
-    escrowInitial: 8000,
-    escrowBalance: 680, // 8.5% - LOW ESCROW ALERT (< 10%)
-    initialBudgetXlm: 8000,
-    currentBalanceXlm: 680,
-    refillThresholdPercent: 20,
-    isRefunded: false,
-    ttlRemainingLedgers: 38000, // Warning
-  },
-  {
-    id: "4",
-    onChainId: 4,
-    name: "DeFi Starter Pack",
-    status: "Completed",
-    commissionRate: 8,
-    clearingPeriod: "14 Days",
-    totalSales: 45,
-    totalRevenue: "$22,500",
-    totalCommissions: "$1,800",
-    affiliates: 5,
-    createdAt: "2026-02-10",
-    contractAddress: "CD4M...3456",
-    escrowInitial: 3000,
-    escrowBalance: 1200, // Ended campaign with 1,200 XLM unused escrow - REFUNDABLE
-    initialBudgetXlm: 3000,
-    currentBalanceXlm: 1200,
-    refillThresholdPercent: 10,
-    isRefunded: false,
-    ttlRemainingLedgers: 12000,
-  },
-  {
-    id: "5",
-    onChainId: 5,
-    name: "Stellar MicroPay Launch",
-    status: "Completed",
-    commissionRate: 5,
-    clearingPeriod: "7 Days",
-    totalSales: 110,
-    totalRevenue: "$55,000",
-    totalCommissions: "$2,750",
-    affiliates: 15,
-    createdAt: "2026-01-05",
-    contractAddress: "CE1P...7890",
-    escrowInitial: 4000,
-    escrowBalance: 0,
-    initialBudgetXlm: 4000,
-    currentBalanceXlm: 0,
-    refillThresholdPercent: 15,
-    isRefunded: true, // Already refunded
-    ttlRemainingLedgers: 0, // Archived
-  },
-  {
-    id: "6",
-    name: "Enterprise Soroban Summit",
-    status: "Completed",
-    commissionRate: 10,
-    clearingPeriod: "14 Days",
-    totalSales: 320,
-    totalRevenue: "$160,000",
-    totalCommissions: "$16,000",
-    affiliates: 24,
-    createdAt: "2026-01-15",
-    contractAddress: "CF8R...4321",
-    escrowInitial: 30000,
-    escrowBalance: 18500, // Ended campaign with 18,500 XLM unused escrow (> $10k Threshold)
-    initialBudgetXlm: 30000,
-    currentBalanceXlm: 18500,
-    refillThresholdPercent: 15,
-    isRefunded: false,
-    ttlRemainingLedgers: 420000,
-  },
-];
-
-export const mockCampaigns = initialMockCampaigns;
-
-const statusConfig: Record<CampaignStatus, { badge: string; dot: string }> = {
-  Active: {
-    badge: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400",
-    dot: "bg-emerald-500",
-  },
-  Paused: {
-    badge: "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400",
-    dot: "bg-amber-500",
-  },
-  Completed: {
-    badge: "bg-slate-200 text-slate-600 dark:bg-zinc-800 dark:text-zinc-400",
-    dot: "bg-slate-400 dark:bg-zinc-500",
-  },
-};
+export type { CampaignStatus, Campaign };
+export { initialMockCampaigns, mockCampaigns };
 
 /**
  * Advertiser campaign management list component.
@@ -238,8 +88,15 @@ const statusConfig: Record<CampaignStatus, { badge: string; dot: string }> = {
  */
 export const MyCampaignsList = () => {
   const [campaigns, setCampaigns] = useState<Campaign[]>(initialMockCampaigns);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<CampaignStatus | "All" | "LowEscrow">("All");
+  const [filters, setFilters] = useFilterState<CampaignFilters>(
+    CAMPAIGN_FILTERS_KEY,
+    campaignFiltersSchema,
+    DEFAULT_CAMPAIGN_FILTERS,
+  );
+  const { search, statusFilter } = filters;
+  const setSearch = (value: string) => setFilters((previous) => ({ ...previous, search: value }));
+  const setStatusFilter = (value: CampaignFilters["statusFilter"]) =>
+    setFilters((previous) => ({ ...previous, statusFilter: value }));
   const [refundingCampaignId, setRefundingCampaignId] = useState<string | null>(null);
   const [activeMultiSigProposal, setActiveMultiSigProposal] =
     useState<MultiSigRefundProposal | null>(null);
@@ -279,6 +136,72 @@ export const MyCampaignsList = () => {
     userAddress,
     connectorType,
   } = useWeb3();
+
+  // Subgraph / Goldsky Indexer Query Integration with RPC Fallback (#202)
+  const {
+    data: indexerData,
+    loading: isIndexerLoading,
+    isFallback: isIndexerFallback,
+    latencyMs: indexerLatencyMs,
+  } = useIndexerQuery<{ campaigns: IndexerCampaign[] }>(CAMPAIGN_HISTORY_QUERY, {
+    advertiser: userAddress || undefined,
+  });
+
+  useEffect(() => {
+    if (indexerData?.campaigns && indexerData.campaigns.length > 0) {
+      setCampaigns((prev) => {
+        const indexerMap = new Map(indexerData.campaigns.map((c) => [c.id, c]));
+        return prev.map((local) => {
+          const remote = indexerMap.get(local.id);
+          if (remote) {
+            return {
+              ...local,
+              totalSales: remote.totalSalesCount || local.totalSales,
+              totalRevenue: remote.totalVolumeXlm
+                ? `${remote.totalVolumeXlm} XLM`
+                : local.totalRevenue,
+              escrowBalance: remote.remainingEscrowBalance ?? local.escrowBalance,
+            };
+          }
+          return local;
+        });
+      });
+    }
+  }, [indexerData]);
+  // Merge live backend campaign metadata (name/description/product URL/
+  // brand) over on-chain campaigns (#702). Unavailable metadata leaves the
+  // existing display name, which for live campaigns is "Campaign #<id>".
+  useEffect(() => {
+    let cancelled = false;
+    const ids = initialMockCampaigns
+      .map((c) => c.onChainId)
+      .filter((id): id is number => typeof id === "number");
+    fetchCampaignMetadataMap(ids)
+      .then((metadataMap) => {
+        if (cancelled || metadataMap.size === 0) return;
+        setCampaigns((prev) =>
+          prev.map((campaign) => {
+            if (typeof campaign.onChainId !== "number") return campaign;
+            const metadata = metadataMap.get(campaign.onChainId);
+            if (!metadata) return campaign;
+            const merged = mergeCampaignMetadata(campaign.onChainId, metadata, campaign.name);
+            return {
+              ...campaign,
+              name: merged.name,
+              description: merged.description ?? campaign.description,
+              productUrl: merged.productUrl ?? campaign.productUrl,
+              brand: merged.brand ?? campaign.brand,
+            };
+          }),
+        );
+      })
+      .catch(() => {
+        // Backend unreachable: keep fallback display names.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const { showNotification } = useNotification();
   const { hasCapability, currentRole } = useOrganization();
   const canRefillEscrow = hasCapability("escrow:refill");
@@ -305,7 +228,7 @@ export const MyCampaignsList = () => {
   const [extendingId, setExtendingId] = useState<string | null>(null);
 
   const lowTTLCount = campaigns.filter(
-    (c) => c.status === "Active" && (c.ttlRemainingLedgers ?? 0) < 10000,
+    (c) => c.status === "Active" && (c.ttlRemainingLedgers ?? 0) < 50000,
   ).length;
 
   const handleExtendCampaignTTL = async (campaignId: string, contractAddress: string) => {
@@ -317,9 +240,12 @@ export const MyCampaignsList = () => {
         message: `Extending contract ${contractAddress} by 500,000 ledgers...`,
       });
 
+      if (!userAddress) {
+        throw new Error("Connect your wallet before extending contract TTL.");
+      }
       const res = await extendContractInstanceTTL({
         contractId: contractAddress,
-        callerAddress: userAddress || "GDX7...MOCK",
+        callerAddress: userAddress,
         extendToLedgers: 500000,
         walletType: (connectorType as any) || "freighter",
       });
@@ -330,7 +256,7 @@ export const MyCampaignsList = () => {
             c.id === campaignId
               ? {
                   ...c,
-                  ttlRemainingLedgers: (c.ttlRemainingLedgers ?? 0) + 500000,
+                  ttlRemainingLedgers: res.newRemainingLedgers,
                 }
               : c,
           ),
@@ -339,7 +265,7 @@ export const MyCampaignsList = () => {
         showNotification({
           type: "success",
           title: "State Rent Extended",
-          message: `Successfully extended ${contractAddress} by 500,000 ledgers.`,
+          message: res.message || `Successfully extended ${contractAddress}.`,
         });
       } else {
         showNotification({
@@ -352,7 +278,7 @@ export const MyCampaignsList = () => {
       showNotification({
         type: "error",
         title: "Extension Error",
-        message: err.message || "An unexpected error occurred",
+        message: decodeSorobanContractError(err) || "An unexpected error occurred",
       });
     } finally {
       setExtendingId(null);
@@ -393,7 +319,7 @@ export const MyCampaignsList = () => {
       const result = await depositEscrowRefillContractCall({
         campaignId: campaign.id,
         amountXlm,
-        callerAddress: userAddress || "GDX7...MOCK",
+        callerAddress: userAddress || "",
         walletType: (connectorType as any) || "freighter",
       });
 
@@ -426,7 +352,7 @@ export const MyCampaignsList = () => {
       showNotification({
         type: "error",
         title: "Refill Error",
-        message: err.message || "An unexpected error occurred",
+        message: decodeSorobanContractError(err) || "An unexpected error occurred",
       });
     } finally {
       setRefillingId(null);
@@ -497,7 +423,7 @@ export const MyCampaignsList = () => {
           }`,
         });
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "Failed to authorize token allowance";
+        const msg = decodeSorobanContractError(err) || "Failed to authorize token allowance";
         showNotification({
           type: "error",
           title: "Allowance Approval Failed",
@@ -507,7 +433,14 @@ export const MyCampaignsList = () => {
         setIsApprovingAllowance(false);
       }
     },
-    [isConnected, canRefillEscrow, currentRole, showNotification, approveTokenAllowance, refreshTokenAllowance],
+    [
+      isConnected,
+      canRefillEscrow,
+      currentRole,
+      showNotification,
+      approveTokenAllowance,
+      refreshTokenAllowance,
+    ],
   );
 
   /**
@@ -552,15 +485,25 @@ export const MyCampaignsList = () => {
 
       // Check pre-authorized allowance
       if (effectiveAllowance < amount) {
-        const deficit = amount - effectiveAllowance;
-        showNotification({
-          type: "warning",
-          title: "Pre-Authorized Allowance Deficit",
-          message: `Current allowance is ${effectiveAllowance.toLocaleString()} XLM. Refill requires ${amount.toLocaleString()} XLM (-${deficit.toLocaleString()} XLM deficit). Please pre-authorize allowance.`,
-          actionLabel: "Authorize Allowance",
-          onAction: () => handleAuthorizeAllowance(Math.max(5000, amount)),
-        });
-        return false;
+        if (isAutomated) {
+          // Automated SAC allowance delegation before escrow top-up (#119)
+          showNotification({
+            type: "info",
+            title: "Automated SAC Allowance Delegation",
+            message: `Delegating SAC token allowance of ${amount.toLocaleString()} XLM for automated top-up...`,
+          });
+          await handleAuthorizeAllowance(amount);
+        } else {
+          const deficit = amount - effectiveAllowance;
+          showNotification({
+            type: "warning",
+            title: "Pre-Authorized Allowance Deficit",
+            message: `Current allowance is ${effectiveAllowance.toLocaleString()} XLM. Refill requires ${amount.toLocaleString()} XLM (-${deficit.toLocaleString()} XLM deficit). Please pre-authorize allowance.`,
+            actionLabel: "Authorize Allowance",
+            onAction: () => handleAuthorizeAllowance(Math.max(5000, amount)),
+          });
+          return false;
+        }
       }
 
       const onChainId = campaign.onChainId ?? Number.parseInt(campaign.id, 10);
@@ -620,7 +563,7 @@ export const MyCampaignsList = () => {
         setManualTopUpCampaign(null);
         return true;
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "Failed to top up campaign escrow";
+        const msg = decodeSorobanContractError(err) || "Failed to top up campaign escrow";
         showNotification({
           type: "error",
           title: "Top-Up Failed",
@@ -662,7 +605,15 @@ export const MyCampaignsList = () => {
             getDefaultAutoTopUpConfig(campaign.id, campaign.escrowInitial);
 
           const evaluation = evaluateAutoTopUpTrigger(campaign, config, remainingAllowance);
-          if (evaluation.shouldTrigger) {
+          const shouldRun =
+            evaluation.shouldTrigger ||
+            (isManualTrigger &&
+              config.enabled &&
+              campaign.status === "Active" &&
+              config.topUpCountToday < config.maxTopUpsPerDay &&
+              (campaign.escrowBalance ?? 0) <= evaluation.thresholdAmount);
+
+          if (shouldRun) {
             const success = await executeTopUp(
               campaign,
               config.topUpAmount,
@@ -704,8 +655,7 @@ export const MyCampaignsList = () => {
     setCampaigns((prev) =>
       prev.map((c) => {
         if (c.id === campaignId) {
-          const cfg =
-            autoTopUpConfigs[c.id] || getDefaultAutoTopUpConfig(c.id, c.escrowInitial);
+          const cfg = autoTopUpConfigs[c.id] || getDefaultAutoTopUpConfig(c.id, c.escrowInitial);
           // Drop to 50% of threshold to guarantee breach
           const targetBalance =
             cfg.thresholdType === "percentage"
@@ -805,9 +755,7 @@ export const MyCampaignsList = () => {
       const result = await refundCampaignEscrow(parseInt(campaign.id) || 1);
 
       setCampaigns((prev) =>
-        prev.map((c) =>
-          c.id === campaign.id ? { ...c, escrowBalance: 0, isRefunded: true } : c,
-        ),
+        prev.map((c) => (c.id === campaign.id ? { ...c, escrowBalance: 0, isRefunded: true } : c)),
       );
 
       showNotification({
@@ -819,7 +767,7 @@ export const MyCampaignsList = () => {
       });
     } catch (error: unknown) {
       console.error("Error refunding escrow:", error);
-      const message = error instanceof Error ? error.message : "Failed to refund campaign escrow";
+      const message = decodeSorobanContractError(error) || "Failed to refund campaign escrow";
       showNotification({
         type: "error",
         title: "Refund Failed",
@@ -859,9 +807,7 @@ export const MyCampaignsList = () => {
               </div>
               <div>
                 <h3 className="text-lg font-bold flex items-center gap-2">
-                  <span>
-                    Critical State Rent Alert: {lowTTLCount} Campaign(s) Nearing Archival
-                  </span>
+                  <span>Critical State Rent Alert: {lowTTLCount} Campaign(s) Nearing Archival</span>
                 </h3>
                 <p className="text-sm text-rose-600/90 dark:text-rose-300/90 mt-1 max-w-2xl">
                   One or more active campaigns have dropped below the safe persistent instance TTL
@@ -945,8 +891,8 @@ export const MyCampaignsList = () => {
             </span>
           </div>
           <p className="text-zinc-500 dark:text-zinc-400 mt-2 font-medium">
-            Monitor real-time Soroban contract balances, set automated escrow top-up thresholds, manage
-            pre-authorized allowances, and claim refunds.
+            Monitor real-time Soroban contract balances, set automated escrow top-up thresholds,
+            manage pre-authorized allowances, and claim refunds.
           </p>
         </div>
 
@@ -990,8 +936,8 @@ export const MyCampaignsList = () => {
                 </span>
               </h4>
               <p className="text-sm text-amber-800/90 dark:text-amber-300/90 mt-1">
-                One or more campaigns have dropped below their escrow safety threshold. Automated top-up
-                will replenish funding if pre-authorized allowance is available.
+                One or more campaigns have dropped below their escrow safety threshold. Automated
+                top-up will replenish funding if pre-authorized allowance is available.
               </p>
             </div>
           </div>
@@ -1051,8 +997,8 @@ export const MyCampaignsList = () => {
                 s.alert
                   ? "border-amber-300 dark:border-amber-800/70 ring-1 ring-amber-400/20"
                   : s.highlight
-                  ? "border-indigo-300 dark:border-indigo-800/70 ring-1 ring-indigo-400/20"
-                  : "border-slate-200 dark:border-zinc-800"
+                    ? "border-indigo-300 dark:border-indigo-800/70 ring-1 ring-indigo-400/20"
+                    : "border-slate-200 dark:border-zinc-800"
               }`}
             >
               <CardContent className="p-4 sm:p-5">
@@ -1066,8 +1012,8 @@ export const MyCampaignsList = () => {
                         s.alert
                           ? "text-amber-600 dark:text-amber-400"
                           : s.highlight
-                          ? "text-indigo-600 dark:text-indigo-400"
-                          : "text-zinc-900 dark:text-white"
+                            ? "text-indigo-600 dark:text-indigo-400"
+                            : "text-zinc-900 dark:text-white"
                       }`}
                     >
                       {s.value}
@@ -1078,8 +1024,8 @@ export const MyCampaignsList = () => {
                       s.alert
                         ? "bg-amber-100 dark:bg-amber-900/30 border-amber-300 dark:border-amber-700 text-amber-600 dark:text-amber-400"
                         : s.highlight
-                        ? "bg-indigo-100 dark:bg-indigo-900/30 border-indigo-300 dark:border-indigo-700 text-indigo-600 dark:text-indigo-400"
-                        : "bg-slate-100 dark:bg-zinc-800 border-slate-200 dark:border-zinc-700 text-zinc-900 dark:text-indigo-400"
+                          ? "bg-indigo-100 dark:bg-indigo-900/30 border-indigo-300 dark:border-indigo-700 text-indigo-600 dark:text-indigo-400"
+                          : "bg-slate-100 dark:bg-zinc-800 border-slate-200 dark:border-zinc-700 text-zinc-900 dark:text-indigo-400"
                     }`}
                   >
                     <Icon className="w-4 h-4" />
@@ -1129,6 +1075,31 @@ export const MyCampaignsList = () => {
             <AlertTriangle className="w-4 h-4" />
             <span>Low Escrow ({lowEscrowCount})</span>
           </Button>
+
+          {/* Subgraph / Goldsky Indexer Telemetry Badge (#202) */}
+          <div
+            data-testid="indexer-status-pill"
+            className="flex items-center space-x-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs self-center"
+            title={
+              isIndexerFallback
+                ? "Soroban RPC Fallback active"
+                : `Goldsky GraphQL Indexer: ${indexerLatencyMs}ms latency`
+            }
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                isIndexerLoading
+                  ? "bg-amber-400 animate-pulse"
+                  : isIndexerFallback
+                    ? "bg-amber-500"
+                    : "bg-emerald-500"
+              }`}
+            />
+            <span className="text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
+              {isIndexerFallback ? "Soroban RPC" : "Goldsky Indexer"}
+            </span>
+            <span className="text-[10px] font-mono text-zinc-400">({indexerLatencyMs}ms)</span>
+          </div>
         </div>
       </div>
 
@@ -1205,6 +1176,27 @@ export const MyCampaignsList = () => {
                         <div className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500 mt-0.5">
                           {campaign.contractAddress}
                         </div>
+                        {campaign.description && (
+                          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                            {campaign.description}
+                          </p>
+                        )}
+                        {(campaign.brand || campaign.productUrl) && (
+                          <p className="text-[11px] text-zinc-400 dark:text-zinc-500 mt-0.5">
+                            {campaign.brand}
+                            {campaign.brand && campaign.productUrl ? " · " : ""}
+                            {campaign.productUrl && (
+                              <a
+                                href={campaign.productUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="underline hover:text-indigo-500"
+                              >
+                                {campaign.productUrl}
+                              </a>
+                            )}
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -1310,7 +1302,9 @@ export const MyCampaignsList = () => {
                     </div>
                     <Button
                       size="sm"
-                      variant={(campaign.ttlRemainingLedgers ?? 500000) < 10000 ? "default" : "outline"}
+                      variant={
+                        (campaign.ttlRemainingLedgers ?? 500000) < 10000 ? "default" : "outline"
+                      }
                       disabled={extendingId === campaign.id}
                       onClick={() => handleExtendCampaignTTL(campaign.id, campaign.contractAddress)}
                       className={`h-7 text-xs rounded-xl font-bold px-3 py-1 flex items-center gap-1 ${
@@ -1321,7 +1315,9 @@ export const MyCampaignsList = () => {
                     >
                       <Sparkles className="w-3 h-3" />
                       <span>
-                        {(campaign.ttlRemainingLedgers ?? 500000) < 10000 ? "Restore (+500k)" : "Extend"}
+                        {(campaign.ttlRemainingLedgers ?? 500000) < 10000
+                          ? "Restore (+500k)"
+                          : "Extend"}
                       </span>
                     </Button>
                   </div>
@@ -1377,7 +1373,8 @@ export const MyCampaignsList = () => {
                           <div className="flex items-center gap-1.5 text-amber-900 dark:text-amber-200 font-medium">
                             <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
                             <span>
-                              Allowance Deficit: -{autoEval.allowanceDeficit.toLocaleString()} XLM needed
+                              Allowance Deficit: -{autoEval.allowanceDeficit.toLocaleString()} XLM
+                              needed
                             </span>
                           </div>
                           <Button
@@ -1493,7 +1490,8 @@ export const MyCampaignsList = () => {
                           <div className="w-full h-11 rounded-xl bg-slate-100 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-700/60 flex items-center justify-center text-xs font-bold text-zinc-500 dark:text-zinc-400 space-x-2">
                             <CheckCircle2 className="w-4 h-4 text-emerald-500" />
                             <span>
-                              Escrow Refunded ({campaign.escrowInitial.toLocaleString()} XLM Settled)
+                              Escrow Refunded ({campaign.escrowInitial.toLocaleString()} XLM
+                              Settled)
                             </span>
                           </div>
                         ) : isLargeRefund(campaign.escrowBalance) ? (
@@ -1714,455 +1712,36 @@ export const MyCampaignsList = () => {
 
       {/* MODAL 1: Automated Escrow Top-Up Settings Dialog */}
       {configModalCampaign && formConfig && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl max-w-xl w-full p-6 sm:p-8 shadow-2xl space-y-6 max-h-[90vh] overflow-y-auto">
-            {/* Modal Header */}
-            <div className="flex items-start justify-between border-b border-slate-100 dark:border-zinc-800 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-                  <Zap className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-bold text-zinc-900 dark:text-white">
-                    Automated Escrow Top-Up Settings
-                  </h3>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    {configModalCampaign.name} ({configModalCampaign.contractAddress})
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => setConfigModalCampaign(null)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-white flex items-center justify-center transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Current Escrow Status preview */}
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-950 border border-slate-100 dark:border-zinc-800 flex items-center justify-between">
-              <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                  Current Escrow Balance
-                </span>
-                <div className="text-xl font-extrabold text-zinc-900 dark:text-white mt-0.5">
-                  {configModalCampaign.escrowBalance.toLocaleString()} XLM
-                  <span className="text-xs font-normal text-zinc-500 ml-2">
-                    (of {configModalCampaign.escrowInitial.toLocaleString()} XLM initial)
-                  </span>
-                </div>
-              </div>
-              <div className="text-right">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                  Health
-                </span>
-                <div
-                  className={`text-sm font-black mt-0.5 ${
-                    isCampaignLowEscrow(configModalCampaign)
-                      ? "text-rose-600 dark:text-rose-400"
-                      : "text-emerald-600 dark:text-emerald-400"
-                  }`}
-                >
-                  {(
-                    (configModalCampaign.escrowBalance / configModalCampaign.escrowInitial) *
-                    100
-                  ).toFixed(1)}
-                  %
-                </div>
-              </div>
-            </div>
-
-            {/* Toggle Enable/Disable */}
-            <div className="flex items-center justify-between p-4 rounded-2xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/40">
-              <div>
-                <div className="font-bold text-sm text-zinc-900 dark:text-white">
-                  Enable Automated Top-Up
-                </div>
-                <div className="text-xs text-zinc-500 dark:text-zinc-400">
-                  Automatically refill escrow when balance drops below your defined threshold
-                </div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={formConfig.enabled}
-                aria-label="Enable automated top-up"
-                onClick={() =>
-                  setFormConfig((prev) => (prev ? { ...prev, enabled: !prev.enabled } : null))
-                }
-                className={`w-12 h-7 rounded-full transition-colors relative p-1 ${
-                  formConfig.enabled
-                    ? "bg-indigo-600"
-                    : "bg-slate-300 dark:bg-zinc-700"
-                }`}
-              >
-                <div
-                  className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                    formConfig.enabled ? "translate-x-5" : "translate-x-0"
-                  }`}
-                />
-              </button>
-            </div>
-
-            {/* User-Defined Trigger Threshold */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-zinc-900 dark:text-white uppercase tracking-wider">
-                  1. Trigger Threshold
-                </label>
-                <div className="flex rounded-lg bg-slate-100 dark:bg-zinc-800 p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFormConfig((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              thresholdType: "percentage",
-                              thresholdValue: 15,
-                            }
-                          : null,
-                      )
-                    }
-                    className={`px-3 py-1 rounded-md font-bold transition-all ${
-                      formConfig.thresholdType === "percentage"
-                        ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white shadow-sm"
-                        : "text-zinc-500"
-                    }`}
-                  >
-                    Percentage (%)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFormConfig((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              thresholdType: "fixed",
-                              thresholdValue: 500,
-                            }
-                          : null,
-                      )
-                    }
-                    className={`px-3 py-1 rounded-md font-bold transition-all ${
-                      formConfig.thresholdType === "fixed"
-                        ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white shadow-sm"
-                        : "text-zinc-500"
-                    }`}
-                  >
-                    Fixed XLM
-                  </button>
-                </div>
-              </div>
-
-              {formConfig.thresholdType === "percentage" ? (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2">
-                    {[10, 15, 20, 25, 30].map((pct) => (
-                      <button
-                        key={pct}
-                        type="button"
-                        onClick={() =>
-                          setFormConfig((prev) =>
-                            prev ? { ...prev, thresholdValue: pct } : null,
-                          )
-                        }
-                        className={`flex-1 h-9 rounded-xl text-xs font-bold transition-all ${
-                          formConfig.thresholdValue === pct
-                            ? "bg-indigo-600 text-white shadow-sm"
-                            : "bg-slate-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700"
-                        }`}
-                      >
-                        {pct}%
-                      </button>
-                    ))}
-                  </div>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Triggers when escrow drops below{" "}
-                    <strong className="text-indigo-600 dark:text-indigo-400">
-                      {(
-                        (formConfig.thresholdValue / 100) *
-                        configModalCampaign.escrowInitial
-                      ).toFixed(0)}{" "}
-                      XLM
-                    </strong>{" "}
-                    ({formConfig.thresholdValue}% of initial escrow).
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <Input
-                    type="number"
-                    value={formConfig.thresholdValue}
-                    onChange={(e) =>
-                      setFormConfig((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              thresholdValue: Math.max(1, parseInt(e.target.value) || 0),
-                            }
-                          : null,
-                      )
-                    }
-                    placeholder="e.g. 500"
-                    className="h-11 rounded-xl"
-                  />
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Triggers when escrow drops below{" "}
-                    <strong className="text-indigo-600 dark:text-indigo-400">
-                      {formConfig.thresholdValue.toLocaleString()} XLM
-                    </strong>
-                    .
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* Refill Amount */}
-            <div className="space-y-3">
-              <label className="text-xs font-bold text-zinc-900 dark:text-white uppercase tracking-wider">
-                2. Refill Deposit Amount (XLM)
-              </label>
-              <div className="grid grid-cols-4 gap-2">
-                {[500, 1000, 2500, 5000].map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() =>
-                      setFormConfig((prev) =>
-                        prev ? { ...prev, topUpAmount: amt } : null,
-                      )
-                    }
-                    className={`h-9 rounded-xl text-xs font-bold transition-all ${
-                      formConfig.topUpAmount === amt
-                        ? "bg-indigo-600 text-white shadow-sm"
-                        : "bg-slate-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700"
-                    }`}
-                  >
-                    +{amt.toLocaleString()}
-                  </button>
-                ))}
-              </div>
-              <Input
-                type="number"
-                value={formConfig.topUpAmount}
-                onChange={(e) =>
-                  setFormConfig((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          topUpAmount: Math.max(10, parseInt(e.target.value) || 0),
-                        }
-                      : null,
-                  )
-                }
-                placeholder="Custom refill amount"
-                className="h-11 rounded-xl"
-              />
-            </div>
-
-            {/* Pre-Authorized Allowance Handling Panel */}
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-indigo-500" />
-                  <span className="text-xs font-bold text-zinc-900 dark:text-white uppercase tracking-wider">
-                    3. Pre-Authorized Allowance
-                  </span>
-                </div>
-                <span className="text-xs font-mono font-bold text-zinc-900 dark:text-white">
-                  Available: {tokenAllowance.toLocaleString()} XLM
-                </span>
-              </div>
-
-              {tokenAllowance >= formConfig.topUpAmount ? (
-                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/80 text-xs text-emerald-800 dark:text-emerald-300 flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-bold">Allowance Ready:</span> Your pre-authorized allowance
-                    ({tokenAllowance.toLocaleString()} XLM) covers the {formConfig.topUpAmount.toLocaleString()}{" "}
-                    XLM refill amount. Automated funding will trigger smoothly without transaction halts.
-                  </div>
-                </div>
-              ) : (
-                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800/80 space-y-2">
-                  <div className="text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2 font-medium">
-                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="font-bold">Allowance Deficit:</span> You have{" "}
-                      {tokenAllowance.toLocaleString()} XLM pre-authorized, but the refill requires{" "}
-                      {formConfig.topUpAmount.toLocaleString()} XLM (Deficit: -
-                      {(formConfig.topUpAmount - tokenAllowance).toLocaleString()} XLM).
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 pt-1">
-                    <Input
-                      type="number"
-                      value={customAllowanceAmount}
-                      onChange={(e) => setCustomAllowanceAmount(e.target.value)}
-                      placeholder="Amount to approve"
-                      className="h-9 text-xs rounded-xl flex-1 bg-white dark:bg-zinc-900"
-                    />
-                    <Button
-                      size="sm"
-                      onClick={() => handleAuthorizeAllowance(parseFloat(customAllowanceAmount) || 5000)}
-                      disabled={isApprovingAllowance || !canRefillEscrow}
-                      className="h-9 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs"
-                    >
-                      {isApprovingAllowance ? "Approving..." : "Pre-Authorize"}
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Safety Limit: Max Top-Ups per day */}
-            <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
-              <span>Daily Top-Up Cap (Safeguard)</span>
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-zinc-700 dark:text-zinc-300">
-                  {formConfig.topUpCountToday} / {formConfig.maxTopUpsPerDay} used today
-                </span>
-              </div>
-            </div>
-
-            {/* Actions */}
-            <div className="flex items-center gap-3 pt-2 border-t border-slate-100 dark:border-zinc-800">
-              <Button
-                variant="outline"
-                type="button"
-                onClick={() => setConfigModalCampaign(null)}
-                className="flex-1 h-11 rounded-xl"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                onClick={handleSaveConfig}
-                className="flex-1 h-11 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-md"
-              >
-                Save Settings
-              </Button>
-            </div>
-          </div>
-        </div>
+        <AutoTopUpSettingsModal
+          campaign={configModalCampaign}
+          formConfig={formConfig}
+          setFormConfig={setFormConfig}
+          isCampaignLowEscrow={isCampaignLowEscrow}
+          tokenAllowance={tokenAllowance}
+          customAllowanceAmount={customAllowanceAmount}
+          setCustomAllowanceAmount={setCustomAllowanceAmount}
+          isApprovingAllowance={isApprovingAllowance}
+          canRefillEscrow={canRefillEscrow}
+          onAuthorizeAllowance={handleAuthorizeAllowance}
+          onClose={() => setConfigModalCampaign(null)}
+          onSave={handleSaveConfig}
+        />
       )}
 
       {/* MODAL 2: Quick Manual Top-Up Dialog */}
       {manualTopUpCampaign && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl space-y-6">
-            <div className="flex items-start justify-between border-b border-slate-100 dark:border-zinc-800 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-                  <Coins className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-bold text-zinc-900 dark:text-white">
-                    Top Up Campaign Escrow
-                  </h3>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    {manualTopUpCampaign.name}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => setManualTopUpCampaign(null)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-white flex items-center justify-center"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-950 border border-slate-100 dark:border-zinc-800 space-y-2">
-              <div className="flex justify-between text-xs">
-                <span className="text-zinc-500">Current Escrow Balance:</span>
-                <span className="font-bold text-zinc-900 dark:text-white font-mono">
-                  {manualTopUpCampaign.escrowBalance.toLocaleString()} XLM
-                </span>
-              </div>
-              <div className="flex justify-between text-xs">
-                <span className="text-zinc-500">Pre-Authorized Allowance:</span>
-                <span className="font-bold text-indigo-600 dark:text-indigo-400 font-mono">
-                  {tokenAllowance.toLocaleString()} XLM
-                </span>
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              <label className="text-xs font-bold text-zinc-900 dark:text-white uppercase tracking-wider">
-                Deposit Amount (XLM)
-              </label>
-              <div className="grid grid-cols-4 gap-2">
-                {[500, 1000, 2500, 5000].map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() => setManualTopUpAmount(String(amt))}
-                    className={`h-9 rounded-xl text-xs font-bold transition-all ${
-                      manualTopUpAmount === String(amt)
-                        ? "bg-indigo-600 text-white shadow-sm"
-                        : "bg-slate-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300"
-                    }`}
-                  >
-                    +{amt.toLocaleString()}
-                  </button>
-                ))}
-              </div>
-              <Input
-                type="number"
-                value={manualTopUpAmount}
-                onChange={(e) => setManualTopUpAmount(e.target.value)}
-                placeholder="Enter XLM amount"
-                className="h-11 rounded-xl"
-              />
-            </div>
-
-            {/* Allowance warning if required deposit > current allowance */}
-            {parseFloat(manualTopUpAmount) > tokenAllowance && (
-              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800/80 text-xs text-amber-800 dark:text-amber-300 space-y-2">
-                <p>
-                  Deposit amount ({parseFloat(manualTopUpAmount).toLocaleString()} XLM) exceeds
-                  pre-authorized allowance ({tokenAllowance.toLocaleString()} XLM).
-                </p>
-                <Button
-                  size="sm"
-                  onClick={() => handleAuthorizeAllowance(parseFloat(manualTopUpAmount) || 2000)}
-                  disabled={isApprovingAllowance || !canRefillEscrow}
-                  className="w-full h-8 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs"
-                >
-                  {isApprovingAllowance ? "Approving Allowance..." : "Approve Required Allowance"}
-                </Button>
-              </div>
-            )}
-
-            <div className="flex items-center gap-3 pt-2 border-t border-slate-100 dark:border-zinc-800">
-              <Button
-                variant="outline"
-                type="button"
-                onClick={() => setManualTopUpCampaign(null)}
-                className="flex-1 h-11 rounded-xl"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                disabled={topUpInProgressId === manualTopUpCampaign.id || !canRefillEscrow}
-                onClick={() =>
-                  executeTopUp(manualTopUpCampaign, parseFloat(manualTopUpAmount) || 0, false)
-                }
-                className="flex-1 h-11 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-md"
-              >
-                {topUpInProgressId === manualTopUpCampaign.id ? "Depositing..." : "Confirm Deposit"}
-              </Button>
-            </div>
-          </div>
-        </div>
+        <ManualTopUpModal
+          campaign={manualTopUpCampaign}
+          tokenAllowance={tokenAllowance}
+          amount={manualTopUpAmount}
+          setAmount={setManualTopUpAmount}
+          isApprovingAllowance={isApprovingAllowance}
+          canRefillEscrow={canRefillEscrow}
+          isSubmitting={topUpInProgressId === manualTopUpCampaign.id}
+          onAuthorizeAllowance={handleAuthorizeAllowance}
+          onClose={() => setManualTopUpCampaign(null)}
+          onConfirm={(campaign, amt) => executeTopUp(campaign, amt, false)}
+        />
       )}
       {/* Issue #139: Auto-Refill Configuration Modal */}
       {selectedCampaignForConfig && (
