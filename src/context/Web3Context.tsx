@@ -82,7 +82,7 @@ export function Web3Provider({
 
   const authenticateSep10 = useCallback(
     async (roleOverride?: string): Promise<Sep10AuthResult> => {
-      if (!userAddress) throw new Error("Wallet not connected");
+      if (!userAddress) throw new Error("Passkey account not signed in");
       const targetRole = roleOverride || userRole || "affiliate";
       const isMock = connectorType === "demo";
       const result = await authenticateWithSep10(userAddress, targetRole, isMock);
@@ -128,7 +128,7 @@ export function Web3Provider({
 
   const approveAllowance = useCallback(
     async (tokenAddress: string, spenderAddress: string, amount: number) => {
-      if (!userAddress) throw new Error("Wallet not connected");
+      if (!userAddress) throw new Error("Passkey account not signed in");
       return approveTokenAllowanceCall(
         userAddress,
         tokenAddress,
@@ -171,7 +171,7 @@ export function Web3Provider({
 
   const approveTokenAllowance = useCallback(
     async (amount: number, spender?: string, assetCode: SupportedEscrowAssetCode = "XLM") => {
-      if (!userAddress) throw new Error("Wallet not connected");
+      if (!userAddress) throw new Error("Passkey account not signed in");
       const isCryptographicSigner =
         connectorType === "passkey" || connectorType === "passphrase";
       if (!isCryptographicSigner) {
@@ -213,29 +213,10 @@ export function Web3Provider({
   ) => {
     try {
       let address = "";
-      if (type === "freighter") {
-        const isInstalled = await checkFreighterInstalled();
-        if (!isInstalled) {
-          throw new Error(
-            "Freighter extension is not installed. If you are on a mobile device, please select Albedo (Web Wallet) or Demo Account.",
-          );
-        }
-        address = await connectFreighterWallet();
-        const currentNet = await getCurrentNetwork();
-        setNetwork(currentNet);
-      } else if (type === "albedo") {
-        address = await connectAlbedoWallet();
-        setNetwork(STELLAR_CONFIG.network);
-      } else if (type === "xbull") {
-        address = await connectXbullWallet();
-        setNetwork(STELLAR_CONFIG.network);
-      } else if (type === "ledger") {
-        const { connectLedgerDevice, DEFAULT_STELLAR_BIP_PATH } =
-          await import("../lib/ledgerBridge");
-        const path = derivationPath || ledgerBipPath || DEFAULT_STELLAR_BIP_PATH;
-        const info = await connectLedgerDevice(path);
-        address = info.address;
-        setNetwork(STELLAR_CONFIG.network);
+      if (type === "freighter" || type === "albedo" || type === "xbull" || type === "ledger") {
+        throw new Error(
+          "External wallet connections have been removed. Please sign in with your Passkey.",
+        );
       } else if (type === "passkey") {
         const {
           authenticateWithPasskey,

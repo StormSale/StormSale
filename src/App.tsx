@@ -1,7 +1,6 @@
 import { Suspense, useState, useEffect, useRef, lazy } from "react";
 import * as Sentry from "@sentry/react";
 import { Web3Provider } from "./context/Web3Context";
-import { WalletConnectProvider } from "./context/WalletConnectContext";
 import { NotificationProvider, NotificationWrapper } from "./context/NotificationContext";
 import { TransactionAnnouncementProvider } from "./context/TransactionAnnouncementContext";
 import { SorobanEventsProvider } from "./context/SorobanEventsContext";
@@ -41,6 +40,9 @@ export const Affiliate = lazy(() =>
 );
 export const Auditor = lazy(() => import("./pages/Auditor").then((m) => ({ default: m.Auditor })));
 export const Admin = lazy(() => import("./pages/Admin").then((m) => ({ default: m.Admin })));
+export const SplitPay = lazy(() =>
+  import("./pages/SplitPay").then((m) => ({ default: m.SplitPay })),
+);
 export const BrandedCampaignView = lazy(() =>
   import("./components/shared/BrandedCampaignView").then((m) => ({
     default: m.BrandedCampaignView,
@@ -384,6 +386,11 @@ function Router() {
                   </Suspense>
                 </ProtectedRoute>
               )}
+              {currentPage === "split-pay" && (
+                <Suspense fallback={<div className="p-8 text-center">Loading Split Pay...</div>}>
+                  <SplitPay onBack={() => handleNavigate("dashboard")} />
+                </Suspense>
+              )}
             </main>
           </div>
         )}
@@ -458,15 +465,13 @@ function App() {
         <Sentry.ErrorBoundary fallback={<ErrorFallback />} onError={logErrorInDevelopment}>
           <TransactionAnnouncementProvider>
             <Web3Provider>
-              <WalletConnectProvider>
-                <NotificationProvider>
-                  <SorobanEventsProvider>
-                    <TooltipProvider delayDuration={300}>
-                      <Router />
-                    </TooltipProvider>
-                  </SorobanEventsProvider>
-                </NotificationProvider>
-              </WalletConnectProvider>
+              <NotificationProvider>
+                <SorobanEventsProvider>
+                  <TooltipProvider delayDuration={300}>
+                    <Router />
+                  </TooltipProvider>
+                </SorobanEventsProvider>
+              </NotificationProvider>
             </Web3Provider>
           </TransactionAnnouncementProvider>
         </Sentry.ErrorBoundary>
