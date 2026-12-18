@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Keypair } from "@stellar/stellar-sdk";
-import { invokeSorobanMethod, getCampaignContractQuery } from "../lib/stellar";
+import {
+  invokeSorobanMethod,
+  getCampaignContractQuery,
+  normalizeCampaignContractData,
+} from "../lib/stellar";
 
 vi.mock("../lib/stellar", async () => {
   const actual = await vi.importActual("../lib/stellar");
@@ -519,15 +523,22 @@ describe("B2B Enterprise Bulk Affiliate Payout Distribution Wizard Tests", () =>
     });
 
     it("verifies campaign escrow balance via contract query", async () => {
-      mockGetCampaignContractQuery.mockResolvedValue({
-        budget: "50000000000",
-        spent: "10000000000",
-        remaining: "40000000000",
-      });
+      mockGetCampaignContractQuery.mockResolvedValue(
+        normalizeCampaignContractData(
+          {
+            budget: "50000000000",
+            spent: "10000000000",
+            commission_rate: 1000,
+            clearing_period: 604800,
+            active: true,
+          },
+          123,
+        ),
+      );
 
       const campaign = await getCampaignContractQuery(123);
       expect(campaign).toBeDefined();
-      expect(campaign.remaining).toBe("40000000000");
+      expect(campaign?.remaining_budget).toBe(40_000_000_000n);
     });
   });
 

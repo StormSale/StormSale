@@ -627,9 +627,32 @@ describe("contract call wrappers", () => {
 
   it("reads campaign metadata from contract storage", async () => {
     server.simulateTransaction.mockResolvedValueOnce({
+      result: {
+        retval: nativeToScVal({
+          id: 1,
+          advertiser: PUBKEY,
+          commission_rate: 2500,
+          clearing_period: 604800,
+          budget: 50_000_000_000n,
+          active: true,
+        }),
+      },
+    });
+    await expect(stellar.getCampaignContractQuery(1)).resolves.toMatchObject({
+      id: 1,
+      advertiser: PUBKEY,
+      commission_rate: 2500,
+      commissionRatePercent: 25,
+      clearing_period: 604800,
+      remaining_budget: 50_000_000_000n,
+      active: true,
+    });
+
+    // A non-campaign return value is not dressed up as campaign data.
+    server.simulateTransaction.mockResolvedValueOnce({
       result: { retval: nativeToScVal(5, { type: "i32" }) },
     });
-    await expect(stellar.getCampaignContractQuery(1)).resolves.toBe(5);
+    await expect(stellar.getCampaignContractQuery(1)).resolves.toBeNull();
 
     sdk.isSimulationSuccess.mockReturnValueOnce(false);
     await expect(stellar.getCampaignContractQuery(1)).resolves.toBeNull();
