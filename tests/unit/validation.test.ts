@@ -471,7 +471,7 @@ describe("[Test] Validation Schema Fuzzing Suite (#96)", () => {
 
       expect(
         joinCampaignSchema.safeParse({
-          campaignAddress: MOCK_DEMO_WALLET_ADDRESS,
+          campaignId: "1",
         }).success,
       ).toBe(true);
     });
