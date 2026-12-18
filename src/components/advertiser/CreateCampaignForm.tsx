@@ -39,6 +39,12 @@ import {
   Wallet,
 } from "lucide-react";
 import { setCampaignVisibility } from "../../lib/campaignAccess";
+import {
+  MAX_COMMISSION_TIERS,
+  saveCampaignCommissionTiers,
+  validateCommissionTiers,
+  type CommissionTier,
+} from "../../lib/commissionTiers";
 import { SUPPORTED_ESCROW_ASSETS } from "../../config/stellar";
 import type { SupportedEscrowAssetCode } from "../../config/stellar";
 import { LandingVariantConfig } from "./LandingVariantConfig";
@@ -94,6 +100,13 @@ export const CreateCampaignForm = () => {
   // Private campaigns require affiliates to apply and be approved before they
   // can generate tracking links or be credited with sales.
   const [isPrivate, setIsPrivate] = useState(false);
+  // Tiered commissions (#102): optional performance tiers above the base
+  // rate. Rows stay as strings while editing; they are parsed and validated
+  // with validateCommissionTiers at submit time.
+  const [tiersEnabled, setTiersEnabled] = useState(false);
+  const [tierRows, setTierRows] = useState<{ minSales: string; ratePercent: string }[]>([
+    { minSales: "100", ratePercent: "" },
+  ]);
   const [abTestingEnabled, setAbTestingEnabled] = useState(false);
   const [landingVariants, setLandingVariants] = useState<LandingPageVariant[]>([
     { id: "var_a", name: "Variant A (Control)", url: "https://", weight: 50 },
@@ -312,6 +325,27 @@ export const CreateCampaignForm = () => {
       return;
     }
 
+    // Tiered commissions: validate the tier table against the base rate
+    // before any wallet interaction, so a bad table never reaches signing.
+    const parsedTiers: CommissionTier[] = tiersEnabled
+      ? tierRows.map((row) => ({
+          minSales: Number(row.minSales),
+          ratePercent: Number(row.ratePercent),
+        }))
+      : [];
+    if (tiersEnabled) {
+      const tierErrors = validateCommissionTiers(Number(result.data.commissionRate), parsedTiers);
+      if (tierErrors.length > 0) {
+        setErrors({ commissionTiers: tierErrors[0] });
+        showNotification({
+          type: "error",
+          title: "Validation Error",
+          message: tierErrors[0],
+        });
+        return;
+      }
+    }
+
     if (!isConnected) {
       showNotification({
         type: "error",
@@ -410,6 +444,28 @@ export const CreateCampaignForm = () => {
         });
       }
 
+      // Persist the tier table as campaign metadata (the contract takes the
+      // base rate on-chain; see lib/commissionTiers). Same non-blocking rule
+      // as visibility: the escrow exists, so a storage failure must not read
+      // as a failed creation.
+      if (tiersEnabled && parsedTiers.length > 0) {
+        try {
+          saveCampaignCommissionTiers(
+            campaignResult.campaignId,
+            userAddress ?? "",
+            Number(result.data.commissionRate),
+            parsedTiers,
+          );
+        } catch (tierError: any) {
+          console.error("Campaign created, but its commission tiers were not saved:", tierError);
+          showNotification({
+            type: "warning",
+            title: "Campaign Created — Commission Tiers Not Saved",
+            message: `Campaign #${campaignResult.campaignId} is live on-chain at the base rate, but its tier table could not be saved: ${tierError?.message ?? "unknown error"}. Do not create it again.`,
+          });
+        }
+      }
+
       showNotification({
         type: "success",
         title:
@@ -436,6 +492,8 @@ export const CreateCampaignForm = () => {
       setBudget("");
       setErrors({});
       setIsPrivate(false);
+      setTiersEnabled(false);
+      setTierRows([{ minSales: "100", ratePercent: "" }]);
     } catch (error: any) {
       console.error("Error creating campaign:", error);
       showNotification({
@@ -718,6 +776,150 @@ export const CreateCampaignForm = () => {
                     )}
                   </div>
                 </InputField>
+              </div>
+
+              {/* Tiered multi-level commission structure (#102) */}
+              <div className="p-5 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p
+                      id="commission-tiers-label"
+                      className="font-bold text-zinc-900 dark:text-white"
+                    >
+                      Tiered Commissions
+                    </p>
+                    <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
+                      Pay higher rates as affiliates hit sales milestones — e.g. base{" "}
+                      {commissionRate || "10"}%, then 15% once an affiliate passes 100 sales. The
+                      base rate is set on-chain at creation; the tier table is saved with the
+                      campaign.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={tiersEnabled}
+                    aria-labelledby="commission-tiers-label"
+                    data-testid="toggle-commission-tiers"
+                    onClick={() => {
+                      setTiersEnabled((v) => !v);
+                      if (errors.commissionTiers)
+                        setErrors((prev) => ({ ...prev, commissionTiers: "" }));
+                    }}
+                    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                      tiersEnabled ? "bg-indigo-600" : "bg-slate-300 dark:bg-zinc-700"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                        tiersEnabled ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {tiersEnabled && (
+                  <div className="space-y-3">
+                    {tierRows.map((row, index) => (
+                      <div
+                        key={index}
+                        className="flex flex-col sm:flex-row sm:items-center gap-3"
+                        data-testid={`commission-tier-row-${index}`}
+                      >
+                        <span className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 sm:w-16 shrink-0">
+                          Tier {index + 1}
+                        </span>
+                        <div className="relative flex-1">
+                          <Input
+                            type="number"
+                            min="1"
+                            step="1"
+                            aria-label={`Tier ${index + 1} sales threshold`}
+                            value={row.minSales}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              setTierRows((prev) =>
+                                prev.map((r, i) => (i === index ? { ...r, minSales: value } : r)),
+                              );
+                              if (errors.commissionTiers)
+                                setErrors((prev) => ({ ...prev, commissionTiers: "" }));
+                            }}
+                            placeholder="e.g., 100"
+                            className="h-11 pr-20 border-slate-200 dark:border-zinc-800 focus:ring-indigo-600 dark:focus:ring-indigo-500 rounded-xl bg-white dark:bg-zinc-900"
+                          />
+                          <div className="absolute right-4 top-1/2 transform -translate-y-1/2 text-zinc-400 font-medium text-xs">
+                            sales
+                          </div>
+                        </div>
+                        <div className="relative flex-1">
+                          <Input
+                            type="number"
+                            min="1"
+                            max="50"
+                            aria-label={`Tier ${index + 1} commission rate percent`}
+                            value={row.ratePercent}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              setTierRows((prev) =>
+                                prev.map((r, i) =>
+                                  i === index ? { ...r, ratePercent: value } : r,
+                                ),
+                              );
+                              if (errors.commissionTiers)
+                                setErrors((prev) => ({ ...prev, commissionTiers: "" }));
+                            }}
+                            placeholder="e.g., 15"
+                            className="h-11 pr-10 border-slate-200 dark:border-zinc-800 focus:ring-indigo-600 dark:focus:ring-indigo-500 rounded-xl bg-white dark:bg-zinc-900"
+                          />
+                          <div className="absolute right-4 top-1/2 transform -translate-y-1/2 text-zinc-400 font-medium">
+                            %
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label={`Remove tier ${index + 1}`}
+                          disabled={tierRows.length <= 1}
+                          onClick={() => setTierRows((prev) => prev.filter((_, i) => i !== index))}
+                          className="h-11 rounded-xl px-3 text-xs font-bold border-slate-200 dark:border-zinc-700"
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    ))}
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={tierRows.length >= MAX_COMMISSION_TIERS}
+                        onClick={() =>
+                          setTierRows((prev) => [...prev, { minSales: "", ratePercent: "" }])
+                        }
+                        className="h-10 rounded-xl px-4 text-xs font-bold border-slate-200 dark:border-zinc-700 text-indigo-600 dark:text-indigo-400"
+                      >
+                        Add tier
+                      </Button>
+                      <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        Thresholds must increase and each tier must pay at least the level below it
+                        (max {MAX_COMMISSION_TIERS} tiers).
+                      </p>
+                    </div>
+
+                    {errors.commissionTiers && (
+                      <p
+                        className="text-xs font-medium text-red-600 dark:text-red-400 flex items-start gap-1.5"
+                        role="alert"
+                        data-testid="commission-tiers-error"
+                      >
+                        <TriangleAlert className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                        <span>{errors.commissionTiers}</span>
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Reserve & spendable balance awareness */}
