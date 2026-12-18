@@ -22,7 +22,7 @@ import { logSaleSchema, getFieldErrors } from "../../lib/validation";
 import { dispatchWebhookEvent, triggerConversionPostback } from "../../lib/webhookEngine";
 import { getAffiliateAccess } from "../../lib/campaignAccess";
 import { notifyTelegramConversion } from "../../lib/telegramClient";
-import { resolveRecipient } from "../../lib/stellar";
+import { decodeSorobanContractError, resolveRecipient } from "../../lib/stellar";
 import { FederatedAddressInput } from "../shared/FederatedAddressInput";
 import {
   Shield,
@@ -216,7 +216,7 @@ export const LogSaleForm = () => {
     } catch (error: unknown) {
       setIsLoading(false);
       setErrors({
-        affiliateAddress: error instanceof Error ? error.message : "Federation lookup failed.",
+        affiliateAddress: decodeSorobanContractError(error) || "Federation lookup failed.",
       });
       return;
     }
@@ -379,7 +379,7 @@ export const LogSaleForm = () => {
       showNotification({
         type: "error",
         title: "Logging Failed",
-        message: error instanceof Error ? error.message : "Failed to log sale.",
+        message: decodeSorobanContractError(error) || "Failed to log sale.",
       });
     } finally {
       setIsLoading(false);

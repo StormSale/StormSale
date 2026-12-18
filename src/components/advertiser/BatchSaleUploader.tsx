@@ -44,6 +44,7 @@ import type {
   ValidatedBatchSaleRow,
 } from "../../types/batchSale";
 import { triggerConversionPostback } from "../../lib/webhookEngine";
+import { decodeSorobanContractError } from "../../lib/stellar";
 
 /**
  * Helper to download text content as a file in browser.
@@ -532,7 +533,7 @@ export const BatchSaleUploader: React.FC = () => {
         }));
       } catch (err: unknown) {
         fails++;
-        const errorMsg = err instanceof Error ? err.message : "On-chain transaction failed";
+        const errorMsg = decodeSorobanContractError(err) || "On-chain transaction failed";
 
         setParseResult((prev) => {
           if (!prev) return prev;

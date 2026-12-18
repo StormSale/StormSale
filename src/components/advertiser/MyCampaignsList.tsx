@@ -47,7 +47,8 @@ import { Input } from "../../components/ui/input";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { useNotification } from "../../context/NotificationContext";
 import { useOrganization } from "../../hooks/useOrganization";
-import { formatStellarAddress } from "../../lib/stellar";
+import { decodeSorobanContractError, formatStellarAddress } from "../../lib/stellar";
+import { fetchCampaignMetadataMap, mergeCampaignMetadata } from "../../lib/api";
 import {
   type AutoTopUpConfig,
   getDefaultAutoTopUpConfig,
@@ -167,6 +168,40 @@ export const MyCampaignsList = () => {
       });
     }
   }, [indexerData]);
+  // Merge live backend campaign metadata (name/description/product URL/
+  // brand) over on-chain campaigns (#702). Unavailable metadata leaves the
+  // existing display name, which for live campaigns is "Campaign #<id>".
+  useEffect(() => {
+    let cancelled = false;
+    const ids = initialMockCampaigns
+      .map((c) => c.onChainId)
+      .filter((id): id is number => typeof id === "number");
+    fetchCampaignMetadataMap(ids)
+      .then((metadataMap) => {
+        if (cancelled || metadataMap.size === 0) return;
+        setCampaigns((prev) =>
+          prev.map((campaign) => {
+            if (typeof campaign.onChainId !== "number") return campaign;
+            const metadata = metadataMap.get(campaign.onChainId);
+            if (!metadata) return campaign;
+            const merged = mergeCampaignMetadata(campaign.onChainId, metadata, campaign.name);
+            return {
+              ...campaign,
+              name: merged.name,
+              description: merged.description ?? campaign.description,
+              productUrl: merged.productUrl ?? campaign.productUrl,
+              brand: merged.brand ?? campaign.brand,
+            };
+          }),
+        );
+      })
+      .catch(() => {
+        // Backend unreachable: keep fallback display names.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const { showNotification } = useNotification();
   const { hasCapability, currentRole } = useOrganization();
   const canRefillEscrow = hasCapability("escrow:refill");
@@ -205,9 +240,12 @@ export const MyCampaignsList = () => {
         message: `Extending contract ${contractAddress} by 500,000 ledgers...`,
       });
 
+      if (!userAddress) {
+        throw new Error("Connect your wallet before extending contract TTL.");
+      }
       const res = await extendContractInstanceTTL({
         contractId: contractAddress,
-        callerAddress: userAddress || "GDX7...MOCK",
+        callerAddress: userAddress,
         extendToLedgers: 500000,
         walletType: (connectorType as any) || "freighter",
       });
@@ -218,7 +256,7 @@ export const MyCampaignsList = () => {
             c.id === campaignId
               ? {
                   ...c,
-                  ttlRemainingLedgers: (c.ttlRemainingLedgers ?? 0) + 500000,
+                  ttlRemainingLedgers: res.newRemainingLedgers,
                 }
               : c,
           ),
@@ -227,7 +265,7 @@ export const MyCampaignsList = () => {
         showNotification({
           type: "success",
           title: "State Rent Extended",
-          message: `Successfully extended ${contractAddress} by 500,000 ledgers.`,
+          message: res.message || `Successfully extended ${contractAddress}.`,
         });
       } else {
         showNotification({
@@ -240,7 +278,7 @@ export const MyCampaignsList = () => {
       showNotification({
         type: "error",
         title: "Extension Error",
-        message: err.message || "An unexpected error occurred",
+        message: decodeSorobanContractError(err) || "An unexpected error occurred",
       });
     } finally {
       setExtendingId(null);
@@ -281,7 +319,7 @@ export const MyCampaignsList = () => {
       const result = await depositEscrowRefillContractCall({
         campaignId: campaign.id,
         amountXlm,
-        callerAddress: userAddress || "GDX7...MOCK",
+        callerAddress: userAddress || "",
         walletType: (connectorType as any) || "freighter",
       });
 
@@ -314,7 +352,7 @@ export const MyCampaignsList = () => {
       showNotification({
         type: "error",
         title: "Refill Error",
-        message: err.message || "An unexpected error occurred",
+        message: decodeSorobanContractError(err) || "An unexpected error occurred",
       });
     } finally {
       setRefillingId(null);
@@ -385,7 +423,7 @@ export const MyCampaignsList = () => {
           }`,
         });
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "Failed to authorize token allowance";
+        const msg = decodeSorobanContractError(err) || "Failed to authorize token allowance";
         showNotification({
           type: "error",
           title: "Allowance Approval Failed",
@@ -525,7 +563,7 @@ export const MyCampaignsList = () => {
         setManualTopUpCampaign(null);
         return true;
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "Failed to top up campaign escrow";
+        const msg = decodeSorobanContractError(err) || "Failed to top up campaign escrow";
         showNotification({
           type: "error",
           title: "Top-Up Failed",
@@ -729,7 +767,7 @@ export const MyCampaignsList = () => {
       });
     } catch (error: unknown) {
       console.error("Error refunding escrow:", error);
-      const message = error instanceof Error ? error.message : "Failed to refund campaign escrow";
+      const message = decodeSorobanContractError(error) || "Failed to refund campaign escrow";
       showNotification({
         type: "error",
         title: "Refund Failed",
@@ -1138,6 +1176,27 @@ export const MyCampaignsList = () => {
                         <div className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500 mt-0.5">
                           {campaign.contractAddress}
                         </div>
+                        {campaign.description && (
+                          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                            {campaign.description}
+                          </p>
+                        )}
+                        {(campaign.brand || campaign.productUrl) && (
+                          <p className="text-[11px] text-zinc-400 dark:text-zinc-500 mt-0.5">
+                            {campaign.brand}
+                            {campaign.brand && campaign.productUrl ? " · " : ""}
+                            {campaign.productUrl && (
+                              <a
+                                href={campaign.productUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="underline hover:text-indigo-500"
+                              >
+                                {campaign.productUrl}
+                              </a>
+                            )}
+                          </p>
+                        )}
                       </div>
                     </div>
 

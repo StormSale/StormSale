@@ -60,55 +60,59 @@ vi.mock("../config/stellar", () => {
 vi.mock("../config/contracts", () => ({
   CONTRACT_ADDRESSES: { CAMPAIGN_ESCROW: `CESCROW${"B".repeat(49)}` },
 }));
-vi.mock("../lib/stellar", () => ({
-  formatStellarAddress: (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`,
-  // FederatedAddressInput reads these helpers; raw keys resolve without a fetch.
-  isValidStellarAccount: (value: string) => /^G[A-Z2-7]{55}$/.test(value?.trim() ?? ""),
-  isFederatedAddress: (value: string) => /^[^*\s]+\*[^*\s]+\.[^*\s]+$/.test(value?.trim() ?? ""),
-  resolveFederatedAddress: vi.fn(async () => {
-    throw new Error("Federation lookups are not exercised in this suite.");
-  }),
-  resolveRecipient: vi.fn(async (value: string) => {
-    const trimmed = value?.trim() ?? "";
-    if (/^G[A-Z2-7]{55}$/.test(trimmed)) {
-      return { status: "raw", address: trimmed };
-    }
-    return {
-      status: "invalid",
-      error: "Enter a valid G... public key or name*domain.com federation address.",
-    };
-  }),
-  // useAccountReserve needs the reserve math; Horizon is unavailable here, so
-  // the hook falls back to the wallet balance exposed by the mocked context.
-  calculateReserveBreakdown: (balanceXlm: number | string, subentries: number) => {
-    const parsed = typeof balanceXlm === "number" ? balanceXlm : parseFloat(balanceXlm);
-    const balance = Number.isFinite(parsed) ? parsed : 0;
-    const baseReserveXlm = 0.5;
-    const reserveXlm = (2 + Math.max(0, subentries)) * baseReserveXlm;
-    return {
-      balanceXlm: balance,
-      subentries,
-      baseReserveXlm,
-      reserveXlm,
-      spendableXlm: Math.max(0, balance - reserveXlm),
+vi.mock("../lib/stellar", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/stellar")>();
+  return {
+    decodeSorobanContractError: actual.decodeSorobanContractError,
+    formatStellarAddress: (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`,
+    // FederatedAddressInput reads these helpers; raw keys resolve without a fetch.
+    isValidStellarAccount: (value: string) => /^G[A-Z2-7]{55}$/.test(value?.trim() ?? ""),
+    isFederatedAddress: (value: string) => /^[^*\s]+\*[^*\s]+\.[^*\s]+$/.test(value?.trim() ?? ""),
+    resolveFederatedAddress: vi.fn(async () => {
+      throw new Error("Federation lookups are not exercised in this suite.");
+    }),
+    resolveRecipient: vi.fn(async (value: string) => {
+      const trimmed = value?.trim() ?? "";
+      if (/^G[A-Z2-7]{55}$/.test(trimmed)) {
+        return { status: "raw", address: trimmed };
+      }
+      return {
+        status: "invalid",
+        error: "Enter a valid G... public key or name*domain.com federation address.",
+      };
+    }),
+    // useAccountReserve needs the reserve math; Horizon is unavailable here, so
+    // the hook falls back to the wallet balance exposed by the mocked context.
+    calculateReserveBreakdown: (balanceXlm: number | string, subentries: number) => {
+      const parsed = typeof balanceXlm === "number" ? balanceXlm : parseFloat(balanceXlm);
+      const balance = Number.isFinite(parsed) ? parsed : 0;
+      const baseReserveXlm = 0.5;
+      const reserveXlm = (2 + Math.max(0, subentries)) * baseReserveXlm;
+      return {
+        balanceXlm: balance,
+        subentries,
+        baseReserveXlm,
+        reserveXlm,
+        spendableXlm: Math.max(0, balance - reserveXlm),
+        numSponsoring: 0,
+        numSponsored: 0,
+      };
+    },
+    fetchStellarAccountDetails: vi.fn(async (addr: string) => ({
+      address: addr,
+      exists: true,
+      status: "active",
+      balanceXlm: 500,
+      subentries: 0,
+      trustlineCount: 0,
       numSponsoring: 0,
       numSponsored: 0,
-    };
-  },
-  fetchStellarAccountDetails: vi.fn(async (addr: string) => ({
-    address: addr,
-    exists: true,
-    status: "active",
-    balanceXlm: 500,
-    subentries: 0,
-    trustlineCount: 0,
-    numSponsoring: 0,
-    numSponsored: 0,
-    sellingLiabilitiesXlm: 0,
-    reserveXlm: 1,
-    spendableXlm: 499,
-  })),
-}));
+      sellingLiabilitiesXlm: 0,
+      reserveXlm: 1,
+      spendableXlm: 499,
+    })),
+  };
+});
 vi.mock("../lib/crypto", () => crypto);
 vi.mock("../lib/webhookEngine", () => webhooks);
 
@@ -128,6 +132,17 @@ const AFFILIATE = "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H";
 const titles = () => notify.mock.calls.map(([n]) => (n as { title: string }).title);
 
 beforeEach(() => {
+  // Campaign metadata POST (#702) goes to the live backend; stub it here.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ campaignId: 7 }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        }),
+    ),
+  );
   getLocalStorage().clear();
   notify.mockReset();
   Object.assign(web3, {

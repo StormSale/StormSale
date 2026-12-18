@@ -5,7 +5,7 @@ import { Card, CardContent } from "../ui/card";
 import { useNotification } from "../../context/NotificationContext";
 import {
   getRegisteredEndpoints,
-  saveWebhookEndpoint,
+  registerWebhookEndpoint,
   deleteWebhookEndpoint,
   toggleWebhookEndpoint,
   getWebhookDeliveries,
@@ -16,12 +16,7 @@ import {
   isSafeWebhookUrl,
 } from "../../lib/webhookEngine";
 import { verifyWebhookSignature, generateWebhookSignature } from "../../lib/webhookSecurity";
-import type {
-  WebhookEndpoint,
-  WebhookDelivery,
-  WebhookEventType,
-  SimulationMode,
-} from "../../types/webhook";
+import type { WebhookEndpoint, WebhookDelivery, WebhookEventType } from "../../types/webhook";
 import {
   Radio,
   Plus,
@@ -57,7 +52,6 @@ export const WebhookManager = () => {
   const [endpointEvents, setEndpointEvents] = useState<WebhookEventType[]>([
     "conversion.confirmed",
   ]);
-  const [simulationMode, setSimulationMode] = useState<SimulationMode>("live");
   const [showSecretMap, setShowSecretMap] = useState<Record<string, boolean>>({});
 
   // In-flight state tracking to prevent duplicate actions
@@ -84,7 +78,6 @@ export const WebhookManager = () => {
   const endpointNameId = useId();
   const endpointUrlId = useId();
   const endpointSecretId = useId();
-  const simulationModeId = useId();
   const valSecretId = useId();
   const valSigId = useId();
   const valTolId = useId();
@@ -121,7 +114,6 @@ export const WebhookManager = () => {
     setEndpointUrl("");
     setEndpointSecret(generateWebhookSecret());
     setEndpointEvents(["conversion.confirmed"]);
-    setSimulationMode("live");
     setIsModalOpen(true);
   };
 
@@ -131,11 +123,10 @@ export const WebhookManager = () => {
     setEndpointUrl(ep.url);
     setEndpointSecret(ep.secret);
     setEndpointEvents(ep.events);
-    setSimulationMode(ep.simulationMode || "live");
     setIsModalOpen(true);
   };
 
-  const handleSaveEndpoint = (e: React.FormEvent) => {
+  const handleSaveEndpoint = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!endpointName.trim() || !endpointUrl.trim() || !endpointSecret.trim()) {
       showNotification({
@@ -167,22 +158,36 @@ export const WebhookManager = () => {
       isActive: existing ? existing.isActive : true,
       createdAt: existing ? existing.createdAt : new Date().toISOString(),
       description: existing?.description,
-      simulationMode,
+      simulationMode: "live",
+      backendId: existing?.backendId,
+      secretHash: existing?.secretHash,
       failureCount: existing ? existing.failureCount : 0,
       totalDeliveries: existing ? existing.totalDeliveries : 0,
       lastDeliveryStatus: existing?.lastDeliveryStatus,
       lastDeliveryAt: existing?.lastDeliveryAt,
     };
 
-    const updated = saveWebhookEndpoint(endpoint);
-    setEndpoints(updated);
-    setIsModalOpen(false);
-
-    showNotification({
-      type: "success",
-      title: editingEndpointId ? "Endpoint Updated" : "Webhook Endpoint Registered",
-      message: `Endpoint '${endpoint.name}' is ${endpoint.isActive ? "active" : "paused"} and ready for conversion events.`,
-    });
+    try {
+      // Register URL + secret hash with the live backend (#705); only save
+      // locally once the backend confirms.
+      const updated = await registerWebhookEndpoint(endpoint);
+      setEndpoints(updated);
+      setIsModalOpen(false);
+      showNotification({
+        type: "success",
+        title: editingEndpointId ? "Endpoint Updated" : "Webhook Endpoint Registered",
+        message: `Endpoint '${endpoint.name}' is ${endpoint.isActive ? "active" : "paused"} and ready for conversion events.`,
+      });
+    } catch (err: unknown) {
+      showNotification({
+        type: "error",
+        title: "Webhook Registration Failed",
+        message:
+          err instanceof Error
+            ? err.message
+            : "The backend could not register this webhook. Check VITE_API_URL and retry.",
+      });
+    }
   };
 
   const handleDeleteEndpoint = (id: string, name: string) => {
@@ -228,7 +233,7 @@ export const WebhookManager = () => {
     showNotification({
       type: "info",
       title: "Dispatching Sample Event",
-      message: "Signing payload with HMAC-SHA256 and posting to endpoint...",
+      message: "Backend is signing (HMAC-SHA256) and posting to the registered endpoint...",
     });
 
     try {
@@ -236,16 +241,17 @@ export const WebhookManager = () => {
       refreshData();
 
       if (delivery && delivery.status === "delivered") {
+        const code = delivery.logs[delivery.logs.length - 1]?.httpStatusCode;
         showNotification({
           type: "success",
-          title: "Sample Event Delivered (200 OK)",
-          message: "Endpoint successfully responded with status 200.",
+          title: `Sample Event Delivered (${code} OK)`,
+          message: `Endpoint successfully responded with status ${code} (reported by backend).`,
         });
       } else if (delivery && delivery.status === "retrying") {
         showNotification({
           type: "warning",
           title: "Endpoint Returned Non-200 (Queued for Retry)",
-          message: `HTTP ${delivery.logs[0]?.httpStatusCode || "Error"} received. Added to exponential retry queue.`,
+          message: `HTTP ${delivery.logs[delivery.logs.length - 1]?.httpStatusCode || "Error"} received from backend dispatch. Added to exponential retry queue.`,
         });
       } else {
         showNotification({
@@ -293,7 +299,7 @@ export const WebhookManager = () => {
         showNotification({
           type: "success",
           title: "Retry Succeeded!",
-          message: "Delivery recovered and received HTTP 200 OK.",
+          message: `Delivery recovered and received HTTP ${res.logs[res.logs.length - 1]?.httpStatusCode} (reported by backend).`,
         });
       } else {
         showNotification({
@@ -582,6 +588,13 @@ export const WebhookManager = () => {
             </div>
           </div>
 
+          {endpoints.length === 0 && (
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">
+              No webhook endpoints registered yet. Register one to dispatch test deliveries through
+              the backend.
+            </p>
+          )}
+
           <div className="grid grid-cols-1 gap-6">
             {endpoints.map((ep) => {
               const isSecretVisible = showSecretMap[ep.id] || false;
@@ -608,11 +621,6 @@ export const WebhookManager = () => {
                           >
                             {ep.isActive ? "Active" : "Paused"}
                           </span>
-                          {ep.simulationMode && ep.simulationMode !== "live" && (
-                            <span className="px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/20">
-                              Mode: {ep.simulationMode}
-                            </span>
-                          )}
                           {ep.lastDeliveryStatus && (
                             <span
                               className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
@@ -1223,29 +1231,11 @@ function verifyStormSale(req, secret) {
                 />
               </div>
 
-              <div>
-                <label
-                  htmlFor={simulationModeId}
-                  className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 uppercase tracking-wider mb-1"
-                >
-                  Endpoint Testing / Simulation Mode
-                </label>
-                <select
-                  id={simulationModeId}
-                  value={simulationMode}
-                  onChange={(e) => setSimulationMode(e.target.value as SimulationMode)}
-                  className="w-full h-11 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-semibold px-3 text-zinc-900 dark:text-zinc-100"
-                >
-                  <option value="live">Live HTTP Request (Real network dispatch)</option>
-                  <option value="mock_200">Simulate 200 OK (Instant verified CRM receipt)</option>
-                  <option value="mock_flaky">
-                    Simulate 503 Flaky (Fails twice with 503, then recovers on retry)
-                  </option>
-                  <option value="mock_500">
-                    Simulate 500 Server Error (Demonstrate retry exhaustion)
-                  </option>
-                </select>
-              </div>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                Saving registers this URL and a hash of the secret with the StormSale backend. Test
+                deliveries are dispatched by the backend with HMAC signing; the delivery history
+                shows the actual destination status codes and retry logs it reports.
+              </p>
 
               <div>
                 <span className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 uppercase tracking-wider mb-2">

@@ -14,6 +14,9 @@ export interface Campaign {
   id: string;
   onChainId?: number;
   name: string;
+  description?: string;
+  productUrl?: string;
+  brand?: string;
   status: CampaignStatus;
   commissionRate: number;
   clearingPeriod: string;
