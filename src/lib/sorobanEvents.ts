@@ -5,6 +5,8 @@
  * and Tab Visibility-Aware Polling (Issue #123).
  */
 
+import { scValToNative, xdr } from "@stellar/stellar-sdk";
+
 export type StreamingStatus = "Connected" | "Polling" | "Reconnecting";
 
 export interface SorobanStreamEvent {
@@ -69,7 +71,40 @@ export function parseEventTopicName(topics: string[]): string | undefined {
       }
     }
   }
+  // Raw RPC events carry each topic as base64 ScVal XDR (#718). The escrow
+  // contract publishes two-symbol topics, e.g. ("sale", "logged") for
+  // log_sale; map those to the app's topic names so subscribers fire.
+  const symbols = topics.map(decodeTopicSymbol);
+  if (symbols.every((symbol): symbol is string => symbol !== undefined)) {
+    const key = symbols.join(":");
+    return CONTRACT_EVENT_TOPICS[key] ?? key;
+  }
   return topics[0];
+}
+
+/**
+ * Two-symbol topics published by the StormSale escrow contract, keyed
+ * `first:second`, mapped to the topic names subscribers use.
+ */
+export const CONTRACT_EVENT_TOPICS: Readonly<Record<string, string>> = {
+  "sale:logged": "log_sale",
+  "payout:claimed": "claim_payout",
+  "camp:created": "create_campaign",
+};
+
+/** Decodes a base64 XDR ScVal into a native value; undefined when it is not one. */
+export function decodeScValXdr(value: unknown): unknown {
+  if (typeof value !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return undefined;
+  try {
+    return scValToNative(xdr.ScVal.fromXDR(value, "base64"));
+  } catch {
+    return undefined;
+  }
+}
+
+function decodeTopicSymbol(topic: string): string | undefined {
+  const decoded = decodeScValXdr(topic);
+  return typeof decoded === "string" ? decoded : undefined;
 }
 
 /**

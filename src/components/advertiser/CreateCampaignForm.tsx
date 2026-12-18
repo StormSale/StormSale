@@ -44,6 +44,7 @@ import {
 } from "lucide-react";
 import { setCampaignVisibility } from "../../lib/campaignAccess";
 import { useProtocolPaused } from "../shared/MaintenanceBanner";
+import { publishCampaignPolicy } from "../../lib/applicationsApi";
 import { SUPPORTED_ESCROW_ASSETS } from "../../config/stellar";
 import type { SupportedEscrowAssetCode } from "../../config/stellar";
 import { LandingVariantConfig } from "./LandingVariantConfig";
@@ -129,6 +130,9 @@ export const CreateCampaignForm = () => {
     isMultiSigAccount,
     openMultiSigModal,
   } = useWeb3();
+  const isLiveWallet = Boolean(
+    isConnected && userAddress && connectorType && connectorType !== "mock",
+  );
   const { showNotification } = useNotification();
   const { hasCapability, currentRole } = useOrganization();
   const protocolPaused = useProtocolPaused();
@@ -417,6 +421,14 @@ export const CreateCampaignForm = () => {
           userAddress ?? "",
           isPrivate ? "private" : "public",
         );
+        // #716: affiliates on other devices read the setting from the backend.
+        if (isLiveWallet) {
+          await publishCampaignPolicy(
+            campaignResult.campaignId,
+            userAddress ?? "",
+            isPrivate ? "private" : "public",
+          );
+        }
       } catch (visibilityError: any) {
         visibilitySaved = false;
         console.error("Campaign created, but its access setting was not saved:", visibilityError);

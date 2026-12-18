@@ -25,6 +25,8 @@ import { STELLAR_CONFIG } from "../config/stellar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { usePreference } from "../hooks/usePreference";
 import { getDisputes, acceptDisputeTicket, type DisputeTicket } from "../lib/disputesManager";
+import { LiveDisputeQueue } from "../components/advertiser/LiveDisputeQueue";
+import { useSafeWeb3 } from "../hooks/useWeb3";
 import { EmptyState } from "../components/shared/EmptyState";
 import {
   ArrowRight,
@@ -197,6 +199,12 @@ interface AdvertiserOverviewProps {
 }
 
 const AdvertiserOverview: React.FC<AdvertiserOverviewProps> = ({ onTabChange }) => {
+  // #717: live advertisers see disputes routed to them by /api/disputes.
+  const web3 = useSafeWeb3();
+  const liveAdvertiser =
+    web3?.isConnected && web3.userAddress && web3.connectorType && web3.connectorType !== "mock"
+      ? web3.userAddress
+      : null;
   const [disputes, setDisputes] = useState<DisputeTicket[]>(() => getDisputes());
   const [showSystemHealth, setShowSystemHealth] = useState(false);
 
@@ -219,8 +227,9 @@ const AdvertiserOverview: React.FC<AdvertiserOverviewProps> = ({ onTabChange }) 
   return (
     <div className="space-y-8 pb-12">
       <EmptyState role="advertiser" onAction={onTabChange} />
-      {/* Dispute Resolution & SLA Section */}
-      {disputes.length > 0 && (
+      {liveAdvertiser && <LiveDisputeQueue advertiser={liveAdvertiser} />}
+      {/* Dispute Resolution & SLA Section (mock-connector sandbox) */}
+      {!liveAdvertiser && disputes.length > 0 && (
         <div className="relative overflow-hidden bg-white/80 dark:bg-zinc-900/80 backdrop-blur-xl border border-slate-200 dark:border-zinc-800 rounded-3xl p-6 shadow-sm mb-8">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
             <div className="flex items-center gap-3">

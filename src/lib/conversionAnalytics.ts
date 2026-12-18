@@ -12,7 +12,7 @@
 
 import type { CustomShortLink } from "../types/affiliateLink";
 import type { CustomerConversion } from "./cohortAnalysis";
-import { fetchConversions } from "../utils/api";
+import { fetchAffiliateConversions, fetchConversions } from "../utils/api";
 
 export type TrendDirection = "up" | "down" | "neutral";
 
@@ -43,6 +43,8 @@ export interface AggregateConversionAnalytics {
   overallCvrPercentage: number;
   formattedOverallCvr: string;
   overallTrend: TrendAnalysis;
+  /** False when no previous-period CVR was supplied; the trend is then neutral. */
+  hasBaseline: boolean;
   topPerformingSlug: string | null;
   topConvertingSlug: string | null;
   linkMetrics: Map<string, LinkConversionMetrics>;
@@ -228,14 +230,13 @@ export function computeAggregateConversionAnalytics(
   const overallCvrPercentage = calculateCvr(totalClicks, totalSales);
   const formattedOverallCvr = `${overallCvrPercentage.toFixed(2)}%`;
 
-  const effectiveBaseline =
-    baselineOverallCvr !== undefined
-      ? baselineOverallCvr
-      : links.length > 0
-        ? Math.max(0, Math.round((overallCvrPercentage - 0.4) * 100) / 100)
-        : 0;
-
-  const overallTrend = computeTrend(overallCvrPercentage, effectiveBaseline);
+  // #720: without a real previous-period CVR there is nothing to compare
+  // against, so the trend stays neutral instead of an invented baseline.
+  const hasBaseline = baselineOverallCvr !== undefined;
+  const overallTrend = computeTrend(
+    overallCvrPercentage,
+    hasBaseline ? baselineOverallCvr : overallCvrPercentage,
+  );
 
   return {
     totalLinks: links.length,
@@ -245,6 +246,7 @@ export function computeAggregateConversionAnalytics(
     overallCvrPercentage,
     formattedOverallCvr,
     overallTrend,
+    hasBaseline,
     topPerformingSlug,
     topConvertingSlug,
     linkMetrics,
@@ -257,8 +259,15 @@ export function computeAggregateConversionAnalytics(
  * returned as-is; failures propagate. There is deliberately no demo/mock
  * fallback — fabricated conversions must never be presented as live data.
  */
-export async function syncBackendConversions(campaignId?: string): Promise<SyncConversionsResult> {
-  const data = await fetchConversions(campaignId);
+export async function syncBackendConversions(
+  campaignId?: string,
+  options: { affiliate?: string } = {},
+): Promise<SyncConversionsResult> {
+  // #720: an affiliate dashboard reads only that wallet's conversions, and a
+  // failed request throws rather than reading as "zero conversions".
+  const data = options.affiliate
+    ? await fetchAffiliateConversions(options.affiliate)
+    : await fetchConversions(campaignId);
   if (!Array.isArray(data)) {
     throw new Error("Conversion service returned an unexpected response.");
   }
@@ -267,4 +276,42 @@ export async function syncBackendConversions(campaignId?: string): Promise<SyncC
     source: "backend",
     syncedAt: new Date().toISOString(),
   };
+}
+
+export interface ConversionSeriesPoint {
+  /** UTC calendar day, `YYYY-MM-DD`. */
+  date: string;
+  conversions: number;
+  volume: number;
+}
+
+/**
+ * Buckets conversions into one point per UTC day for the last `days` days,
+ * ending today. Days without conversions are real zeros. Records with an
+ * unparseable timestamp are skipped, never guessed.
+ */
+export function buildConversionSeries(
+  conversions: CustomerConversion[],
+  options: { days?: number; now?: Date } = {},
+): ConversionSeriesPoint[] {
+  const days = Math.max(1, Math.floor(options.days ?? 14));
+  const now = options.now ?? new Date();
+  const dayKey = (d: Date) => d.toISOString().slice(0, 10);
+  const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const points: ConversionSeriesPoint[] = [];
+  const index = new Map<string, ConversionSeriesPoint>();
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const point = { date: dayKey(new Date(end - i * 86_400_000)), conversions: 0, volume: 0 };
+    points.push(point);
+    index.set(point.date, point);
+  }
+  for (const conversion of conversions) {
+    const time = Date.parse(conversion.timestamp);
+    if (!Number.isFinite(time)) continue;
+    const point = index.get(dayKey(new Date(time)));
+    if (!point) continue;
+    point.conversions += 1;
+    point.volume += Number.isFinite(conversion.amount) ? conversion.amount : 0;
+  }
+  return points;
 }

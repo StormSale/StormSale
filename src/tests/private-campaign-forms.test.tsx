@@ -214,6 +214,32 @@ describe("CreateCampaignForm", () => {
     expect(screen.queryByText(/Tx Hash:/)).toBeNull();
   });
 
+  it("publishes the private setting to the backend for a live wallet (#716)", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ campaignId: "7", advertiser: ADVERTISER, visibility: "private" }),
+    } as Response);
+    Object.assign(web3, { connectorType: "freighter" });
+    try {
+      render(<CreateCampaignForm />);
+      fillCampaign();
+      fireEvent.click(screen.getByRole("switch"));
+      await submitCampaign();
+      await waitFor(() => expect(titles()).toContain("Private Campaign Live on Stellar!"));
+      const [url, init] = fetchSpy.mock.calls[0];
+      expect(String(url)).toMatch(/\/applications\/policies\/7$/);
+      expect(init?.method).toBe("PUT");
+      expect(JSON.parse(String(init?.body))).toEqual({
+        advertiser: ADVERTISER,
+        visibility: "private",
+      });
+    } finally {
+      Object.assign(web3, { connectorType: undefined });
+      fetchSpy.mockRestore();
+    }
+  });
+
   it("records a public campaign when the toggle is left off", async () => {
     render(<CreateCampaignForm />);
     fillCampaign();

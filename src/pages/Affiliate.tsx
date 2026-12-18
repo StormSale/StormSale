@@ -47,6 +47,8 @@ import { CampaignWatchlist } from "../components/affiliate/CampaignWatchlist";
 import { PortfolioPerformance } from "../components/affiliate/PortfolioPerformance";
 import { Button } from "../components/ui/button";
 import { EmptyState } from "../components/shared/EmptyState";
+import { useSafeWeb3 } from "../hooks/useWeb3";
+import { useSaleLoggedToasts } from "../hooks/useSaleLoggedToasts";
 
 interface AffiliateProps {
   onBack: () => void;
@@ -87,6 +89,9 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
         : "overview",
     (v) => AFFILIATE_TABS.includes(v as AffiliateTab),
   );
+  // #718: celebrate each log_sale credited to this wallet as it settles.
+  const web3 = useSafeWeb3();
+  useSaleLoggedToasts(web3?.userAddress, () => setActiveTab("my-sales"));
 
   const tabs = [
     { id: "overview", label: "Dashboard Overview", icon: LayoutDashboard, core: true },
