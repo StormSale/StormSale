@@ -51,6 +51,14 @@ export const AffiliateLeaderboard = lazy(() =>
     default: m.AffiliateLeaderboard,
   })),
 );
+export const SplitReceiptView = lazy(() =>
+  import("./components/split/SplitReceiptView").then((m) => ({
+    default: m.SplitReceiptView,
+  })),
+);
+export const SplitPay = lazy(() =>
+  import("./pages/SplitPay").then((m) => ({ default: m.SplitPay })),
+);
 
 export function IndigoBootLoader({
   isExiting = false,
@@ -169,6 +177,7 @@ const VALID_PAGES = [
   "auditor",
   "admin",
   "checkout",
+  "split",
 ] as const;
 
 type Page = (typeof VALID_PAGES)[number];
@@ -229,6 +238,25 @@ function Router() {
     (typeof window !== "undefined" &&
       (window.location.search.includes("view=checkout") ||
         window.location.pathname.startsWith("/checkout")));
+
+  const splitMatch =
+    typeof window !== "undefined" ? window.location.pathname.match(/^\/split\/([^/]+)$/) : null;
+
+  if (splitMatch) {
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <div className="min-h-screen bg-slate-50 dark:bg-[#09090b] p-4 sm:p-8 font-sans">
+          <SplitReceiptView
+            splitId={decodeURIComponent(splitMatch[1])}
+            onRunOwnSplit={() => {
+              window.history.pushState({}, "", "/");
+              setCurrentPage("dashboard");
+            }}
+          />
+        </div>
+      </Suspense>
+    );
+  }
 
   if (isCheckoutOpen) {
     return (
@@ -345,6 +373,7 @@ function Router() {
           <div className="min-h-screen bg-background">
             <main>
               {currentPage === "dashboard" && <Dashboard onNavigate={handleNavigate} />}
+              {currentPage === "split" && <SplitPay />}
               {currentPage === "advertiser" && (
                 <ProtectedRoute requiredRole="ADVERTISER" onNavigate={handleNavigate}>
                   <Suspense fallback={<div className="p-8 text-center">Loading Advertiser...</div>}>
