@@ -14,6 +14,7 @@ import {
   Cpu,
 } from "lucide-react";
 import { useWeb3 } from "../../hooks/useWeb3";
+import { STELLAR_CONFIG, isSorobanContractHealthy } from "../../config/stellar";
 import type { RpcEndpointStatus } from "../../lib/rpcFallback";
 
 export const RpcStatusModal: React.FC = () => {
@@ -40,6 +41,7 @@ export const RpcStatusModal: React.FC = () => {
   const allUnreachable =
     rpcEndpoints.length > 0 && rpcEndpoints.every((ep) => ep.status === "unreachable");
   const anyHealthy = rpcEndpoints.some((ep) => ep.status === "healthy");
+  const contractHealthy = isSorobanContractHealthy();
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousActiveElement = useRef<HTMLElement | null>(null);
@@ -295,40 +297,54 @@ export const RpcStatusModal: React.FC = () => {
               <X className="w-5 h-5" />
             </button>
           </div>
-
-          {/* Active Node Highlight Card */}
+          {/* Contract Health Banner */}
           <div className="px-6 pt-4">
-            <div className="p-4 rounded-2xl bg-gradient-to-r from-indigo-50/70 via-purple-50/50 to-blue-50/50 dark:from-indigo-950/30 dark:via-purple-950/20 dark:to-blue-950/20 border border-indigo-200/60 dark:border-indigo-800/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+              contractHealthy
+                ? "bg-gradient-to-r from-emerald-50/75 via-teal-50/50 to-cyan-50/50 dark:from-emerald-950/30 dark:via-teal-950/20 dark:to-cyan-950/20 border-emerald-200/60 dark:border-emerald-800/50"
+                : "bg-gradient-to-r from-rose-50/75 via-orange-50/50 to-amber-50/50 dark:from-rose-950/30 dark:via-orange-950/20 dark:to-amber-950/20 border-rose-200/60 dark:border-rose-800/50"
+            }`}>
               <div className="flex items-center space-x-3.5">
-                <div className="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center text-white shadow-md shrink-0">
-                  <Radio className="w-5 h-5 animate-pulse" />
+                <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-white shadow-md shrink-0 ${
+                  contractHealthy ? "bg-emerald-600" : "bg-rose-600"
+                }`}>
+                  {contractHealthy ? <CheckCircle2 className="w-5 h-5" /> : <AlertTriangle className="w-5 h-5" />}
                 </div>
                 <div>
                   <div className="flex items-center space-x-2">
                     <span className="text-xs font-bold text-zinc-400 uppercase">
-                      Current Active Node
+                      Soroban Contract Status
                     </span>
-                    {getTypeBadge(activeRpcEndpoint?.type)}
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                      contractHealthy
+                        ? "bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
+                        : "bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800"
+                    }`}>
+                      {contractHealthy ? "Live Config" : "Action Required"}
+                    </span>
                   </div>
                   <h3 className="font-bold text-sm sm:text-base text-zinc-900 dark:text-white">
-                    {activeRpcEndpoint?.name}
+                    {contractHealthy ? "Valid Contract ID Configured" : "Missing or Invalid Contract ID"}
                   </h3>
                   <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 truncate max-w-xs sm:max-w-md">
-                    {activeRpcEndpoint?.url}
+                    {STELLAR_CONFIG.contractId || "(Not Set / Empty)"}
                   </div>
                 </div>
               </div>
-
               <div className="flex items-center space-x-2 shrink-0 self-end sm:self-center">
-                {getStatusBadge(activeRpcEndpoint?.status)}
-                {activeRpcEndpoint?.latencyMs !== null && (
-                  <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 px-2 py-0.5 bg-emerald-50 dark:bg-emerald-950/50 rounded-lg border border-emerald-500/20">
-                    {activeRpcEndpoint.latencyMs}ms
+                <span className={`inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-bold border ${
+                  contractHealthy
+                    ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                    : "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/20"
+                }`}>
+                  <span className={`w-2 h-2 rounded-full ${contractHealthy ? "bg-emerald-500 animate-pulse" : "bg-rose-500"}`} />
+                  <span>{contractHealthy ? "Healthy" : "Unhealthy / Missing"}</span>
                   </span>
-                )}
               </div>
             </div>
           </div>
+
+          {/* Active Node Highlight Card */}
 
           {/* Notice Banner */}
           {noticeMessage && (
