@@ -1,7 +1,13 @@
+// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderToString } from "react-dom/server";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { RpcStatusModal } from "../components/shared/RpcStatusModal";
-import type { RpcEndpointStatus, RpcFailoverEvent } from "../lib/rpcFallback";
+import {
+  RpcFallbackManager,
+  type RpcEndpointStatus,
+  type RpcFailoverEvent,
+} from "../lib/rpcFallback";
 
 vi.mock("../hooks/useWeb3", () => ({
   useWeb3: vi.fn(),
@@ -20,6 +26,7 @@ describe("RpcStatusModal Component & Accessibility (#109)", () => {
       priority: 1,
       status: "healthy",
       latencyMs: 42,
+      latestLedger: 1234567,
       lastCheckedAt: new Date().toISOString(),
       consecutiveFailures: 0,
       totalRequests: 10,
@@ -124,5 +131,59 @@ describe("RpcStatusModal Component & Accessibility (#109)", () => {
 
     expect(html).toContain("Infrastructure • Service Interrupted");
     expect(html).toContain("All RPC Nodes Unreachable");
+  });
+
+  it("triggers checkRpcHealth automatically when modal opens, displays latest ledger, and supports 1-click switch (#742)", async () => {
+    const checkRpcHealth = vi.fn().mockResolvedValue(undefined);
+    const switchRpcEndpoint = vi.fn();
+
+    vi.mocked(useWeb3).mockReturnValue({
+      ...baseWeb3Context,
+      checkRpcHealth,
+      switchRpcEndpoint,
+    } as unknown as ReturnType<typeof useWeb3>);
+
+    render(<RpcStatusModal />);
+
+    await waitFor(() => {
+      expect(checkRpcHealth).toHaveBeenCalledTimes(1);
+    });
+
+    expect(screen.getByTestId("active-rpc-latest-ledger").textContent).toContain("1,234,567");
+    expect(screen.getByTestId("rpc-ledger-sdf-testnet").textContent).toContain("1,234,567");
+
+    const switchBtn = screen.getByRole("button", {
+      name: /Switch active RPC to Local Node RPC/i,
+    });
+    fireEvent.click(switchBtn);
+    expect(switchRpcEndpoint).toHaveBeenCalledWith("local-node");
+  });
+
+  it("records real getHealth latencyMs and latestLedger in RpcFallbackManager.checkAllHealth (#742)", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { status: "healthy", latestLedger: 987654 } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const manager = new RpcFallbackManager([
+      {
+        id: "probe-node",
+        name: "Probe Testnet Node",
+        url: "https://soroban-testnet.stellar.org",
+        type: "primary",
+        isLocal: false,
+        priority: 1,
+      },
+    ]);
+
+    const results = await manager.checkAllHealth(2000);
+    expect(results).toHaveLength(1);
+    expect(results[0].status).toBe("healthy");
+    expect(typeof results[0].latencyMs).toBe("number");
+    expect(results[0].latestLedger).toBe(987654);
+
+    fetchSpy.mockRestore();
   });
 });
