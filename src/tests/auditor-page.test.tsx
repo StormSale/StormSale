@@ -119,7 +119,7 @@ vi.mock("../components/auditor/SolvencyHUD", () => ({
   SolvencyHUD: () => <div>Solvency panel</div>,
 }));
 
-import { Auditor, AuditorTabLoader } from "../pages/Auditor";
+import { Auditor, AuditorTabErrorBoundary, AuditorTabLoader } from "../pages/Auditor";
 
 beforeEach(() => {
   localStorage.clear();
@@ -198,5 +198,48 @@ describe("Auditor page", () => {
   it("renders accessible AuditorTabLoader suspense fallback", () => {
     render(<AuditorTabLoader />);
     expect(screen.getByRole("status", { name: "Loading auditor panel" })).toBeTruthy();
+  });
+
+  it("isolates lazy panel errors in AuditorTabErrorBoundary and recovers on retry or tab change", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let shouldThrow = true;
+    const FlakyPanel = () => {
+      if (shouldThrow) {
+        throw new Error("Chunk load failed");
+      }
+      return <div>Recovered panel</div>;
+    };
+
+    const { rerender } = render(
+      <AuditorTabErrorBoundary resetKey="compliance">
+        <FlakyPanel />
+      </AuditorTabErrorBoundary>,
+    );
+
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByText(/Unable to load this auditor panel/i)).toBeTruthy();
+
+    // Retry recovers when chunk succeeds
+    shouldThrow = false;
+    fireEvent.click(screen.getByRole("button", { name: /Retry panel/i }));
+    expect(screen.getByText("Recovered panel")).toBeTruthy();
+
+    // Tab change resets an errored boundary
+    shouldThrow = true;
+    rerender(
+      <AuditorTabErrorBoundary resetKey="soc2">
+        <FlakyPanel />
+      </AuditorTabErrorBoundary>,
+    );
+    expect(screen.getByRole("alert")).toBeTruthy();
+
+    shouldThrow = false;
+    rerender(
+      <AuditorTabErrorBoundary resetKey="overview">
+        <FlakyPanel />
+      </AuditorTabErrorBoundary>,
+    );
+    expect(screen.getByText("Recovered panel")).toBeTruthy();
+    errorSpy.mockRestore();
   });
 });
