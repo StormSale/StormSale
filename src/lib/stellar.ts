@@ -1,13 +1,4 @@
 import {
-  isConnected as isFreighterConnected,
-  isAllowed as isFreighterAllowed,
-  setAllowed as setFreighterAllowed,
-  requestAccess as requestFreighterAccess,
-  getAddress as getFreighterAddress,
-  getNetwork as getFreighterNetwork,
-  signTransaction as signFreighterTransaction,
-} from "@stellar/freighter-api";
-import {
   rpc,
   Contract,
   TransactionBuilder,
@@ -29,8 +20,8 @@ import { calculateTwoTierCommission, getRecruiterForAffiliate } from "./referral
 import { isAffiliatePaused } from "./fraudRiskEngine";
 import type { TwoTierCommissionSplit } from "../types/referral";
 
-export type WalletType =
-  "freighter" | "albedo" | "xbull" | "ledger" | "passkey" | "mock" | "readonly";
+export type AuthMode = "passkey" | "passphrase" | "demo";
+export type WalletType = AuthMode;
 
 export interface StellarAccountInfo {
   address: string;
@@ -45,216 +36,22 @@ export interface SorobanInvokeResult {
 }
 
 /**
- * Checks if the Freighter wallet extension is installed and available in the browser.
- */
-export async function checkFreighterInstalled(): Promise<boolean> {
-  try {
-    const result = await isFreighterConnected();
-    return Boolean(result && !result.error);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Requests access from Freighter wallet and returns the active public key.
- */
-export async function connectFreighterWallet(): Promise<string> {
-  const isInstalled = await checkFreighterInstalled();
-  if (!isInstalled) {
-    throw new Error(
-      "Freighter wallet extension is not detected. If on mobile, please use Albedo (Web Wallet) or Demo Account.",
-    );
-  }
-
-  // Request access if not yet allowed
-  const allowed = await isFreighterAllowed();
-  if (!allowed || (allowed as any).error) {
-    await setFreighterAllowed();
-  }
-
-  const access = await requestFreighterAccess();
-  if (access.error) {
-    throw new Error(access.error);
-  }
-
-  const addressResult = await getFreighterAddress();
-  if (addressResult.error || !addressResult.address) {
-    throw new Error(addressResult.error || "Failed to retrieve address from Freighter");
-  }
-
-  return addressResult.address;
-}
-
-/**
- * Connects to Albedo - Universal Web & Mobile Stellar Wallet.
- * Works on all iOS, Android, and Desktop browsers without extensions.
- */
-export async function connectAlbedoWallet(): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const width = 500;
-    const height = 700;
-    const left = window.screenLeft + (window.outerWidth - width) / 2;
-    const top = window.screenTop + (window.outerHeight - height) / 2;
-
-    const popup = window.open(
-      "https://albedo.link/confirm?intent=public_key",
-      "albedo_auth",
-      `width=${width},height=${height},top=${top},left=${left},status=no,resizable=yes`,
-    );
-
-    if (!popup) {
-      return reject(
-        new Error(
-          "Albedo window was blocked by your browser popup blocker. Please allow popups for this site.",
-        ),
-      );
-    }
-
-    const handler = (event: MessageEvent) => {
-      if (event.origin !== "https://albedo.link") return;
-      const data = event.data;
-      if (data && data.intent === "public_key") {
-        window.removeEventListener("message", handler);
-        if (data.pubkey) {
-          resolve(data.pubkey);
-        } else if (data.error) {
-          reject(new Error(data.error.message || "Albedo login was canceled."));
-        }
-      }
-    };
-
-    window.addEventListener("message", handler);
-
-    const checkClosed = setInterval(() => {
-      if (popup.closed) {
-        clearInterval(checkClosed);
-        window.removeEventListener("message", handler);
-      }
-    }, 1000);
-  });
-}
-
-export { signFreighterTransaction };
-
-/**
- * Signs a transaction with Albedo web popup.
- */
-export async function signAlbedoTransaction(
-  xdrBase64: string,
-  network: string = "testnet",
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const width = 500;
-    const height = 700;
-    const left = window.screenLeft + (window.outerWidth - width) / 2;
-    const top = window.screenTop + (window.outerHeight - height) / 2;
-
-    const popup = window.open(
-      `https://albedo.link/confirm?intent=tx&xdr=${encodeURIComponent(xdrBase64)}&network=${encodeURIComponent(network)}`,
-      "albedo_tx",
-      `width=${width},height=${height},top=${top},left=${left},status=no,resizable=yes`,
-    );
-
-    if (!popup) {
-      return reject(new Error("Albedo signature popup was blocked."));
-    }
-
-    const handler = (event: MessageEvent) => {
-      if (event.origin !== "https://albedo.link") return;
-      const data = event.data;
-      if (data && data.intent === "tx") {
-        window.removeEventListener("message", handler);
-        if (data.signed_envelope_xdr) {
-          resolve(data.signed_envelope_xdr);
-        } else if (data.error) {
-          reject(new Error(data.error.message || "Transaction signature declined in Albedo."));
-        }
-      }
-    };
-
-    window.addEventListener("message", handler);
-
-    const checkClosed = setInterval(() => {
-      if (popup.closed) {
-        clearInterval(checkClosed);
-        window.removeEventListener("message", handler);
-      }
-    }, 1000);
-  });
-}
-
-/**
- * Connects to xBull wallet (extension / web).
- */
-export async function connectXbullWallet(): Promise<string> {
-  const xbull = (window as any).xBullSDK || (window as any).xbull;
-  if (!xbull) {
-    throw new Error(
-      "xBull wallet extension is not installed. Please install xBull from https://xbull.app or use Albedo on mobile.",
-    );
-  }
-  try {
-    const address = await xbull.getPublicKey();
-    return address;
-  } catch (err: any) {
-    throw new Error(err.message || "xBull connection failed.", { cause: err });
-  }
-}
-
-/**
- * Multi-wallet transaction signing dispatcher.
+ * Unified cryptographic transaction signing dispatcher (Passkey / Passphrase / Demo).
  */
 export async function signWalletTransaction(
   preparedXdr: string,
   walletType: WalletType,
 ): Promise<string> {
-  if (walletType === "freighter") {
-    const signResult = await signFreighterTransaction(preparedXdr, {
-      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
-    });
-    if (
-      !signResult ||
-      (typeof signResult === "object" && "error" in signResult && signResult.error)
-    ) {
-      throw new Error((signResult as any)?.error || "User declined transaction in Freighter.");
-    }
-    const signedXdr =
-      typeof signResult === "string"
-        ? signResult
-        : (signResult as any).signedTxXdr || (signResult as any).signedXdr;
-    if (!signedXdr) throw new Error("No signed transaction XDR returned from Freighter.");
-    return signedXdr;
-  } else if (walletType === "albedo") {
-    const netParam = STELLAR_CONFIG.network.toLowerCase() === "public" ? "public" : "testnet";
-    return await signAlbedoTransaction(preparedXdr, netParam);
-  } else if (walletType === "xbull") {
-    const xbull = (window as any).xBullSDK || (window as any).xbull;
-    if (!xbull) throw new Error("xBull extension is not available.");
-    return await xbull.signXDR(preparedXdr);
-  } else if (walletType === "ledger") {
-    const { signLedgerTransaction } = await import("./ledgerBridge");
-    return await signLedgerTransaction(preparedXdr);
-  } else if (walletType === "passkey") {
+  if (walletType === "passkey") {
     const { signXdrWithPasskey } = await import("./passkeySigner");
     return await signXdrWithPasskey(preparedXdr, STELLAR_CONFIG.networkPassphrase);
-  } else {
-    // Mock / Read-only fallback
-    return preparedXdr;
   }
-}
-
-/**
- * Retrieves the current connected network from Freighter.
- */
-export async function getCurrentNetwork(): Promise<string> {
-  try {
-    const netResult = await getFreighterNetwork();
-    if (netResult.error) return STELLAR_CONFIG.network;
-    return netResult.network || STELLAR_CONFIG.network;
-  } catch {
-    return STELLAR_CONFIG.network;
+  if (walletType === "passphrase") {
+    const { signXdrWithPassphrase } = await import("./passphraseVault");
+    return await signXdrWithPassphrase(preparedXdr, STELLAR_CONFIG.networkPassphrase);
   }
+  // Demo sandbox fallback
+  return preparedXdr;
 }
 
 /**
@@ -344,7 +141,7 @@ export const stellarOperations = {
     callerAddress: string,
     methodName: string,
     scValArgs: xdr.ScVal[],
-    walletType: WalletType = "freighter",
+    walletType: WalletType = "passkey",
     contractIdOverride?: string,
   ): Promise<SorobanInvokeResult> =>
     invokeSorobanMethod(callerAddress, methodName, scValArgs, walletType, contractIdOverride),
@@ -368,12 +165,12 @@ export async function approveTokenAllowance(
   tokenContractAddress: string,
   spenderAddress: string,
   amount: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   decimals: number = 7,
 ): Promise<{ success: boolean; txHash: string }> {
   const amountStroops = parseUnitsToBigInt(amount, decimals);
 
-  if (walletType === "mock" || walletType === "readonly") {
+  if (walletType === "demo") {
     return {
       success: true,
       txHash: "SIM_ALLOWANCE_" + Math.random().toString(36).substring(2, 10).toUpperCase(),
@@ -885,11 +682,11 @@ export async function invokeSorobanMethod(
   callerAddress: string,
   methodName: string,
   scValArgs: xdr.ScVal[],
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   contractIdOverride?: string,
 ): Promise<SorobanInvokeResult> {
-  // If mock wallet is specified (e.g. automated tests or sandbox simulation), return simulated success
-  if (walletType === "mock") {
+  // If demo sandbox is active, return simulated success
+  if (walletType === "demo") {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -940,7 +737,7 @@ export async function invokeSorobanMethod(
     );
   }
 
-  // 6. Sign transaction via the active wallet (Freighter, Albedo, xBull)
+  // 6. Sign transaction via the unified cryptographic signer (Passkey / Passphrase)
   const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType);
   const signedTx = TransactionBuilder.fromXDR(signedXdr, STELLAR_CONFIG.networkPassphrase);
 
@@ -1004,7 +801,7 @@ export async function createCampaignContractCall(
   commissionRatePercent: number,
   clearingPeriodSecs: number,
   budgetAmount: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   assetCode: SupportedEscrowAssetCode = "XLM",
 ): Promise<{
   success: boolean;
@@ -1016,7 +813,7 @@ export async function createCampaignContractCall(
   const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
   const budgetStroops = parseUnitsToBigInt(budgetAmount, assetConfig.decimals);
 
-  if (walletType === "mock" || advertiserAddress.startsWith("GASTORMSALE7")) {
+  if (walletType === "demo" || advertiserAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     const campaignId = Math.floor(Math.random() * 9000) + 1000;
@@ -1132,7 +929,7 @@ export async function logSaleContractCall(
   campaignId: number,
   affiliateAddress: string,
   saleAmountXlm: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   recruiterAddress?: string,
   commissionRatePercent: number = 10.0,
 ): Promise<{ success: boolean; txHash: string; split?: TwoTierCommissionSplit }> {
@@ -1147,7 +944,7 @@ export async function logSaleContractCall(
     affiliateAddress,
   );
 
-  if (walletType === "mock" || advertiserAddress.startsWith("GASTORMSALE7")) {
+  if (walletType === "demo" || advertiserAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1214,7 +1011,7 @@ export function decodeSorobanContractError(error: unknown): string {
 export async function claimPayoutContractCall(
   affiliateAddress: string,
   campaignId: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   assetCode?: SupportedEscrowAssetCode,
 ): Promise<{
   success: boolean;
@@ -1234,7 +1031,7 @@ export async function claimPayoutContractCall(
     : undefined;
 
   // When not explicitly provided by the caller, attempt to query the campaign's settlement asset from contract storage
-  if (!resolvedAssetCode && !affiliateAddress.startsWith("GASTORMSALE7") && walletType !== "mock") {
+  if (!resolvedAssetCode && !affiliateAddress.startsWith("GASTORMSALE7") && walletType !== "demo") {
     try {
       const campaign = await getCampaignContractQuery(campaignId);
       if (campaign && campaign.asset) {
@@ -1251,7 +1048,7 @@ export async function claimPayoutContractCall(
     }
   }
 
-  if (walletType === "mock" || affiliateAddress.startsWith("GASTORMSALE7")) {
+  if (walletType === "demo" || affiliateAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1382,7 +1179,7 @@ export async function approveTokenContractCall(
   ownerAddress: string,
   amount: number,
   spenderAddress: string = CONTRACT_ADDRESSES.CAMPAIGN_ESCROW,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   tokenContractId: string = CONTRACT_ADDRESSES.NATIVE_XLM_SAC,
   decimals: number = 7,
 ): Promise<{ success: boolean; txHash: string; allowance: number }> {
@@ -1390,7 +1187,7 @@ export async function approveTokenContractCall(
   if (amount <= 0) throw new Error("Approval amount must be greater than zero");
 
   if (
-    walletType === "mock" ||
+    walletType === "demo" ||
     ownerAddress.startsWith("GASTORMSALE7") ||
     (typeof (globalThis as any).process !== "undefined" &&
       (globalThis as any).process?.env?.NODE_ENV === "test")
@@ -1450,9 +1247,9 @@ export async function approveTokenContractCall(
 export async function refundCampaignEscrowContractCall(
   advertiserAddress: string,
   campaignId: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string; refundedAmount?: number }> {
-  if (walletType === "mock" || advertiserAddress.startsWith("GASTORMSALE7") || !advertiserAddress) {
+  if (walletType === "demo" || advertiserAddress.startsWith("GASTORMSALE7") || !advertiserAddress) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1477,16 +1274,64 @@ export async function refundCampaignEscrowContractCall(
  * Mints an on-chain non-transferable soulbound achievement badge on Soroban / Stellar.
  * Badges cannot be transferred and cryptographically verify affiliate milestone sales volume.
  */
+export async function auditSaleContractCall(
+  auditorAddress: string,
+  campaignId: number,
+  saleId: string,
+  approved: boolean,
+  walletType: WalletType = "passkey",
+): Promise<{ success: boolean; txHash: string }> {
+  if (walletType === "demo" || auditorAddress.startsWith("GASTORMSALE7")) {
+    const mockHash =
+      "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    return { success: true, txHash: mockHash };
+  }
+
+  const args: xdr.ScVal[] = [
+    new Address(auditorAddress).toScVal(),
+    nativeToScVal(campaignId, { type: "u32" }),
+    nativeToScVal(saleId, { type: "string" }),
+    nativeToScVal(approved, { type: "bool" }),
+  ];
+
+  const result = await invokeSorobanMethod(auditorAddress, "audit_sale", args, walletType);
+  return { success: true, txHash: result.txHash };
+}
+
+export async function executeSplitContractCall(
+  callerAddress: string,
+  campaignId: number,
+  amount: number,
+  walletType: WalletType = "passkey",
+  decimals: number = 7,
+): Promise<{ success: boolean; txHash: string }> {
+  if (walletType === "demo" || callerAddress.startsWith("GASTORMSALE7")) {
+    const mockHash =
+      "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    return { success: true, txHash: mockHash };
+  }
+
+  const amountStroops = parseUnitsToBigInt(amount, decimals);
+  const args: xdr.ScVal[] = [
+    new Address(callerAddress).toScVal(),
+    nativeToScVal(campaignId, { type: "u32" }),
+    nativeToScVal(amountStroops, { type: "i128" }),
+  ];
+
+  const result = await invokeSorobanMethod(callerAddress, "execute_split", args, walletType);
+  return { success: true, txHash: result.txHash };
+}
+
 export async function mintMilestoneBadgeContractCall(
   affiliateAddress: string,
   milestoneTier: "1k" | "10k" | "100k",
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string; tokenId: string }> {
   const tierFormatted = milestoneTier.toUpperCase();
   const tokenId = `SBT-STORM-${tierFormatted}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
-  // If mock wallet or automated testing
-  if (walletType === "mock") {
+  // If demo sandbox or automated testing
+  if (walletType === "demo") {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {

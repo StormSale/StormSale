@@ -481,7 +481,7 @@ describe("UI management components", () => {
     expect(screen.queryByRole("button", { name: "Disconnect Wallet" })).toBeNull();
   });
 
-  it("shows connect actions when disconnected in both desktop and mobile navigation", () => {
+  it("shows passkey sign-in and passphrase recovery actions when disconnected in desktop and mobile navigation", () => {
     mockWeb3.isConnected = false;
     render(
       <TooltipProvider>
@@ -489,12 +489,14 @@ describe("UI management components", () => {
       </TooltipProvider>,
     );
     fireEvent.click(screen.getAllByRole("button", { name: "Sign In" })[0]);
-    fireEvent.click(screen.getByRole("button", { name: /Use external wallet/i }));
-    expect(mockWeb3.openWalletModal).toHaveBeenCalledOnce();
+    expect(screen.getByRole("tab", { name: /Passkey Sign In/i })).toBeDefined();
+    expect(screen.getByRole("tab", { name: /Recover with Passphrase/i })).toBeDefined();
+    expect(screen.queryByRole("button", { name: /Use external wallet/i })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Close sign in dialog/i }));
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Menu" }));
     fireEvent.click(screen.getAllByRole("button", { name: "Sign In" })[1]);
-    fireEvent.click(screen.getByRole("button", { name: /Use external wallet/i }));
-    expect(mockWeb3.openWalletModal).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("tab", { name: /Passkey Sign In/i })).toBeDefined();
+    expect(screen.getByRole("tab", { name: /Recover with Passphrase/i })).toBeDefined();
   });
 });

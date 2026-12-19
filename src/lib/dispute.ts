@@ -123,7 +123,7 @@ export async function openDisputeContractCall(
   orderId: number,
   reason: DisputeReasonCategory,
   evidenceHash: string,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string }> {
   if (!stellarAddressSchema.safeParse(consumerAddress).success) {
     throw new Error("Invalid consumer address");

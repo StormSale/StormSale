@@ -67,7 +67,7 @@ function triggerFileDownload(content: string, filename: string, mimeType: string
 }
 
 export const BatchSaleUploader: React.FC = () => {
-  const { userAddress, isConnected, logSaleOnChain, openWalletModal } = useWeb3();
+  const { userAddress, isConnected, logSaleOnChain } = useWeb3();
   const { showNotification } = useNotification();
 
   // File & Parsing state
@@ -456,7 +456,11 @@ export const BatchSaleUploader: React.FC = () => {
   const runBatchLogging = async (targetRows: ValidatedBatchSaleRow[]) => {
     if (isLoggingRef.current) return;
     if (!isConnected) {
-      openWalletModal();
+      showNotification({
+        type: "warning",
+        title: "Sign In Required",
+        message: "Please sign in with your Passkey or Recovery Passphrase to log sales on-chain.",
+      });
       return;
     }
     if (!parseResult || targetRows.length === 0) {
