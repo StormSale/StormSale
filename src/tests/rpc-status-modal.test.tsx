@@ -184,6 +184,31 @@ describe("RpcStatusModal Component & Accessibility (#109)", () => {
     expect(typeof results[0].latencyMs).toBe("number");
     expect(results[0].latestLedger).toBe(987654);
 
+    // Also cover degraded response carrying latestLedger
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { status: "degraded", latestLedger: 987655 } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const degradedResults = await manager.checkAllHealth(2000);
+    expect(degradedResults[0].status).toBe("degraded");
+    expect(degradedResults[0].latestLedger).toBe(987655);
+
     fetchSpy.mockRestore();
+  });
+
+  it("shows an error notice when automatic health probing rejects on modal open (#742)", async () => {
+    const checkRpcHealth = vi.fn().mockRejectedValue(new Error("network offline"));
+    vi.mocked(useWeb3).mockReturnValue({
+      ...baseWeb3Context,
+      checkRpcHealth,
+    } as unknown as ReturnType<typeof useWeb3>);
+
+    render(<RpcStatusModal />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Failed to ping some RPC endpoints.")).toBeDefined();
+    });
   });
 });
