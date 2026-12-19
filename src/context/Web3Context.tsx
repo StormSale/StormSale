@@ -17,6 +17,7 @@ import {
 import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
 import type { SupportedEscrowAssetCode } from "../config/stellar";
 import { registerUser } from "../utils/api";
+import { pingBackendHealth, type BackendStatus } from "../lib/api";
 import { assertNotSanctioned } from "../lib/sanctions";
 import { purgeOnLogout } from "../lib/storage";
 import {
@@ -75,6 +76,21 @@ export function Web3Provider({
   const [connectorType, setConnectorType] = useState<WalletType | null>(null);
   const [ledgerBipPath, setLedgerBipPath] = useState<string>("44'/148'/0'");
   const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<BackendStatus>("unconfigured");
+
+  useEffect(() => {
+    let cancelled = false;
+    pingBackendHealth()
+      .then((status) => {
+        if (!cancelled) setBackendStatus(status);
+      })
+      .catch(() => {
+        if (!cancelled) setBackendStatus("offline");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const [sep10Session, setSep10Session] = useState<Sep10AuthSession | null>(() =>
     getActiveSep10Session(),
@@ -418,6 +434,7 @@ export function Web3Provider({
         ...evmState,
         switchToStellarNetwork,
         ...rpcState,
+        backendStatus,
         sep10Session,
         authenticateSep10,
       }}

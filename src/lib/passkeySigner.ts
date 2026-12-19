@@ -301,7 +301,12 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
     },
   };
 
-  const assertion = (await navigator.credentials.get(getOptions)) as PublicKeyCredential | null;
+  let assertion: PublicKeyCredential | null;
+  try {
+    assertion = (await navigator.credentials.get(getOptions)) as PublicKeyCredential | null;
+  } catch {
+    throw new Error("Biometric Passkey authentication was cancelled.");
+  }
 
   if (!assertion) {
     throw new Error("Biometric Passkey authentication was cancelled.");

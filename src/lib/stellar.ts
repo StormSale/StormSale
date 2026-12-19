@@ -1560,6 +1560,44 @@ export async function isPausedContractQuery(): Promise<boolean> {
   }
 }
 
+export const MAX_SPLIT_RECIPIENTS = 25;
+export const SPLIT_BPS_TOTAL = 10_000;
+
+export function validateSplitConfig(recipients: string[], bpsShares: number[]): void {
+  if (recipients.length === 0) {
+    throw new Error("Split Pay requires at least one recipient.");
+  }
+  if (recipients.length > MAX_SPLIT_RECIPIENTS) {
+    throw new Error(`Split Pay supports at most ${MAX_SPLIT_RECIPIENTS} recipients.`);
+  }
+  if (recipients.length !== bpsShares.length) {
+    throw new Error("Each recipient must have a matching basis-point share.");
+  }
+  if (bpsShares.some((bps) => !Number.isInteger(bps) || bps <= 0)) {
+    throw new Error("Each recipient share must be a positive number of basis points.");
+  }
+  const totalBps = bpsShares.reduce((sum, bps) => sum + bps, 0);
+  if (totalBps !== SPLIT_BPS_TOTAL) {
+    throw new Error(`Recipient shares must sum to ${SPLIT_BPS_TOTAL} bps.`);
+  }
+}
+
+export function encodeExecuteSplitArgs(
+  senderAddress: string,
+  recipients: string[],
+  bpsShares: number[],
+  totalAmountXlm: number,
+): xdr.ScVal[] {
+  validateSplitConfig(recipients, bpsShares);
+  const totalStroops = BigInt(Math.round(totalAmountXlm * 1e7));
+  return [
+    new Address(senderAddress).toScVal(),
+    xdr.ScVal.scvVec(recipients.map((addr) => new Address(addr).toScVal())),
+    xdr.ScVal.scvVec(bpsShares.map((bps) => nativeToScVal(bps, { type: "u32" }))),
+    nativeToScVal(totalStroops, { type: "i128" }),
+  ];
+}
+
 /**
  * Invokes `execute_split` on the Soroban contract to distribute funds across recipients.
  */
@@ -1570,13 +1608,7 @@ export async function executeSplitContractCall(
   totalAmountXlm: number,
   walletType: WalletType = "freighter",
 ): Promise<{ success: boolean; txHash: string }> {
-  const totalStroops = BigInt(Math.round(totalAmountXlm * 1e7));
-  const args: xdr.ScVal[] = [
-    new Address(senderAddress).toScVal(),
-    xdr.ScVal.scvVec(recipients.map((addr) => new Address(addr).toScVal())),
-    xdr.ScVal.scvVec(bpsShares.map((bps) => nativeToScVal(bps, { type: "u32" }))),
-    nativeToScVal(totalStroops, { type: "i128" }),
-  ];
+  const args = encodeExecuteSplitArgs(senderAddress, recipients, bpsShares, totalAmountXlm);
 
   const result = await invokeSorobanMethod(senderAddress, "execute_split", args, walletType);
   return {
