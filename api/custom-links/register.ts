@@ -21,9 +21,10 @@
  *   400 Bad Request — { error: string }
  *   409 Conflict  — { error: string, slug: string }
  *   405 Method Not Allowed
+ *   503 Service Unavailable — { error, code: "REDIS_NOT_CONFIGURED", missingEnvVars, guidance }
  */
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { getRedisClient, slugKey, affiliateKey } from "../_lib/redis";
+import { getRedisClient, redisErrorResponse, slugKey, affiliateKey } from "../_lib/redis";
 import type { CustomShortLink } from "../../src/types/affiliateLink";
 
 const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -131,18 +132,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // SET NX (set-if-not-exists) is an atomic Redis operation.
   // Returns "OK" on success, null if the slug is already taken.
   // This prevents race conditions between concurrent registrations.
-  const redis = getRedisClient();
-  const created = await redis.set(slugKey(rawSlug), link, { nx: true });
+  try {
+    const redis = getRedisClient();
+    const created = await redis.set(slugKey(rawSlug), link, { nx: true });
 
-  if (created === null) {
-    return res.status(409).json({
-      error: `Slug '${rawSlug}' is already registered by another affiliate.`,
-      slug: rawSlug,
-    });
+    if (created === null) {
+      return res.status(409).json({
+        error: `Slug '${rawSlug}' is already registered by another affiliate.`,
+        slug: rawSlug,
+      });
+    }
+
+    // Maintain per-affiliate slug index for /api/custom-links/list
+    await redis.sadd(affiliateKey(affiliateWallet), rawSlug);
+
+    return res.status(201).json(link);
+  } catch (err: unknown) {
+    const { status, body } = redisErrorResponse(err);
+    return res.status(status).json(body);
   }
-
-  // Maintain per-affiliate slug index for /api/custom-links/list
-  await redis.sadd(affiliateKey(affiliateWallet), rawSlug);
-
-  return res.status(201).json(link);
 }

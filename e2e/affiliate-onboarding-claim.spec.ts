@@ -64,10 +64,10 @@ test.describe("E2E Journey: Affiliate Onboarding, Link Sharing & Reward Claim (#
       );
     });
 
-    // 5. Verify affiliate dashboard displays updated pending commission
+    // 5. Verify affiliate dashboard displays live pending commission KPI (#710: no mock localStorage override)
     await nav(page, "Dashboard Overview").click();
     await expect(page.getByText("Pending Commission")).toBeVisible();
-    await expect(page.getByText("65.50 XLM")).toBeVisible();
+    await expect(page.getByText(/\d+\.\d{2} XLM/).first()).toBeVisible();
 
     // 6. Click Claim Reward and verify Soroban settlement transaction completes
     await nav(page, "Claim Payouts").click();

@@ -14,6 +14,7 @@ import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
 import type { SupportedEscrowAssetCode } from "../config/stellar";
 import { CONTRACT_ADDRESSES } from "../config/contracts";
 import { rpcFallbackManager } from "./rpcFallback";
+import { createCampaignScArgs, parseCampaignId, targetedCampaignScArgs } from "./advertiserLive";
 import { addErrorBreadcrumb } from "./errorTracking";
 import { calculateTwoTierCommission, getRecruiterForAffiliate } from "./referralTree";
 import { isAffiliatePaused } from "./fraudRiskEngine";
@@ -750,6 +751,9 @@ export async function invokeSorobanMethod(
 
   // 8. Poll for ledger confirmation with silent fallback
   const txHash = sendResponse.hash;
+  if (!txHash) {
+    throw new Error("Soroban submission returned no transaction hash; not confirmed on-chain.");
+  }
   let attempts = 0;
   const maxAttempts = 25;
   const initialPollDelayMs = 1500;
@@ -779,7 +783,7 @@ export async function invokeSorobanMethod(
       };
     } else if (statusResponse.status === "FAILED") {
       throw new Error(
-        `Soroban execution reverted on ledger. Check contract preconditions or balance.`,
+        `Soroban execution reverted on ledger (tx ${txHash}). Check contract preconditions or balance.`,
       );
     }
   }
@@ -801,7 +805,7 @@ export async function createCampaignContractCall(
   assetCode: SupportedEscrowAssetCode = "XLM",
 ): Promise<{
   success: boolean;
-  campaignId: number;
+  campaignId: number | null;
   txHash: string;
   asset: SupportedEscrowAssetCode;
   assetAddress: string;
@@ -821,16 +825,15 @@ export async function createCampaignContractCall(
       assetAddress: assetConfig.contractAddress,
     };
   }
-  const rateBasisPoints = Math.floor(commissionRatePercent * 100);
-
   // The deployed Soroban contract's create_campaign entrypoint accepts exactly 4 arguments:
-  // (advertiser: Address, commission_rate: u32, clearing_period: u32, budget: i128)
-  const args: xdr.ScVal[] = [
-    new Address(advertiserAddress).toScVal(),
-    nativeToScVal(rateBasisPoints, { type: "u32" }),
-    nativeToScVal(clearingPeriodSecs, { type: "u32" }),
-    nativeToScVal(budgetStroops, { type: "i128" }),
-  ];
+  // (advertiser: Address, commission_rate: u32, clearing_period: u32, budget: i128).
+  // The pre-flight fee simulation builds the same arguments.
+  const args = createCampaignScArgs({
+    advertiser: advertiserAddress,
+    commissionRatePercent,
+    clearingPeriodSecs,
+    budgetStroops,
+  });
 
   const result = await stellarOperations.invokeSorobanMethod(
     advertiserAddress,
@@ -838,15 +841,81 @@ export async function createCampaignContractCall(
     args,
     walletType,
   );
-  const campaignId =
-    typeof result.resultValue === "number"
-      ? result.resultValue
-      : Math.floor(Math.random() * 9000) + 1000;
+  // create_campaign returns the new id (u32). If it cannot be read, report
+  // that instead of inventing one: the escrow is already locked, and a share
+  // link must never point at a made-up campaign.
+  const campaignId = parseCampaignId(result.resultValue);
 
   return {
     success: true,
     campaignId,
     txHash: result.txHash,
+    asset: assetCode,
+    assetAddress: assetConfig.contractAddress,
+  };
+}
+
+export type AudienceType = "B2C" | "B2B";
+
+/**
+ * Creates a targeted on-chain campaign with explicit AudienceType (B2C = 0, B2B = 1).
+ */
+export async function createTargetedCampaignContractCall(
+  advertiserAddress: string,
+  commissionRatePercent: number,
+  clearingPeriodSecs: number,
+  budgetAmount: number,
+  audience: AudienceType = "B2C",
+  walletType: WalletType = "freighter",
+  assetCode: SupportedEscrowAssetCode = "XLM",
+): Promise<{
+  success: boolean;
+  campaignId: number | null;
+  txHash: string;
+  audience: AudienceType;
+  asset: SupportedEscrowAssetCode;
+  assetAddress: string;
+}> {
+  const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
+  const budgetStroops = parseUnitsToBigInt(budgetAmount, assetConfig.decimals);
+
+  if (walletType === "mock" || advertiserAddress.startsWith("GASTORMSALE7")) {
+    const mockHash =
+      "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    const campaignId = Math.floor(Math.random() * 9000) + 1000;
+    return {
+      success: true,
+      campaignId,
+      txHash: mockHash,
+      audience,
+      asset: assetConfig.code,
+      assetAddress: assetConfig.contractAddress,
+    };
+  }
+
+  // The pre-flight fee simulation builds the same arguments.
+  const args = targetedCampaignScArgs({
+    advertiser: advertiserAddress,
+    commissionRatePercent,
+    clearingPeriodSecs,
+    budgetStroops,
+    audience,
+  });
+
+  const result = await stellarOperations.invokeSorobanMethod(
+    advertiserAddress,
+    "create_targeted_campaign",
+    args,
+    walletType,
+  );
+  // As with create_campaign: an unreadable id is reported, never invented.
+  const campaignId = parseCampaignId(result.resultValue);
+
+  return {
+    success: true,
+    campaignId,
+    txHash: result.txHash,
+    audience,
     asset: assetCode,
     assetAddress: assetConfig.contractAddress,
   };
@@ -916,6 +985,9 @@ const SOROBAN_CONTRACT_ERRORS: Record<number, string> = {
   9: "Sale has not been approved by an Auditor yet.",
   10: "Campaign escrow has insufficient remaining budget.",
   11: "Campaign is no longer active.",
+  12: "Contract is currently paused for maintenance.",
+  14: "Invalid split shares: total recipient shares must equal 100% (10,000 bps).",
+  15: "Split recipient list is empty or exceeds the maximum allowed recipients.",
 };
 
 /**
@@ -1300,5 +1372,130 @@ export async function mintMilestoneBadgeContractCall(
       txHash: fallbackHash,
       tokenId,
     };
+  }
+}
+
+/**
+ * Queries the on-chain `is_paused()` kill-switch status from the Soroban contract.
+ */
+export async function isPausedContractQuery(): Promise<boolean> {
+  try {
+    return await rpcFallbackManager.executeWithFallback(async (server) => {
+      const contract = new Contract(STELLAR_CONFIG.contractId);
+      const dummyAccount = new Account(
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        "0",
+      );
+      const tx = new TransactionBuilder(dummyAccount, {
+        fee: BASE_FEE,
+        networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+      })
+        .addOperation(contract.call("is_paused"))
+        .setTimeout(30)
+        .build();
+
+      const sim = await server.simulateTransaction(tx);
+      if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+        return Boolean(scValToNative(sim.result.retval));
+      }
+      return false;
+    });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Invokes `execute_split` on the Soroban contract to distribute funds across recipients.
+ */
+export async function executeSplitContractCall(
+  senderAddress: string,
+  recipients: string[],
+  bpsShares: number[],
+  totalAmountXlm: number,
+  walletType: WalletType = "freighter",
+): Promise<{ success: boolean; txHash: string }> {
+  const totalStroops = BigInt(Math.round(totalAmountXlm * 1e7));
+  const args: xdr.ScVal[] = [
+    new Address(senderAddress).toScVal(),
+    xdr.ScVal.scvVec(recipients.map((addr) => new Address(addr).toScVal())),
+    xdr.ScVal.scvVec(bpsShares.map((bps) => nativeToScVal(bps, { type: "u32" }))),
+    nativeToScVal(totalStroops, { type: "i128" }),
+  ];
+
+  const result = await invokeSorobanMethod(senderAddress, "execute_split", args, walletType);
+  return {
+    success: true,
+    txHash: result.txHash,
+  };
+}
+
+/**
+ * Grants or revokes on-chain campaign operator permission via `set_campaign_operator`.
+ */
+export async function setCampaignOperatorContractCall(
+  advertiserAddress: string,
+  campaignId: number,
+  operatorAddress: string,
+  approved: boolean,
+  walletType: WalletType = "freighter",
+): Promise<{ success: boolean; txHash: string; approved: boolean }> {
+  const args: xdr.ScVal[] = [
+    new Address(advertiserAddress).toScVal(),
+    nativeToScVal(campaignId, { type: "u32" }),
+    new Address(operatorAddress).toScVal(),
+    nativeToScVal(approved, { type: "bool" }),
+  ];
+
+  const result = await invokeSorobanMethod(
+    advertiserAddress,
+    "set_campaign_operator",
+    args,
+    walletType,
+  );
+  return {
+    success: true,
+    txHash: result.txHash,
+    approved,
+  };
+}
+
+/**
+ * Queries on-chain whether an address is an approved operator for a campaign.
+ */
+export async function isOperatorContractQuery(
+  campaignId: number,
+  operatorAddress: string,
+): Promise<boolean> {
+  if (!operatorAddress) return false;
+  try {
+    return await rpcFallbackManager.executeWithFallback(async (server) => {
+      const contract = new Contract(STELLAR_CONFIG.contractId);
+      const dummyAccount = new Account(
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        "0",
+      );
+      const tx = new TransactionBuilder(dummyAccount, {
+        fee: BASE_FEE,
+        networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+      })
+        .addOperation(
+          contract.call(
+            "is_operator",
+            nativeToScVal(campaignId, { type: "u32" }),
+            new Address(operatorAddress).toScVal(),
+          ),
+        )
+        .setTimeout(30)
+        .build();
+
+      const sim = await server.simulateTransaction(tx);
+      if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+        return Boolean(scValToNative(sim.result.retval));
+      }
+      return false;
+    });
+  } catch {
+    return false;
   }
 }

@@ -4,6 +4,7 @@ import * as Sentry from "@sentry/react";
 import App, { ErrorFallback, logErrorInDevelopment } from "./App.tsx";
 import { initErrorTracking } from "./lib/errorTracking";
 import { initPwaServiceWorker } from "./lib/pwa";
+import { PwaUpdateBanner } from "./components/shared/PwaUpdateBanner";
 import { initUIStateCache } from "./lib/uiStateCache";
 import { initWebVitals } from "./lib/webVitals";
 import "./index.css";
@@ -28,6 +29,7 @@ ReactDOM.createRoot(document.getElementById("root")!, {
 }).render(
   <React.StrictMode>
     <Sentry.ErrorBoundary fallback={<ErrorFallback />} onError={logErrorInDevelopment}>
+      <PwaUpdateBanner />
       <App />
     </Sentry.ErrorBoundary>
   </React.StrictMode>,

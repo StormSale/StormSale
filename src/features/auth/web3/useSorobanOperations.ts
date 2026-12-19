@@ -10,6 +10,7 @@ import {
   type WalletType,
 } from "../../../lib/stellar";
 import { topUpCampaignEscrowContractCall } from "../../../lib/escrowTopUp";
+import { announceCampaignsChanged } from "../../../lib/advertiserLive";
 import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../../../config/stellar";
 import type { SupportedEscrowAssetCode } from "../../../config/stellar";
 import { dispatchWebhookEvent } from "../../../lib/webhookEngine";
@@ -137,7 +138,8 @@ export function useSorobanOperations({
           );
           if (res.success) {
             void dispatchWebhookEvent("campaign.created", {
-              id: `campaign_${res.campaignId}`,
+              // The id is null when the contract result could not be read.
+              id: `campaign_${res.campaignId ?? res.txHash}`,
               event: "campaign.created",
               created_at: new Date().toISOString(),
               campaign_id: res.campaignId,
@@ -217,44 +219,39 @@ export function useSorobanOperations({
             recruiterAddress,
             commissionRatePercent,
           );
-          if (!res.success) {
-            return res;
-          }
-
-          const split = recordReferralSale({
-            campaignId,
-            saleAmountXlm: amountXlm,
-            sellingAffiliateAddress: affiliateAddress,
-            totalCommissionRatePercent: commissionRatePercent ?? 10.0,
-            txHash: res.txHash,
-          });
-
-          void dispatchWebhookEvent("conversion.confirmed", {
-            id: `sale_${res.txHash}`,
-            event: "conversion.confirmed",
-            created_at: new Date().toISOString(),
-            campaign_id: campaignId,
-            affiliate_address: affiliateAddress,
-            sale_amount_xlm: amountXlm,
-            commission_earned_xlm: split.sellingAffiliateCommissionXlm,
-            recruiter_address: split.recruiterAddress,
-            recruiter_override_xlm: split.recruiterOverrideCommissionXlm,
-            tx_hash: res.txHash,
-          });
-
-          return { ...res, split };
         }
 
-        const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
+        const res = await logSaleContractCall(
+          userAddress,
+          campaignId,
+          affiliateAddress,
+          amountXlm,
+          connectorType,
+          recruiterAddress,
+          commissionRatePercent,
+        );
+        if (!res.success || !res.txHash) {
+          const detail =
+            res && typeof res === "object" && "error" in res
+              ? String((res as { error?: unknown }).error ?? "")
+              : "";
+          throw new Error(
+            decodeSorobanContractError(
+              detail || "log_sale returned no transaction hash; sale is not confirmed on-chain.",
+            ),
+          );
+        }
+
         const split = recordReferralSale({
           campaignId,
           saleAmountXlm: amountXlm,
           sellingAffiliateAddress: affiliateAddress,
           totalCommissionRatePercent: commissionRatePercent ?? 10.0,
-          txHash: mockTxHash,
+          txHash: res.txHash,
         });
+
         void dispatchWebhookEvent("conversion.confirmed", {
-          id: `sale_${mockTxHash}`,
+          id: `sale_${res.txHash}`,
           event: "conversion.confirmed",
           created_at: new Date().toISOString(),
           campaign_id: campaignId,
@@ -263,13 +260,10 @@ export function useSorobanOperations({
           commission_earned_xlm: split.sellingAffiliateCommissionXlm,
           recruiter_address: split.recruiterAddress,
           recruiter_override_xlm: split.recruiterOverrideCommissionXlm,
-          tx_hash: mockTxHash,
+          tx_hash: res.txHash,
         });
-        return {
-          success: true,
-          txHash: mockTxHash,
-          split,
-        };
+
+        return { ...res, split };
       },
       `${amountXlm} XLM`,
     );
@@ -397,6 +391,7 @@ export function useSorobanOperations({
           );
           void refreshBalance(userAddress);
           setTimeout(() => refreshBalance(userAddress), 1500);
+          announceCampaignsChanged();
           return res;
         }
 
@@ -455,6 +450,7 @@ export function useSorobanOperations({
             refreshBalance(userAddress);
             refreshTokenAllowance(undefined, assetCode);
           }, 1000);
+          announceCampaignsChanged();
           return res;
         }
 

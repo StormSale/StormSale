@@ -238,11 +238,12 @@ export type GrantAccessInput = z.infer<typeof grantAccessSchema>;
 // ---------------------------------------------------------------------------
 
 /**
- * JoinCampaignButton
- * contract: join_campaign(campaignAddress)
+ * JoinCampaignButton (#711)
+ * Affiliates join by the numeric on-chain campaign id, which is verified
+ * against the Soroban escrow contract (`get_campaign`) before enrollment.
  */
 export const joinCampaignSchema = z.object({
-  campaignAddress: sorobanContractSchema.or(stellarAddressSchema),
+  campaignId: campaignIdSchema,
 });
 
 export type JoinCampaignInput = z.infer<typeof joinCampaignSchema>;

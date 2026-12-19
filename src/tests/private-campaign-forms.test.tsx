@@ -61,6 +61,8 @@ vi.mock("../config/contracts", () => ({
   CONTRACT_ADDRESSES: { CAMPAIGN_ESCROW: `CESCROW${"B".repeat(49)}` },
 }));
 vi.mock("../lib/stellar", () => ({
+  parseUnitsToBigInt: (amount: number | string, decimals = 7) =>
+    BigInt(Math.round(Number(amount) * 10 ** decimals)),
   formatStellarAddress: (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`,
   // FederatedAddressInput reads these helpers; raw keys resolve without a fetch.
   isValidStellarAccount: (value: string) => /^G[A-Z2-7]{55}$/.test(value?.trim() ?? ""),
@@ -207,11 +209,40 @@ describe("CreateCampaignForm", () => {
     expect(web3.createCampaignOnChain).toHaveBeenCalledWith("Launch Week", 100, 10, 86400, "XLM");
     expect(getCampaignPolicy(7)).toMatchObject({ visibility: "private", advertiser: ADVERTISER });
 
-    // The success banner, and the form reset to public.
-    expect(screen.getByText(/Tx Hash: createtx1234567890/)).toBeTruthy();
+    // The receipt, and the form reset to public. "createtx…" is not a Stellar
+    // transaction hash, so no explorer link is offered for it (#698).
+    expect(screen.getByTestId("campaign-receipt")).toBeTruthy();
+    expect(screen.getByTestId("campaign-receipt-no-tx")).toBeTruthy();
+    expect(screen.getByTestId("campaign-receipt-link").textContent).toContain("/c/7");
     expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(screen.queryByText(/Tx Hash:/)).toBeNull();
+    expect(screen.queryByTestId("campaign-receipt")).toBeNull();
+  });
+
+  it("publishes the private setting to the backend for a live wallet (#716)", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ campaignId: "7", advertiser: ADVERTISER, visibility: "private" }),
+    } as Response);
+    Object.assign(web3, { connectorType: "freighter" });
+    try {
+      render(<CreateCampaignForm />);
+      fillCampaign();
+      fireEvent.click(screen.getByRole("switch"));
+      await submitCampaign();
+      await waitFor(() => expect(titles()).toContain("Private Campaign Live on Stellar!"));
+      const [url, init] = fetchSpy.mock.calls[0];
+      expect(String(url)).toMatch(/\/applications\/policies\/7$/);
+      expect(init?.method).toBe("PUT");
+      expect(JSON.parse(String(init?.body))).toEqual({
+        advertiser: ADVERTISER,
+        visibility: "private",
+      });
+    } finally {
+      Object.assign(web3, { connectorType: undefined });
+      fetchSpy.mockRestore();
+    }
   });
 
   it("records a public campaign when the toggle is left off", async () => {

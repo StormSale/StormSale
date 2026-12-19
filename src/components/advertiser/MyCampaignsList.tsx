@@ -47,7 +47,12 @@ import { Input } from "../../components/ui/input";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { useNotification } from "../../context/NotificationContext";
 import { useOrganization } from "../../hooks/useOrganization";
-import { formatStellarAddress } from "../../lib/stellar";
+import {
+  decodeSorobanContractError,
+  formatStellarAddress,
+  getCampaignContractQuery,
+} from "../../lib/stellar";
+import { STELLAR_CONFIG } from "../../config/stellar";
 import {
   type AutoTopUpConfig,
   getDefaultAutoTopUpConfig,
@@ -488,17 +493,32 @@ export const MyCampaignsList = () => {
 
         const res = await topUpCampaignEscrow(onChainId, amount);
 
+        // Refresh live on-chain campaign budget and notify EscrowBalanceMonitor
+        let liveBudgetXlm: number | null = null;
+        try {
+          const liveCampaign = await getCampaignContractQuery(onChainId);
+          if (liveCampaign && liveCampaign.budget !== undefined) {
+            liveBudgetXlm = Number(liveCampaign.budget) / 1e7;
+          }
+          await refreshTokenAllowance();
+        } catch {
+          // Ignore non-fatal refresh errors
+        }
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("stormsale:escrow-updated", { detail: { onChainId } }));
+        }
+
         // Update campaign state
         setCampaigns((prev) =>
-          prev.map((c) =>
-            c.id === campaign.id
-              ? {
-                  ...c,
-                  escrowBalance: c.escrowBalance + amount,
-                  escrowInitial: Math.max(c.escrowInitial, c.escrowBalance + amount),
-                }
-              : c,
-          ),
+          prev.map((c) => {
+            if (c.id !== campaign.id) return c;
+            const nextBalance = liveBudgetXlm ?? c.escrowBalance + amount;
+            return {
+              ...c,
+              escrowBalance: nextBalance,
+              escrowInitial: Math.max(c.escrowInitial, nextBalance),
+            };
+          }),
         );
 
         // Update config tracking
@@ -514,18 +534,19 @@ export const MyCampaignsList = () => {
         saveAutoTopUpConfig(updatedCfg);
         setAutoTopUpConfigs((prev) => ({ ...prev, [campaign.id]: updatedCfg }));
 
+        const explorerLink = `${STELLAR_CONFIG.explorerUrl}/tx/${res.txHash}`;
         showNotification({
           type: "success",
           title: isAutomated ? "Automated Top-Up Confirmed!" : "Escrow Top-Up Successful!",
           message: `Added ${amount.toLocaleString()} XLM to ${campaign.name}. New Escrow Balance: ${(
-            campaign.escrowBalance + amount
-          ).toLocaleString()} XLM. Remaining Allowance: ${(effectiveAllowance - amount).toLocaleString()} XLM.`,
+            liveBudgetXlm ?? campaign.escrowBalance + amount
+          ).toLocaleString()} XLM. Explorer: ${explorerLink}`,
         });
 
         setManualTopUpCampaign(null);
         return true;
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "Failed to top up campaign escrow";
+        const msg = decodeSorobanContractError(err) || "Failed to top up campaign escrow";
         showNotification({
           type: "error",
           title: "Top-Up Failed",

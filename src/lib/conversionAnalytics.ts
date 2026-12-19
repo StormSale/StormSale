@@ -7,12 +7,12 @@
  *  - Calculates click-to-sale ratios (CVR %) for active short-links and aggregate portfolios.
  *  - Computes trend directions ("up" | "down" | "neutral") and delta percentages against baselines.
  *  - Synchronizes link performance in real-time with backend conversion records.
- *  - Resilient to network/offline mode with deterministic fallback conversion data.
+ *  - No mock/demo fallback: backend failures propagate to the caller.
  */
 
 import type { CustomShortLink } from "../types/affiliateLink";
 import type { CustomerConversion } from "./cohortAnalysis";
-import { fetchConversions } from "../utils/api";
+import { fetchAffiliateConversions, fetchConversions } from "../utils/api";
 
 export type TrendDirection = "up" | "down" | "neutral";
 
@@ -43,6 +43,8 @@ export interface AggregateConversionAnalytics {
   overallCvrPercentage: number;
   formattedOverallCvr: string;
   overallTrend: TrendAnalysis;
+  /** False when no previous-period CVR was supplied; the trend is then neutral. */
+  hasBaseline: boolean;
   topPerformingSlug: string | null;
   topConvertingSlug: string | null;
   linkMetrics: Map<string, LinkConversionMetrics>;
@@ -50,86 +52,10 @@ export interface AggregateConversionAnalytics {
 
 export interface SyncConversionsResult {
   conversions: CustomerConversion[];
-  source: "backend" | "mock";
+  /** Always the live backend — there is no demo/mock fallback. */
+  source: "backend";
   syncedAt: string;
 }
-
-/**
- * Deterministic default conversion records used when backend API is unreachable
- * or operating in offline/demo preview environments.
- */
-export const DEFAULT_DEMO_CONVERSIONS: CustomerConversion[] = [
-  {
-    id: "conv-101",
-    customerRef: "CUST_STORM_101",
-    affiliateAddress: "Gwallet-one",
-    affiliateName: "Affiliate Pro",
-    campaignId: "7",
-    campaignName: "Technology Campaign",
-    amount: 150,
-    timestamp: new Date(Date.now() - 2 * 86400 * 1000).toISOString(),
-  },
-  {
-    id: "conv-102",
-    customerRef: "CUST_STORM_102",
-    affiliateAddress: "Gwallet-one",
-    affiliateName: "Affiliate Pro",
-    campaignId: "7",
-    campaignName: "Technology Campaign",
-    amount: 280,
-    timestamp: new Date(Date.now() - 3 * 86400 * 1000).toISOString(),
-  },
-  {
-    id: "conv-103",
-    customerRef: "CUST_STORM_103",
-    affiliateAddress: "Gwallet-one",
-    affiliateName: "Affiliate Pro",
-    campaignId: "7",
-    campaignName: "Technology Campaign",
-    amount: 95,
-    timestamp: new Date(Date.now() - 5 * 86400 * 1000).toISOString(),
-  },
-  {
-    id: "conv-104",
-    customerRef: "CUST_STORM_104",
-    affiliateAddress: "Gwallet-one",
-    affiliateName: "Affiliate Pro",
-    campaignId: "7",
-    campaignName: "Technology Campaign",
-    amount: 320,
-    timestamp: new Date(Date.now() - 9 * 86400 * 1000).toISOString(),
-  },
-  {
-    id: "conv-105",
-    customerRef: "CUST_STORM_105",
-    affiliateAddress: "Gwallet-one",
-    affiliateName: "Affiliate Pro",
-    campaignId: "7",
-    campaignName: "Technology Campaign",
-    amount: 210,
-    timestamp: new Date(Date.now() - 14 * 86400 * 1000).toISOString(),
-  },
-  {
-    id: "conv-106",
-    customerRef: "CUST_STORM_106",
-    affiliateAddress: "Gaffiliate-wallet",
-    affiliateName: "Affiliate Pro",
-    campaignId: "spring-launch",
-    campaignName: "Spring Launch",
-    amount: 120,
-    timestamp: new Date(Date.now() - 1 * 86400 * 1000).toISOString(),
-  },
-  {
-    id: "conv-107",
-    customerRef: "CUST_STORM_107",
-    affiliateAddress: "Gaffiliate-wallet",
-    affiliateName: "Affiliate Pro",
-    campaignId: "spring-launch",
-    campaignName: "Spring Launch",
-    amount: 450,
-    timestamp: new Date(Date.now() - 4 * 86400 * 1000).toISOString(),
-  },
-];
 
 /**
  * Calculates Click-to-Sale Ratio (CVR %) with 2 decimal places precision.
@@ -304,14 +230,13 @@ export function computeAggregateConversionAnalytics(
   const overallCvrPercentage = calculateCvr(totalClicks, totalSales);
   const formattedOverallCvr = `${overallCvrPercentage.toFixed(2)}%`;
 
-  const effectiveBaseline =
-    baselineOverallCvr !== undefined
-      ? baselineOverallCvr
-      : links.length > 0
-        ? Math.max(0, Math.round((overallCvrPercentage - 0.4) * 100) / 100)
-        : 0;
-
-  const overallTrend = computeTrend(overallCvrPercentage, effectiveBaseline);
+  // #720: without a real previous-period CVR there is nothing to compare
+  // against, so the trend stays neutral instead of an invented baseline.
+  const hasBaseline = baselineOverallCvr !== undefined;
+  const overallTrend = computeTrend(
+    overallCvrPercentage,
+    hasBaseline ? baselineOverallCvr : overallCvrPercentage,
+  );
 
   return {
     totalLinks: links.length,
@@ -321,6 +246,7 @@ export function computeAggregateConversionAnalytics(
     overallCvrPercentage,
     formattedOverallCvr,
     overallTrend,
+    hasBaseline,
     topPerformingSlug,
     topConvertingSlug,
     linkMetrics,
@@ -328,32 +254,64 @@ export function computeAggregateConversionAnalytics(
 }
 
 /**
- * Fetches real-time conversions from backend API (/conversions endpoint)
- * with graceful fallback to demo conversions if backend is unreachable.
+ * Fetches real-time conversions from the backend API (/conversions endpoint).
+ * An empty backend response is a real result (zero conversions) and is
+ * returned as-is; failures propagate. There is deliberately no demo/mock
+ * fallback — fabricated conversions must never be presented as live data.
  */
-export async function syncBackendConversions(campaignId?: string): Promise<SyncConversionsResult> {
-  const syncedAt = new Date().toISOString();
-  try {
-    const data = await fetchConversions(campaignId);
-    if (Array.isArray(data) && data.length > 0) {
-      return {
-        conversions: data as CustomerConversion[],
-        source: "backend",
-        syncedAt,
-      };
-    }
-  } catch (error) {
-    console.warn("Backend conversion sync failed, using cached/mock analytics:", error);
+export async function syncBackendConversions(
+  campaignId?: string,
+  options: { affiliate?: string } = {},
+): Promise<SyncConversionsResult> {
+  // #720: an affiliate dashboard reads only that wallet's conversions, and a
+  // failed request throws rather than reading as "zero conversions".
+  const data = options.affiliate
+    ? await fetchAffiliateConversions(options.affiliate)
+    : await fetchConversions(campaignId);
+  if (!Array.isArray(data)) {
+    throw new Error("Conversion service returned an unexpected response.");
   }
-
-  // Graceful fallback for local development & preview environments
-  const filteredMock = campaignId
-    ? DEFAULT_DEMO_CONVERSIONS.filter((c) => c.campaignId === campaignId)
-    : DEFAULT_DEMO_CONVERSIONS;
-
   return {
-    conversions: filteredMock,
-    source: "mock",
-    syncedAt,
+    conversions: data as CustomerConversion[],
+    source: "backend",
+    syncedAt: new Date().toISOString(),
   };
+}
+
+export interface ConversionSeriesPoint {
+  /** UTC calendar day, `YYYY-MM-DD`. */
+  date: string;
+  conversions: number;
+  volume: number;
+}
+
+/**
+ * Buckets conversions into one point per UTC day for the last `days` days,
+ * ending today. Days without conversions are real zeros. Records with an
+ * unparseable timestamp are skipped, never guessed.
+ */
+export function buildConversionSeries(
+  conversions: CustomerConversion[],
+  options: { days?: number; now?: Date } = {},
+): ConversionSeriesPoint[] {
+  const days = Math.max(1, Math.floor(options.days ?? 14));
+  const now = options.now ?? new Date();
+  const dayKey = (d: Date) => d.toISOString().slice(0, 10);
+  const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const points: ConversionSeriesPoint[] = [];
+  const index = new Map<string, ConversionSeriesPoint>();
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const point = { date: dayKey(new Date(end - i * 86_400_000)), conversions: 0, volume: 0 };
+    points.push(point);
+    index.set(point.date, point);
+  }
+  for (const conversion of conversions) {
+    const time = Date.parse(conversion.timestamp);
+    if (!Number.isFinite(time)) continue;
+    const point = index.get(dayKey(new Date(time)));
+    if (!point) continue;
+    point.conversions += 1;
+    point.volume += Number.isFinite(conversion.amount) ? conversion.amount : 0;
+  }
+  return points;
 }
