@@ -1573,11 +1573,8 @@ export async function executeSplitContractCall(
   const totalStroops = BigInt(Math.round(totalAmountXlm * 1e7));
   const args: xdr.ScVal[] = [
     new Address(senderAddress).toScVal(),
-    nativeToScVal(
-      recipients.map((addr) => new Address(addr)),
-      { type: "vec" },
-    ),
-    nativeToScVal(bpsShares, { type: "vec" }),
+    xdr.ScVal.scvVec(recipients.map((addr) => new Address(addr).toScVal())),
+    xdr.ScVal.scvVec(bpsShares.map((bps) => nativeToScVal(bps, { type: "u32" }))),
     nativeToScVal(totalStroops, { type: "i128" }),
   ];
 
