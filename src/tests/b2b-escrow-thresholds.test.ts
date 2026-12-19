@@ -364,7 +364,7 @@ describe("[B2B Enterprise] Escrow Auto-Replenishment Thresholds & Pre-Authorizat
 
       const [caller, method, args, walletType] = invokeSpy.mock.calls[0];
       expect(caller).toBe(ADVERTISER);
-      expect(method).toBe("top_up_escrow");
+      expect(method).toBe("top_up_budget");
       expect(walletType).toBe("freighter");
       expect(args).toHaveLength(3);
       expect(scValToNative(args[0])).toBe(ADVERTISER);
@@ -381,7 +381,7 @@ describe("[B2B Enterprise] Escrow Auto-Replenishment Thresholds & Pre-Authorizat
       await topUpCampaignEscrowContractCall(ADVERTISER, 99, 250.5, "freighter", "USDC");
 
       const [, method, args] = invokeSpy.mock.calls[0];
-      expect(method).toBe("top_up_escrow");
+      expect(method).toBe("top_up_budget");
       expect(scValToNative(args[2])).toBe(2505000000n);
     });
 
@@ -420,7 +420,7 @@ describe("[B2B Enterprise] Escrow Auto-Replenishment Thresholds & Pre-Authorizat
 
       const [caller, method, args] = invokeSpy.mock.calls[0];
       expect(caller).toBe(ADVERTISER);
-      expect(method).toBe("top_up_escrow");
+      expect(method).toBe("top_up_budget");
       expect(scValToNative(args[0])).toBe(ADVERTISER);
       expect(scValToNative(args[1])).toBe(77);
       expect(scValToNative(args[2])).toBe(30000000000n);
