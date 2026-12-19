@@ -1,5 +1,36 @@
 # Changelog
 
+# [1.12.0](https://github.com/StormSale/StormSale/compare/v1.11.0...v1.12.0) (2026-12-19)
+
+
+### Bug Fixes
+
+* **ci:** resolve dev SplitPay/stellar build errors and stale unit test expectations ([ca0e5fd](https://github.com/StormSale/StormSale/commit/ca0e5fd1eb1cd03ef1275f9d8b8883ab50e80a5c))
+* **ui:** anchor TransactionStatusDrawer bottom-left to avoid overlapping wizard actions ([81e27f5](https://github.com/StormSale/StormSale/commit/81e27f5a68658042ad34f9bf9bb19ce8b6e27fa3))
+
+
+### Features
+
+* add auditor crypto/clearing tools and affiliate watchlist/portfolio views ([6369f47](https://github.com/StormSale/StormSale/commit/6369f47cbb9e0628683d74953da494f7c3103ebc)), closes [#187](https://github.com/StormSale/StormSale/issues/187) [#186](https://github.com/StormSale/StormSale/issues/186) [#173](https://github.com/StormSale/StormSale/issues/173) [#187](https://github.com/StormSale/StormSale/issues/187) [#186](https://github.com/StormSale/StormSale/issues/186) [#173](https://github.com/StormSale/StormSale/issues/173) [#172](https://github.com/StormSale/StormSale/issues/172)
+* **advertiser:** live role check, fee pre-flight, receipt and KPIs ([f98fd6a](https://github.com/StormSale/StormSale/commit/f98fd6ae3d04836f553679cd96c1dcb6972554e4)), closes [#694](https://github.com/StormSale/StormSale/issues/694) [#697](https://github.com/StormSale/StormSale/issues/697) [#698](https://github.com/StormSale/StormSale/issues/698) [#699](https://github.com/StormSale/StormSale/issues/699)
+* **advertiser:** wire create_targeted_campaign audience selector ([4a62285](https://github.com/StormSale/StormSale/commit/4a622853a7dd7e1dd47acd774ae033b661fd644b))
+* **advertiser:** wire live top_up_budget Soroban call ([9473912](https://github.com/StormSale/StormSale/commit/94739125c1630fa6eac6a73ea7ca7c473a295202))
+* **advertiser:** wire set_campaign_operator and is_operator UI ([4c54c42](https://github.com/StormSale/StormSale/commit/4c54c423f0cd8c79f4817836542cdbe2ff8466a7))
+* **affiliate:** live per-affiliate conversion chart with honest empty state ([#720](https://github.com/StormSale/StormSale/issues/720)) ([025e07f](https://github.com/StormSale/StormSale/commit/025e07f526a667b4d2b2496db85682cad5bea33f))
+* **affiliate:** live toast when a sale is logged for the connected affiliate ([#718](https://github.com/StormSale/StormSale/issues/718)) ([a8d1190](https://github.com/StormSale/StormSale/commit/a8d119049d8a46f0929cefb43b8871b223a62185))
+* **affiliate:** live wiring for [#710](https://github.com/StormSale/StormSale/issues/710), [#711](https://github.com/StormSale/StormSale/issues/711), [#712](https://github.com/StormSale/StormSale/issues/712), [#713](https://github.com/StormSale/StormSale/issues/713) ([21feda1](https://github.com/StormSale/StormSale/commit/21feda11b51aca07ac952fd17aabb8c207529da6))
+* **campaigns:** sync private campaign applications via /api/applications ([#716](https://github.com/StormSale/StormSale/issues/716)) ([4a25d97](https://github.com/StormSale/StormSale/commit/4a25d97ddf4eb57423eb0a4c3652e69761bcd3a7))
+* **disputes:** persist affiliate disputes via /api/disputes with on-chain campaign check ([#717](https://github.com/StormSale/StormSale/issues/717)) ([424a12d](https://github.com/StormSale/StormSale/commit/424a12da8775ec4fe704eac4a21ddb78924ee594))
+* **infra:** add live PWA service-worker update prompt banner ([c243588](https://github.com/StormSale/StormSale/commit/c243588b48417e355e06357c627c4cfc861ac836))
+* **infra:** add live transaction status tracker drawer with Stellar Expert links ([bd941e7](https://github.com/StormSale/StormSale/commit/bd941e7d2f14bb2e6566cbb9b436edf282f2e6d7))
+* **infra:** tag Sentry scope with live Web3 context and scrub secrets/JWTs ([6fb854b](https://github.com/StormSale/StormSale/commit/6fb854be11ee722c07ce3fd35b8476645ea5cc0b))
+* **infra:** wire RpcStatusModal to live getHealth probes and latest ledger height ([3353132](https://github.com/StormSale/StormSale/commit/33531324b3266ffd4a379498512a6a9e46c8f1e2))
+* **split:** add CSV and print/PDF Split Receipt export ([0a9ecc5](https://github.com/StormSale/StormSale/commit/0a9ecc5277e42666df2aea46d49e45c1b37975c1))
+* **split:** add public Split Receipt page at /split/:id ([b618e0e](https://github.com/StormSale/StormSale/commit/b618e0ec0f35da559b327fc03ddcb6d343cc5f56))
+* **split:** add Telegram Mini App Split Receipt share button ([ab450a4](https://github.com/StormSale/StormSale/commit/ab450a4c2fa1df85370eb2414afa29e422a7f95e))
+* **split:** guard Split Pay UI with is_paused check ([37e5859](https://github.com/StormSale/StormSale/commit/37e5859b5fd1fd6e50f2d222706ecff5830acdf4))
+* **split:** render live Split History from split/executed events ([38c0ff5](https://github.com/StormSale/StormSale/commit/38c0ff53788b39e53e0bde0ef653ed366955aade))
+
 # [1.11.0](https://github.com/StormSale/StormSale/compare/v1.10.0...v1.11.0) (2026-12-17)
 
 
