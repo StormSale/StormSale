@@ -28,6 +28,7 @@ export const RpcStatusModal: React.FC = () => {
     simulateRpcFailover,
     checkRpcHealth,
     addCustomRpcEndpoint,
+    backendStatus = "unconfigured",
   } = useWeb3();
 
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -307,6 +308,15 @@ export const RpcStatusModal: React.FC = () => {
               </h2>
               <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
                 Local node fallback logic with automatic silent failover across distributed nodes.
+              </p>
+              <p
+                data-testid="backend-status-indicator"
+                className="text-[11px] mt-1 text-zinc-500 dark:text-zinc-400"
+              >
+                Backend API: {backendStatus}
+                {backendStatus === "offline"
+                  ? " — on-chain flows continue in direct RPC mode."
+                  : ""}
               </p>
             </div>
             <button

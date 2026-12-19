@@ -71,6 +71,7 @@ describe("RpcStatusModal Component & Accessibility (#109)", () => {
     simulateRpcFailover: vi.fn(),
     checkRpcHealth: vi.fn(),
     addCustomRpcEndpoint: vi.fn(),
+    backendStatus: "offline",
   };
 
   beforeEach(() => {
