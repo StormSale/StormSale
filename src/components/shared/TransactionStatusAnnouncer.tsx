@@ -285,7 +285,7 @@ export const TransactionStatusDrawer: React.FC<TransactionStatusDrawerProps> = (
     <aside
       aria-label="Live transaction status tracker"
       data-testid="transaction-status-drawer"
-      className="fixed bottom-4 right-4 z-40 w-[calc(100vw-2rem)] max-w-sm rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 shadow-2xl backdrop-blur-md p-4 text-xs"
+      className="fixed bottom-4 left-4 z-40 w-[calc(100vw-2rem)] max-w-sm rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 shadow-2xl backdrop-blur-md p-4 text-xs"
     >
       {hasActiveTx && (
         <div className="space-y-3">
