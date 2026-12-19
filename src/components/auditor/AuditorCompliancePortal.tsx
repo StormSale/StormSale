@@ -1,5 +1,4 @@
 import React, { useState, useMemo } from "react";
-import JSZip from "jszip";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -74,6 +73,7 @@ export const AuditorCompliancePortal: React.FC = () => {
     setVerificationStatus(null);
 
     try {
+      const { default: JSZip } = await import("jszip");
       const zip = new JSZip();
 
       const manifest = {
