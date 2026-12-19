@@ -63,6 +63,8 @@ vi.mock("../context/NotificationContext", () => ({
 
 vi.mock("../lib/stellar", () => ({
   formatStellarAddress: (addr: string) => `${addr.slice(0, 4)}...${addr.slice(-4)}`,
+  decodeSorobanContractError: (error: unknown) =>
+    error instanceof Error ? error.message : String(error),
 }));
 
 const contractTTL = vi.hoisted(() => ({
@@ -462,6 +464,13 @@ describe("MyCampaignsList — Escrow Monitor & Automated Top-Up Suite (#107)", (
       fireEvent.click(refundBtn);
     });
 
+    // #693: the refund only runs after the advertiser confirms the amount.
+    expect(wallet.refundCampaignEscrow).not.toHaveBeenCalled();
+    expect(screen.getByTestId("refundable-amount").textContent).toContain("1,200");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Confirm refund/i }));
+    });
+
     expect(wallet.refundCampaignEscrow).toHaveBeenCalledWith(4);
     expect(notifications.showNotification).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -672,6 +681,9 @@ describe("MyCampaignsList — Escrow Monitor & Automated Top-Up Suite (#107)", (
     const refundBtn = screen.getByRole("button", { name: /Refund Unused Escrow \(1,200 XLM\)/i });
     await act(async () => {
       fireEvent.click(refundBtn);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Confirm refund/i }));
     });
 
     expect(notifications.showNotification).toHaveBeenCalledWith(

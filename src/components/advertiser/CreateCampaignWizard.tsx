@@ -1,4 +1,9 @@
 import React, { useMemo, useState } from "react";
+import {
+  CLEARING_PERIOD_PRESETS,
+  clearingPeriodError,
+  formatClearingPeriod,
+} from "../../lib/clearingPeriods";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
@@ -63,6 +68,9 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
   const [budget, setBudget] = useState("1000");
   const [commissionRate, setCommissionRate] = useState("10");
   const [maxReferralDepth, setMaxReferralDepth] = useState("2");
+  // #701: clearing period in seconds; "0" is an instant payout.
+  const [clearingPeriod, setClearingPeriod] = useState("86400");
+  const clearingError = clearingPeriodError(clearingPeriod);
 
   // Step 3: Escrow Funding & Wallet Signature
   const [isSigning, setIsSigning] = useState(false);
@@ -142,7 +150,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
         title,
         budgetNum,
         commissionNum,
-        CLEARING_PERIOD_SECS,
+        Number(clearingPeriod),
         currency,
       );
 
@@ -471,6 +479,48 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
               </div>
             </div>
 
+            <fieldset className="space-y-3">
+              <legend className="text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-300 flex items-center gap-1.5">
+                Payout Clearing Period
+              </legend>
+              <div className="flex flex-wrap gap-2" data-testid="wizard-clearing-presets">
+                {CLEARING_PERIOD_PRESETS.map((preset) => (
+                  <Button
+                    key={preset.value}
+                    type="button"
+                    variant={clearingPeriod === preset.value ? "default" : "outline"}
+                    aria-pressed={clearingPeriod === preset.value}
+                    onClick={() => setClearingPeriod(preset.value)}
+                    className="h-10 rounded-xl text-xs font-semibold"
+                  >
+                    {preset.label}
+                  </Button>
+                ))}
+              </div>
+              <Input
+                id="wizard-clearing-period"
+                data-testid="wizard-clearing-period"
+                aria-label="Clearing period in seconds"
+                aria-invalid={clearingError ? true : undefined}
+                type="number"
+                min={0}
+                step={1}
+                value={clearingPeriod}
+                onChange={(e) => setClearingPeriod(e.target.value)}
+                className="h-12 rounded-xl"
+              />
+              {clearingError ? (
+                <p role="alert" className="text-xs font-semibold text-rose-600">
+                  {clearingError}
+                </p>
+              ) : (
+                <p className="text-xs text-zinc-500">
+                  Affiliates can claim {formatClearingPeriod(Number(clearingPeriod)).toLowerCase()}{" "}
+                  after an audited sale.
+                </p>
+              )}
+            </fieldset>
+
             <div className="flex justify-between pt-4 border-t border-slate-100 dark:border-zinc-800">
               <Button
                 type="button"
@@ -484,6 +534,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
               <Button
                 type="button"
                 data-testid="wizard-next-step-2"
+                disabled={clearingError !== null}
                 onClick={() => setCurrentStep(3)}
                 className="h-11 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-sm flex items-center gap-2"
               >
@@ -644,6 +695,15 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
                 <div>
                   <span className="text-zinc-400 font-medium block">Commission</span>
                   <span className="font-bold text-zinc-900 dark:text-white">{commissionRate}%</span>
+                </div>
+                <div>
+                  <span className="text-zinc-400 font-medium block">Clearing Period</span>
+                  <span
+                    data-testid="wizard-review-clearing"
+                    className="font-bold text-zinc-900 dark:text-white"
+                  >
+                    {formatClearingPeriod(Number(clearingPeriod))}
+                  </span>
                 </div>
                 <div>
                   <span className="text-zinc-400 font-medium block">Referral Depth</span>

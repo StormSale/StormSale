@@ -341,7 +341,7 @@ describe("[B2B Enterprise] Escrow Auto-Replenishment Thresholds & Pre-Authorizat
   });
 
   describe("3. Pre-authorized top-up transaction construction with Soroban escrow", () => {
-    it("builds top_up_escrow ScVals with advertiser, campaign id and stroop amount", async () => {
+    it("builds top_up_budget ScVals with advertiser, campaign id and stroop amount", async () => {
       vi.stubEnv("NODE_ENV", "production");
       const invokeSpy = vi
         .spyOn(stellarModule.stellarOperations, "invokeSorobanMethod")

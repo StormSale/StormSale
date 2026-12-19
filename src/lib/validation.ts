@@ -5,6 +5,7 @@
  * Zod schemas serve as the single source of truth — usable on both
  * the frontend (field-level feedback) and backend/API boundaries.
  */
+import { clearingPeriodError } from "./clearingPeriods";
 import { z } from "zod";
 import { StrKey } from "@stellar/stellar-sdk";
 
@@ -169,15 +170,13 @@ export const getCreateCampaignSchema = (maxDecimals: number = 7) =>
         },
       ),
 
+    // #701: `0` is an instant payout; the contract stores a u32 of seconds.
     clearingPeriod: z
       .string()
       .trim()
-      .min(1, "Clearing period is required")
-      .refine((val) => /^\d+$/.test(val) && parseInt(val, 10) > 0, {
-        message: "Must be a positive number of seconds",
-      })
-      .refine((val) => parseInt(val, 10) >= 3600, {
-        message: "Clearing period must be at least 1 hour (3600 seconds)",
+      .superRefine((val, ctx) => {
+        const message = clearingPeriodError(val);
+        if (message) ctx.addIssue({ code: "custom", message });
       }),
 
     // Issue #156: Optional rolling 24-hour commission payout cap per affiliate
