@@ -1,14 +1,11 @@
 /**
  * Stellar & Soroban Network Configuration and Runtime Env Validator for StormSale
  */
-import { Asset, Networks } from "@stellar/stellar-sdk";
+import { Asset, Networks, StrKey } from "@stellar/stellar-sdk";
 
 export type StellarNetworkName = "TESTNET" | "PUBLIC";
 
 export const PLACEHOLDER_CONTRACT_ID = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-
-const CONTRACT_ID_PATTERN = /^C[A-Z2-7]{55}$/;
-const PUBLIC_KEY_PATTERN = /^G[A-Z2-7]{55}$/;
 
 export const STELLAR_NETWORKS = {
   TESTNET: {
@@ -82,7 +79,7 @@ export function normalizeStellarNetwork(raw?: string): StellarNetworkName {
 
 export function isConfiguredContractId(contractId: string): boolean {
   const trimmed = readTrimmed(contractId);
-  return CONTRACT_ID_PATTERN.test(trimmed) && trimmed !== PLACEHOLDER_CONTRACT_ID;
+  return trimmed !== PLACEHOLDER_CONTRACT_ID && StrKey.isValidContract(trimmed);
 }
 
 function readCurrentImportMetaEnv(): RuntimeEnvInput {
@@ -131,7 +128,7 @@ export function validateStellarRuntimeEnv(
       message:
         "VITE_SOROBAN_CONTRACT_ID is unset. Copy .env.example to .env.local and set a deployed Soroban contract ID (C...) for live Stellar execution.",
     });
-  } else if (!CONTRACT_ID_PATTERN.test(rawContractId)) {
+  } else if (!StrKey.isValidContract(rawContractId)) {
     errors.push({
       variable: "VITE_SOROBAN_CONTRACT_ID",
       code: "INVALID_CONTRACT_ID",
@@ -141,7 +138,7 @@ export function validateStellarRuntimeEnv(
   }
 
   const rawUsdcIssuer = readTrimmed(env.VITE_USDC_ISSUER);
-  if (rawUsdcIssuer && !PUBLIC_KEY_PATTERN.test(rawUsdcIssuer)) {
+  if (rawUsdcIssuer && !StrKey.isValidEd25519PublicKey(rawUsdcIssuer)) {
     errors.push({
       variable: "VITE_USDC_ISSUER",
       code: "INVALID_USDC_ISSUER",
@@ -297,7 +294,7 @@ export function resolveUsdcIssuer(
   envUsdcIssuer: string | undefined = import.meta.env.VITE_USDC_ISSUER,
 ): string {
   const override = readTrimmed(envUsdcIssuer);
-  if (PUBLIC_KEY_PATTERN.test(override)) {
+  if (override && StrKey.isValidEd25519PublicKey(override)) {
     return override;
   }
   return ISSUERS[network].USDC;

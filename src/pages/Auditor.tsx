@@ -1,4 +1,4 @@
-import { Suspense, lazy, useState } from "react";
+import { Component, Suspense, lazy, useState, type ErrorInfo, type ReactNode } from "react";
 import { AuditorOverview } from "../components/auditor/AuditorOverview";
 import { Sidebar } from "../components/shared/Sidebar";
 import { NotificationProvider } from "../context/NotificationContext";
@@ -93,6 +93,68 @@ export function AuditorTabLoader() {
       <p className="mt-3 text-xs font-medium">Loading auditor panel...</p>
     </div>
   );
+}
+
+interface AuditorTabErrorBoundaryProps {
+  resetKey: string;
+  children: ReactNode;
+}
+
+interface AuditorTabErrorBoundaryState {
+  hasError: boolean;
+  retryCount: number;
+}
+
+export class AuditorTabErrorBoundary extends Component<
+  AuditorTabErrorBoundaryProps,
+  AuditorTabErrorBoundaryState
+> {
+  state: AuditorTabErrorBoundaryState = { hasError: false, retryCount: 0 };
+
+  static getDerivedStateFromError(): Partial<AuditorTabErrorBoundaryState> {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error("[Auditor] Failed to load auditor panel:", error, info.componentStack);
+  }
+
+  componentDidUpdate(prevProps: AuditorTabErrorBoundaryProps): void {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  handleRetry = (): void => {
+    this.setState((prev) => ({ hasError: false, retryCount: prev.retryCount + 1 }));
+  };
+
+  render(): ReactNode {
+    if (this.state.hasError) {
+      return (
+        <div
+          role="alert"
+          className="rounded-2xl border border-rose-200 dark:border-rose-500/30 bg-rose-50/70 dark:bg-rose-950/20 p-6 text-center space-y-3"
+        >
+          <p className="text-sm font-bold text-rose-700 dark:text-rose-300">
+            Unable to load this auditor panel.
+          </p>
+          <p className="text-xs text-rose-600/90 dark:text-rose-400">
+            A network or bundle error interrupted loading. You can retry or switch to another tab.
+          </p>
+          <button
+            type="button"
+            onClick={this.handleRetry}
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold"
+          >
+            Retry panel
+          </button>
+        </div>
+      );
+    }
+
+    return <div key={this.state.retryCount}>{this.props.children}</div>;
+  }
 }
 
 interface AuditorProps {
@@ -304,7 +366,9 @@ const AuditorContent: React.FC<AuditorProps> = ({ onBack }) => {
               exit={{ opacity: 0, y: -10 }}
               transition={{ duration: 0.3 }}
             >
-              <Suspense fallback={<AuditorTabLoader />}>{renderContent()}</Suspense>
+              <AuditorTabErrorBoundary resetKey={activeTab}>
+                <Suspense fallback={<AuditorTabLoader />}>{renderContent()}</Suspense>
+              </AuditorTabErrorBoundary>
             </motion.div>
           </AnimatePresence>
         </div>
