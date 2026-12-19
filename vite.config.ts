@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { visualizer } from "rollup-plugin-visualizer";
 import { VitePWA } from "vite-plugin-pwa";
 import { subresourceIntegrity } from "./src/lib/vite/subresource-integrity-plugin.js";
+import { resolveManualChunk } from "./src/lib/vite/manual-chunks.ts";
 import { STATIC_CSP_HEADER, STRICT_CSP_DIRECTIVES, buildCspHeader } from "./src/config/csp.ts";
 
 // Re-exported so callers (and the tests added under src/tests/) can pull in the
@@ -15,6 +16,7 @@ export {
   subresourceIntegrity,
   KNOWN_EXTERNAL_INTEGRITY,
 } from "./src/lib/vite/subresource-integrity-plugin.js";
+export { resolveManualChunk } from "./src/lib/vite/manual-chunks.ts";
 export type { SubresourceIntegrityOptions } from "./src/lib/vite/subresource-integrity-plugin.js";
 
 export function cspMetaPlugin(): Plugin {
@@ -113,17 +115,7 @@ export default defineConfig({
     rollupOptions: {
       external: ["@ledgerhq/hw-transport-webhid", "@ledgerhq/hw-app-str"],
       output: {
-        manualChunks: (id) => {
-          if (id.includes("@stellar/stellar-sdk") || id.includes("@stellar/freighter-api")) {
-            return "vendor-stellar-sdk";
-          }
-          if (id.includes("framer-motion")) {
-            return "vendor-framer-motion";
-          }
-          if (id.includes("@radix-ui/")) {
-            return "vendor-radix-ui";
-          }
-        },
+        manualChunks: resolveManualChunk,
       },
     },
   },
