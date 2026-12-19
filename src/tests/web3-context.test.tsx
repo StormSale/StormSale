@@ -166,6 +166,24 @@ vi.mock("../utils/api", () => ({
     .mockImplementation((_addr, role) => Promise.resolve({ success: true, role })),
 }));
 
+vi.mock("../lib/passkeySigner", () => ({
+  loadEncryptedPasskeyVault: vi.fn().mockResolvedValue([]),
+  registerPasskey: vi.fn().mockResolvedValue({
+    id: "pk_test_1",
+    label: "Affiliate User",
+    stellarAddress: "GBPASSKEYTESTNETACCOUNTADDRESS56CHARSAAAAAAAAAAAAAAAAAA",
+    createdAt: "2026-12-19T00:00:00Z",
+  }),
+  authenticateWithPasskey: vi.fn().mockResolvedValue({
+    record: {
+      id: "pk_test_1",
+      label: "Affiliate User",
+      stellarAddress: "GBPASSKEYTESTNETACCOUNTADDRESS56CHARSAAAAAAAAAAAAAAAAAA",
+      createdAt: "2026-12-19T00:00:00Z",
+    },
+  }),
+}));
+
 describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#107)", () => {
   let localStorageMock: Record<string, string> = {};
 
@@ -605,5 +623,80 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     } finally {
       delete (window as any).__MOCK_BATCH__;
     }
+  });
+
+  describe("Passkey Testnet Auto-Funding via Friendbot (#753)", () => {
+    const PASSKEY_ADDRESS = "GBPASSKEYTESTNETACCOUNTADDRESS56CHARSAAAAAAAAAAAAAAAAAA";
+
+    it("calls fundTestnetAccount and performs a second balance refresh when first Passkey connect is unfunded", async () => {
+      const stellar = await import("../lib/stellar");
+      vi.mocked(stellar.fetchXlmBalance)
+        .mockResolvedValueOnce("0.0000000 (Unfunded)")
+        .mockResolvedValueOnce("10000.0000");
+      vi.mocked(stellar.fundTestnetAccount).mockResolvedValueOnce(true);
+
+      const { result } = renderHook(() => useWeb3(), { wrapper });
+
+      await act(async () => {
+        await result.current.connectWallet("passkey");
+      });
+
+      expect(result.current.isConnected).toBe(true);
+      expect(result.current.connectorType).toBe("passkey");
+      expect(result.current.userAddress).toBe(PASSKEY_ADDRESS);
+      expect(stellar.fundTestnetAccount).toHaveBeenCalledTimes(1);
+      expect(stellar.fundTestnetAccount).toHaveBeenCalledWith(PASSKEY_ADDRESS);
+      expect(stellar.fetchXlmBalance).toHaveBeenCalledTimes(2);
+      expect(result.current.xlmBalance).toBe("10000.0000");
+    });
+
+    it("degrades gracefully and still completes Passkey login when Friendbot returns HTTP 429 or 500", async () => {
+      const stellar = await import("../lib/stellar");
+      vi.mocked(stellar.fetchXlmBalance).mockResolvedValueOnce("0.0000000 (Unfunded)");
+      vi.mocked(stellar.fundTestnetAccount).mockRejectedValueOnce(
+        new Error("Friendbot HTTP 429 Too Many Requests"),
+      );
+
+      const { result } = renderHook(() => useWeb3(), { wrapper });
+
+      await act(async () => {
+        await result.current.connectWallet("passkey");
+      });
+
+      expect(result.current.isConnected).toBe(true);
+      expect(result.current.connectorType).toBe("passkey");
+      expect(result.current.userAddress).toBe(PASSKEY_ADDRESS);
+      expect(stellar.fundTestnetAccount).toHaveBeenCalledTimes(1);
+      expect(stellar.fetchXlmBalance).toHaveBeenCalledTimes(1);
+      expect(result.current.xlmBalance).toBe("0.0000000 (Unfunded)");
+
+      // Also verify HTTP 500 / non-true return degrades gracefully without throwing
+      vi.mocked(stellar.fetchXlmBalance).mockResolvedValueOnce("0.0000000 (Unfunded)");
+      vi.mocked(stellar.fundTestnetAccount).mockResolvedValueOnce(false);
+
+      await act(async () => {
+        await result.current.connectWallet("passkey");
+      });
+
+      expect(result.current.isConnected).toBe(true);
+      expect(stellar.fundTestnetAccount).toHaveBeenCalledTimes(2);
+      expect(stellar.fetchXlmBalance).toHaveBeenCalledTimes(2);
+    });
+
+    it("skips Friendbot auto-funding when the Passkey account already has a funded balance", async () => {
+      const stellar = await import("../lib/stellar");
+      vi.mocked(stellar.fetchXlmBalance).mockResolvedValueOnce("250.5000");
+
+      const { result } = renderHook(() => useWeb3(), { wrapper });
+
+      await act(async () => {
+        await result.current.connectWallet("passkey");
+      });
+
+      expect(result.current.isConnected).toBe(true);
+      expect(stellar.fundTestnetAccount).not.toHaveBeenCalled();
+      expect(stellar.fetchXlmBalance).toHaveBeenCalledTimes(1);
+      expect(result.current.xlmBalance).toBe("250.5000");
+    });
   });
 });
