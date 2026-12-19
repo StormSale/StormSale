@@ -1,25 +1,52 @@
 import React, { useState } from "react";
-import { Fingerprint, KeyRound, ShieldCheck, Sparkles, X, ArrowRight } from "lucide-react";
+import {
+  ArrowRight,
+  Fingerprint,
+  KeyRound,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { Button } from "../ui/button";
+import { PassphraseBackupModal } from "../auth/PassphraseBackupModal";
+import {
+  PASSPHRASE_WORD_COUNT,
+  deriveKeypairFromPassphrase,
+  isBackupVerified,
+  loadPassphraseFromVault,
+  savePassphraseToVault,
+  validatePassphrase,
+} from "../../lib/passphraseVault";
+import { bindPasskeyToAddress } from "../../lib/passkeySigner";
 
 interface CryptoAuthModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
+type AuthTab = "passkey" | "recover";
+
 /**
- * End-user cryptographic Sign Up / Log In modal.
- * Uses WebAuthn Passkeys (with encrypted local key vault) or instant Testnet demo access,
- * deferring external wallet connections to an optional link for advanced users.
+ * End-user cryptographic Sign Up / Log In & Recovery modal.
+ * Passkey-only cryptographic authentication with 12-word passphrase backup & recovery.
  */
 export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClose }) => {
-  const { connectWallet, openWalletModal } = useWeb3();
+  const { connectWallet } = useWeb3();
+  const [activeTab, setActiveTab] = useState<AuthTab>("passkey");
   const [accountName, setAccountName] = useState("");
+  const [recoveryWords, setRecoveryWords] = useState<string[]>(() =>
+    Array.from({ length: PASSPHRASE_WORD_COUNT }, () => ""),
+  );
   const [isConnecting, setIsConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [backupPrompt, setBackupPrompt] = useState<{
+    passphrase: string;
+    stellarAddress: string;
+  } | null>(null);
 
-  if (!isOpen) return null;
+  if (!isOpen && !backupPrompt) return null;
 
   const handlePasskeyAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,12 +54,95 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
     setIsConnecting(true);
     try {
       await connectWallet("passkey", accountName.trim() || "StormSale User");
+      const entry = await loadPassphraseFromVault();
+      if (entry && !isBackupVerified(entry.stellarAddress)) {
+        setBackupPrompt({
+          passphrase: entry.passphrase,
+          stellarAddress: entry.stellarAddress,
+        });
+        return;
+      }
+      onClose();
+    } catch (err) {
+      if (err instanceof Error && err.name === "PasskeyUnsupportedError") {
+        setShowPassphraseUnlock(true);
+        setError(err.message);
+      } else {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Passkey authentication was cancelled. You can unlock with your Recovery Passphrase or try the Instant Demo Account below.",
+        );
+      }
+    } finally {
+      setIsConnecting(false);
+    }
+  };
+
+  const handlePassphraseAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setIsConnecting(true);
+    try {
+      await connectWallet("passphrase", passphraseInput.trim());
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not unlock with that recovery passphrase.",
+      );
+    } finally {
+      setIsConnecting(false);
+    }
+  };
+
+  const handleWordChange = (index: number, rawValue: string) => {
+    const tokens = rawValue.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (tokens.length > 1) {
+      setRecoveryWords((prev) => {
+        const next = [...prev];
+        for (let i = 0; i < PASSPHRASE_WORD_COUNT; i++) {
+          if (i >= index && tokens[i - index]) {
+            next[i] = tokens[i - index];
+          } else if (tokens.length === PASSPHRASE_WORD_COUNT) {
+            next[i] = tokens[i];
+          }
+        }
+        return next;
+      });
+      return;
+    }
+
+    setRecoveryWords((prev) => {
+      const next = [...prev];
+      next[index] = rawValue.toLowerCase();
+      return next;
+    });
+  };
+
+  const handleRecoverWithPassphrase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    const phrase = recoveryWords.join(" ");
+    const validation = validatePassphrase(phrase);
+    if (!validation.valid) {
+      setError(validation.error || "Please enter a valid 12-word recovery passphrase.");
+      return;
+    }
+
+    setIsConnecting(true);
+    try {
+      const keypair = await deriveKeypairFromPassphrase(phrase);
+      const recoveredAddress = keypair.publicKey();
+      await bindPasskeyToAddress(recoveredAddress, "Recovered Passkey", "Recovered Device Passkey");
+      await savePassphraseToVault(phrase, recoveredAddress, true);
+      await connectWallet("passkey", recoveredAddress);
       onClose();
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : "Passkey authentication was cancelled. You can also try the Instant Demo Account below.",
+          : "Failed to recover account from passphrase. Please verify all 12 words.",
       );
     } finally {
       setIsConnecting(false);
@@ -43,7 +153,7 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
     setError(null);
     setIsConnecting(true);
     try {
-      await connectWallet("mock");
+      await connectWallet("demo");
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start demo session.");
@@ -51,6 +161,28 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
       setIsConnecting(false);
     }
   };
+
+  if (backupPrompt) {
+    return (
+      <PassphraseBackupModal
+        isOpen={true}
+        passphrase={backupPrompt.passphrase}
+        stellarAddress={backupPrompt.stellarAddress}
+        onVerified={() => {
+          setBackupPrompt(null);
+          onClose();
+        }}
+        onRemindLater={() => {
+          setBackupPrompt(null);
+          onClose();
+        }}
+        onClose={() => {
+          setBackupPrompt(null);
+          onClose();
+        }}
+      />
+    );
+  }
 
   return (
     <div
@@ -69,16 +201,18 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400">
               <KeyRound className="w-3.5 h-3.5" />
-              <span>Passwordless Cryptographic Account</span>
+              <span>Passkey-Only Cryptographic Account</span>
             </div>
             <h2
               id="crypto-auth-title"
               className="text-xl sm:text-2xl font-black text-zinc-900 dark:text-white tracking-tight mt-1"
             >
-              Sign Up or Log In
+              {activeTab === "passkey" ? "Sign Up or Log In" : "Recover with Passphrase"}
             </h2>
             <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-              No browser extensions or seed phrases required. Your key is secured on your device.
+              {activeTab === "passkey"
+                ? "No browser extensions required. Your key is secured on your device."
+                : "Enter or paste your 12-word passphrase to restore your Stellar identity and bind a new device Passkey."}
             </p>
           </div>
           <button
@@ -91,54 +225,136 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
           </button>
         </div>
 
-        <div className="p-6 space-y-4">
-          <form onSubmit={handlePasskeyAuth} className="space-y-3">
-            <div>
-              <label
-                htmlFor="crypto-auth-name"
-                className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5"
-              >
-                Your Name or Email (optional)
-              </label>
-              <input
-                id="crypto-auth-name"
-                type="text"
-                value={accountName}
-                onChange={(e) => setAccountName(e.target.value)}
-                placeholder="e.g. alex@brand.com"
-                className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-sm text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-
-            <Button
-              type="submit"
-              disabled={isConnecting}
-              className="w-full h-12 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-bold text-sm shadow-lg shadow-indigo-500/20 flex items-center justify-center gap-2 border-0"
-            >
-              <Fingerprint className="w-4 h-4" />
-              <span>{isConnecting ? "Verifying..." : "Continue with Passkey"}</span>
-              <ArrowRight className="w-4 h-4" />
-            </Button>
-          </form>
-
-          <div className="relative flex items-center py-1">
-            <div className="flex-grow border-t border-slate-200 dark:border-zinc-800" />
-            <span className="shrink-0 px-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-              or test immediately
-            </span>
-            <div className="flex-grow border-t border-slate-200 dark:border-zinc-800" />
-          </div>
-
-          <Button
+        {/* Mode Tabs */}
+        <div
+          role="tablist"
+          aria-label="Authentication mode"
+          className="px-6 pt-4 grid grid-cols-2 gap-2"
+        >
+          <button
             type="button"
-            variant="outline"
-            disabled={isConnecting}
-            onClick={handleDemoStart}
-            className="w-full h-11 rounded-xl border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold text-sm flex items-center justify-center gap-2"
+            role="tab"
+            aria-selected={activeTab === "passkey"}
+            onClick={() => {
+              setError(null);
+              setActiveTab("passkey");
+            }}
+            className={`h-9 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 ${
+              activeTab === "passkey"
+                ? "bg-indigo-600 text-white shadow-sm"
+                : "bg-slate-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700"
+            }`}
           >
-            <Sparkles className="w-4 h-4 text-emerald-500" />
-            <span>Try Instant Demo Account</span>
-          </Button>
+            <Fingerprint className="w-3.5 h-3.5" />
+            <span>Passkey Sign In</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "recover"}
+            onClick={() => {
+              setError(null);
+              setActiveTab("recover");
+            }}
+            className={`h-9 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 ${
+              activeTab === "recover"
+                ? "bg-indigo-600 text-white shadow-sm"
+                : "bg-slate-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700"
+            }`}
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Recover with Passphrase</span>
+          </button>
+        </div>
+
+        <div className="p-6 space-y-4">
+          {activeTab === "passkey" ? (
+            <>
+              <form onSubmit={handlePasskeyAuth} className="space-y-3">
+                <div>
+                  <label
+                    htmlFor="crypto-auth-name"
+                    className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5"
+                  >
+                    Your Name or Email (optional)
+                  </label>
+                  <input
+                    id="crypto-auth-name"
+                    type="text"
+                    value={accountName}
+                    onChange={(e) => setAccountName(e.target.value)}
+                    placeholder="e.g. alex@brand.com"
+                    className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-sm text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <Button
+                  type="submit"
+                  disabled={isConnecting}
+                  className="w-full h-12 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-bold text-sm shadow-lg shadow-indigo-500/20 flex items-center justify-center gap-2 border-0"
+                >
+                  <Fingerprint className="w-4 h-4" />
+                  <span>{isConnecting ? "Verifying..." : "Continue with Passkey"}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </Button>
+              </form>
+
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-slate-200 dark:border-zinc-800" />
+                <span className="shrink-0 px-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  or test immediately
+                </span>
+                <div className="flex-grow border-t border-slate-200 dark:border-zinc-800" />
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isConnecting}
+                onClick={handleDemoStart}
+                className="w-full h-11 rounded-xl border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold text-sm flex items-center justify-center gap-2"
+              >
+                <Sparkles className="w-4 h-4 text-emerald-500" />
+                <span>Try Instant Demo Account</span>
+              </Button>
+            </>
+          ) : (
+            <form onSubmit={handleRecoverWithPassphrase} className="space-y-3">
+              <div className="grid grid-cols-3 gap-2">
+                {recoveryWords.map((word, index) => (
+                  <div key={index}>
+                    <label htmlFor={`recover-word-${index}`} className="sr-only">
+                      Word {index + 1}
+                    </label>
+                    <input
+                      id={`recover-word-${index}`}
+                      type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={word}
+                      onChange={(e) => handleWordChange(index, e.target.value)}
+                      placeholder={`${index + 1}. word`}
+                      aria-label={`Word ${index + 1}`}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-xs font-mono text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <Button
+                type="submit"
+                disabled={isConnecting}
+                className="w-full h-11 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-bold text-sm shadow-lg shadow-indigo-500/20 flex items-center justify-center gap-2 border-0"
+              >
+                <Fingerprint className="w-4 h-4" />
+                <span>
+                  {isConnecting
+                    ? "Restoring & Binding Passkey..."
+                    : "Restore Identity & Bind Passkey"}
+                </span>
+              </Button>
+            </form>
+          )}
 
           {error && (
             <p
@@ -155,16 +371,9 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
             <span>End-to-end encrypted</span>
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              openWalletModal();
-            }}
-            className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
-          >
-            Use external wallet
-          </button>
+          <span className="text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
+            WebAuthn Passkey Auth
+          </span>
         </div>
       </div>
     </div>

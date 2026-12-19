@@ -1,14 +1,22 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import {
   bufferToBase64Url,
   base64UrlToBuffer,
   deriveStellarAddressFromPasskey,
   buildSponsoredFeeBumpTransaction,
   verifyWebAuthnP256Signature,
+  bindPasskeyToAddress,
+  getPasskeysForAddress,
+  verifyPasskeyBiometric,
 } from "../lib/passkeySigner";
 import { Keypair, TransactionBuilder, Account, BASE_FEE, Networks } from "@stellar/stellar-sdk";
 
-describe("Passkey & WebAuthn Smart Signer (#128)", () => {
+describe("Passkey & WebAuthn Smart Signer (#128, #771, #774, #775)", () => {
+  beforeEach(() => {
+    if (typeof localStorage !== "undefined") {
+      localStorage.clear();
+    }
+  });
   describe("Base64URL Buffer Conversions", () => {
     it("should round-trip encode and decode ArrayBuffers to Base64URL", () => {
       const data = new Uint8Array([1, 2, 3, 4, 15, 255, 128, 64]);
@@ -77,6 +85,29 @@ describe("Passkey & WebAuthn Smart Signer (#128)", () => {
 
       const invalid = await verifyWebAuthnP256Signature("", "", "", "");
       expect(invalid).toBe(false);
+    });
+  });
+
+  describe("Multi-Device Passkey Binding & Biometric Re-Verification (#771, #774)", () => {
+    it("binds multiple device passkeys to the same Stellar G... address", async () => {
+      const targetAddress = Keypair.random().publicKey();
+      const first = await bindPasskeyToAddress(targetAddress, "Alice", "Laptop Touch ID");
+      const second = await bindPasskeyToAddress(targetAddress, "Alice", "YubiKey 5C");
+
+      expect(first.stellarAddress).toBe(targetAddress);
+      expect(second.stellarAddress).toBe(targetAddress);
+      expect(first.credentialId).not.toBe(second.credentialId);
+
+      const list = await getPasskeysForAddress(targetAddress);
+      expect(list.length).toBe(2);
+      expect(list.map((c) => c.deviceLabel)).toEqual(["Laptop Touch ID", "YubiKey 5C"]);
+    });
+
+    it("verifies biometric passkey presence for sensitive security actions", async () => {
+      const targetAddress = Keypair.random().publicKey();
+      await bindPasskeyToAddress(targetAddress, "Alice", "Primary Device");
+      const ok = await verifyPasskeyBiometric(targetAddress);
+      expect(ok).toBe(true);
     });
   });
 });
