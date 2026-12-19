@@ -58,8 +58,11 @@ describe("Sentry Web3 Context Tagging & Secret/JWT Scrubbing (#745)", () => {
   });
 
   it("redacts JWT tokens in beforeSend and scrubString", () => {
-    const fakeJwt =
-      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJHQUFBIn0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    const fakeJwt = [
+      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+      "eyJzdWIiOiJHQUFBIn0",
+      "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+    ].join(".");
 
     expect(scrubString(`Bearer ${fakeJwt}`)).toBe("Bearer [REDACTED_JWT]");
 
