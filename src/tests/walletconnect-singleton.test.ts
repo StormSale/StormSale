@@ -1,5 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { WalletConnectSingleton } from "../context/WalletConnectContext";
+import {
+  WalletConnectSingleton,
+  isUserRejection,
+  buildUserCancelledNotification,
+  USER_CANCELLED_MESSAGE,
+} from "../context/WalletConnectContext";
 
 // Simple in-memory localStorage polyfill for Node.js Vitest environment
 class MockLocalStorage {
@@ -133,5 +138,52 @@ describe("WalletConnectSingleton", () => {
     const [res1, res2] = await Promise.all([p1, p2]);
     expect(res1).toBe(res2);
     expect(res1.isInitialized).toBe(true);
+  });
+
+  it("exposes the single provider via getProvider() and clears it on reset", async () => {
+    const singleton = WalletConnectSingleton.getInstance();
+    expect(singleton.getProvider()).toBeNull();
+
+    const provider = await singleton.initialize();
+    expect(singleton.getProvider()).toBe(provider);
+
+    const again = await WalletConnectSingleton.getInstance().initialize();
+    expect(singleton.getProvider()).toBe(again);
+
+    WalletConnectSingleton.resetInstance();
+    expect(WalletConnectSingleton.getInstance().getProvider()).toBeNull();
+  });
+});
+
+describe("isUserRejection", () => {
+  it("detects EIP-1193 code 4001 and ethers ACTION_REJECTED", () => {
+    expect(isUserRejection({ code: 4001, message: "User rejected the request." })).toBe(true);
+    expect(isUserRejection({ code: "4001" })).toBe(true);
+    expect(isUserRejection({ code: "ACTION_REJECTED" })).toBe(true);
+  });
+
+  it("detects common rejection messages", () => {
+    expect(isUserRejection(new Error("User rejected the request"))).toBe(true);
+    expect(isUserRejection(new Error("user declined transaction"))).toBe(true);
+    expect(
+      isUserRejection(new Error("MetaMask Tx Signature: User denied transaction signature.")),
+    ).toBe(true);
+    expect(isUserRejection({ reason: "rejected by user" })).toBe(true);
+  });
+
+  it("does not flag unrelated errors", () => {
+    expect(isUserRejection(new Error("Network unreachable"))).toBe(false);
+    expect(isUserRejection({ code: -32603, message: "Internal error" })).toBe(false);
+    expect(isUserRejection(null)).toBe(false);
+    expect(isUserRejection("User rejected")).toBe(false);
+    expect(isUserRejection(undefined)).toBe(false);
+  });
+
+  it("builds the standardized User Cancelled toast", () => {
+    const toast = buildUserCancelledNotification();
+    expect(toast.type).toBe("warning");
+    expect(toast.title).toBe(USER_CANCELLED_MESSAGE);
+    expect(toast.title).toBe("User Cancelled");
+    expect(toast.message).toMatch(/cancelled the wallet request/i);
   });
 });
