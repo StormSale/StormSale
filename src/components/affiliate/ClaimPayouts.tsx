@@ -63,8 +63,7 @@ import { TaxStatusBanner } from "./TaxStatusBanner";
 import { motion, AnimatePresence } from "framer-motion";
 import { Sep24WithdrawModal } from "./Sep24WithdrawModal";
 import { BatchClaimReceiptModal } from "../../features/b2c/payouts/BatchClaimReceiptModal";
-
-const DEFAULT_XLM_USD_RATE = 0.125;
+import { useLiveRates } from "../../hooks/useLiveRates";
 
 const SWAP_TARGET_TOKENS: SwapToken[] = ["USDC", "EURC", "XLM"];
 const SLIPPAGE_PRESETS = [50, 100, 300];
@@ -77,7 +76,7 @@ export interface ClaimPayoutsProps {
 export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
   const { userAddress, batchClaimPayoutsOnChain, claimPayoutOnChain, refreshBalances } = useWeb3();
   const { showNotification } = useNotification();
-
+  const { xlmUsd, isStale } = useLiveRates();
   // Affiliate tax compliance (Issue #457)
   const [submittedTaxStatus, setSubmittedTaxStatus] = useState<TaxStatus | null>(null);
   const [taxModalRequested, setTaxModalRequested] = useState(false);
@@ -159,8 +158,9 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
 
   const earningsUsd =
     cumulativeEarningsUsd ??
-    campaigns.reduce((sum, c) => sum + c.claimableXlm, 0) * DEFAULT_XLM_USD_RATE;
+    campaigns.reduce((sum, c) => sum + c.claimableXlm, 0) * xlmUsd;
   const taxFormRequired = isTaxFormRequired(earningsUsd, taxStatus);
+  const totalWithdrawableUsd = totalWithdrawableXlm * xlmUsd;
   const withholdingPct = resolveWithholdingPct(earningsUsd, taxStatus);
   const withholding = computeWithholding(totalWithdrawableXlm, withholdingPct);
 
@@ -513,12 +513,22 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
           {/* Right Action Box */}
           <div className="bg-white/10 backdrop-blur-xl border border-white/15 rounded-3xl p-6 flex flex-col items-center justify-center text-center min-w-[280px] space-y-4">
             <div>
+              <div className="flex items-center justify-center gap-1.5">
               <div className="text-xs uppercase font-extrabold tracking-wider text-indigo-300">
                 Total Withdrawable
+              </div>
+                {isStale && (
+                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30" data-testid="stale-rate-badge">
+                    Est.
+                  </span>
+                )}
               </div>
               <div className="text-3xl sm:text-4xl font-black text-white mt-1">
                 {totalWithdrawableXlm.toFixed(2)}{" "}
                 <span className="text-lg font-bold text-indigo-400">XLM</span>
+              </div>
+              <div className="text-[11px] text-zinc-400 mt-0.5" data-testid="total-usd-equivalent">
+                ≈ ${totalWithdrawableUsd.toFixed(2)} USD
               </div>
               <div className="text-[11px] text-zinc-400 mt-0.5" data-testid="pending-balance">
                 Pending: {pendingBalanceXlm.toFixed(2)} XLM
