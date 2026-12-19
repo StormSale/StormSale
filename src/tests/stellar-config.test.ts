@@ -15,9 +15,12 @@ import {
   warnIfSorobanContractUnset,
   resetSorobanContractWarningForTests,
 } from "../config/stellar";
+import { getContractId } from "../../api/_lib/telegram";
 
 const VALID_TESTNET_CONTRACT = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA";
+const INVALID_CHECKSUM_CONTRACT = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAA2";
 const CUSTOM_USDC_ISSUER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+const INVALID_CHECKSUM_ISSUER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLAA";
 
 function collectSourceFiles(dir: string): string[] {
   const entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -127,9 +130,10 @@ describe("safeAssetContractId fallback helper", () => {
     expect(publicAssets.EURC.contractAddress).toBe("CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV");
   });
 
-  it("supports overriding the USDC issuer via VITE_USDC_ISSUER", () => {
+  it("supports overriding the USDC issuer via VITE_USDC_ISSUER and rejects invalid StrKey checksums", () => {
     expect(resolveUsdcIssuer("TESTNET", "")).toBe(ISSUERS.TESTNET.USDC);
     expect(resolveUsdcIssuer("TESTNET", "invalid-issuer")).toBe(ISSUERS.TESTNET.USDC);
+    expect(resolveUsdcIssuer("TESTNET", INVALID_CHECKSUM_ISSUER)).toBe(ISSUERS.TESTNET.USDC);
     expect(resolveUsdcIssuer("TESTNET", CUSTOM_USDC_ISSUER)).toBe(CUSTOM_USDC_ISSUER);
 
     const assetsWithOverride = getSupportedEscrowAssets("TESTNET", CUSTOM_USDC_ISSUER);
@@ -158,6 +162,9 @@ describe("Runtime environment validator & .env.example parity (#747)", () => {
       expect(documentedVars.has(required), `.env.example must define ${required}`).toBe(true);
     }
 
+    // Leave VITE_USDC_ISSUER empty by default so Testnet/Public defaults resolve automatically
+    expect(envExample).toMatch(/^VITE_USDC_ISSUER=\s*$/m);
+
     // Parity check across every non-test file in src/
     const sourceFiles = collectSourceFiles(path.join(rootDir, "src"));
     const referencedVars = new Set<string>();
@@ -182,6 +189,7 @@ describe("Runtime environment validator & .env.example parity (#747)", () => {
     expect(isConfiguredContractId("")).toBe(false);
     expect(isConfiguredContractId(PLACEHOLDER_CONTRACT_ID)).toBe(false);
     expect(isConfiguredContractId("NOT_A_CONTRACT")).toBe(false);
+    expect(isConfiguredContractId(INVALID_CHECKSUM_CONTRACT)).toBe(false);
     expect(isConfiguredContractId(VALID_TESTNET_CONTRACT)).toBe(true);
   });
 
@@ -228,8 +236,8 @@ describe("Runtime environment validator & .env.example parity (#747)", () => {
 
     const malformed = validateStellarRuntimeEnv({
       VITE_STELLAR_NETWORK: "PUBLIC",
-      VITE_SOROBAN_CONTRACT_ID: "BAD_CONTRACT_ID",
-      VITE_USDC_ISSUER: "BAD_ISSUER",
+      VITE_SOROBAN_CONTRACT_ID: INVALID_CHECKSUM_CONTRACT,
+      VITE_USDC_ISSUER: INVALID_CHECKSUM_ISSUER,
       VITE_STELLAR_RPC_URL: "ftp://invalid-rpc",
       VITE_STELLAR_HORIZON_URL: "not-a-url",
     });
@@ -288,5 +296,27 @@ describe("Runtime environment validator & .env.example parity (#747)", () => {
 
     expect(warnSpy).toHaveBeenCalledTimes(1);
     expect(warnSpy.mock.calls[0]?.[0]).toContain("VITE_SOROBAN_CONTRACT_ID");
+  });
+
+  it("reads VITE_SOROBAN_CONTRACT_ID in server telegram getContractId after STORMSALE_CONTRACT_ID", () => {
+    const prevServer = process.env.STORMSALE_CONTRACT_ID;
+    const prevPreferred = process.env.VITE_SOROBAN_CONTRACT_ID;
+    const prevLegacy = process.env.VITE_STORMSALE_CONTRACT_ID;
+    try {
+      delete process.env.STORMSALE_CONTRACT_ID;
+      process.env.VITE_SOROBAN_CONTRACT_ID = VALID_TESTNET_CONTRACT;
+      delete process.env.VITE_STORMSALE_CONTRACT_ID;
+      expect(getContractId()).toBe(VALID_TESTNET_CONTRACT);
+
+      process.env.VITE_SOROBAN_CONTRACT_ID = INVALID_CHECKSUM_CONTRACT;
+      expect(getContractId()).toBeNull();
+    } finally {
+      if (prevServer === undefined) delete process.env.STORMSALE_CONTRACT_ID;
+      else process.env.STORMSALE_CONTRACT_ID = prevServer;
+      if (prevPreferred === undefined) delete process.env.VITE_SOROBAN_CONTRACT_ID;
+      else process.env.VITE_SOROBAN_CONTRACT_ID = prevPreferred;
+      if (prevLegacy === undefined) delete process.env.VITE_STORMSALE_CONTRACT_ID;
+      else process.env.VITE_STORMSALE_CONTRACT_ID = prevLegacy;
+    }
   });
 });

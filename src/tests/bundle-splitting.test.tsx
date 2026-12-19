@@ -103,4 +103,34 @@ describe("Vite production bundle code-splitting (#748)", () => {
     });
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:http://localhost/evidence-pack.zip");
   });
+
+  it("displays an inline error alert when evidence pack download fails and clears it on retry", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const createObjectURL = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw new Error("ZIP chunk unavailable");
+      })
+      .mockImplementationOnce(() => "blob:http://localhost/retry-pack.zip");
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, configurable: true });
+    Object.defineProperty(URL, "revokeObjectURL", { value: revokeObjectURL, configurable: true });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    render(<AuditorCompliancePortal />);
+
+    const downloadBtn = screen.getByRole("button", { name: /Download Evidence Pack/i });
+    fireEvent.click(downloadBtn);
+
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByText(/ZIP chunk unavailable/i)).toBeTruthy();
+
+    // Retrying clears the error and succeeds
+    fireEvent.click(downloadBtn);
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:http://localhost/retry-pack.zip");
+    });
+    errorSpy.mockRestore();
+  });
 });
