@@ -1,9 +1,13 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import * as Sentry from "@sentry/react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import App, { ErrorFallback, logErrorInDevelopment } from "./App.tsx";
+import { queryClient } from "./lib/queryClient";
+import { RoleQueryBridge } from "./hooks/useRoleQueries";
 import { initErrorTracking } from "./lib/errorTracking";
 import { initPwaServiceWorker } from "./lib/pwa";
+import { PwaUpdateBanner } from "./components/shared/PwaUpdateBanner";
 import { initUIStateCache } from "./lib/uiStateCache";
 import { initWebVitals } from "./lib/webVitals";
 import "./index.css";
@@ -28,7 +32,11 @@ ReactDOM.createRoot(document.getElementById("root")!, {
 }).render(
   <React.StrictMode>
     <Sentry.ErrorBoundary fallback={<ErrorFallback />} onError={logErrorInDevelopment}>
-      <App />
+      <QueryClientProvider client={queryClient}>
+        <RoleQueryBridge />
+        <PwaUpdateBanner />
+        <App />
+      </QueryClientProvider>
     </Sentry.ErrorBoundary>
   </React.StrictMode>,
 );

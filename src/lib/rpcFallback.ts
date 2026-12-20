@@ -23,6 +23,7 @@ export interface RpcEndpoint {
 export interface RpcEndpointStatus extends RpcEndpoint {
   status: RpcHealthStatus;
   latencyMs: number | null;
+  latestLedger?: number | null;
   lastCheckedAt: string | null;
   consecutiveFailures: number;
   totalRequests: number;
@@ -224,6 +225,7 @@ export class RpcFallbackManager {
         ...ep,
         status: "untested",
         latencyMs: null,
+        latestLedger: null,
         lastCheckedAt: null,
         consecutiveFailures: 0,
         totalRequests: 0,
@@ -437,7 +439,7 @@ export class RpcFallbackManager {
       // Live JSON-RPC getHealth probe with timeout
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), tMs);
-      let body: { result?: { status?: string } } | null = null;
+      let body: { result?: { status?: string; latestLedger?: number } } | null = null;
 
       try {
         const response = await fetch(ep.url, {
@@ -462,6 +464,8 @@ export class RpcFallbackManager {
       if (body?.result?.status === "healthy") {
         ep.status = "healthy";
         ep.latencyMs = latencyMs;
+        ep.latestLedger =
+          typeof body.result.latestLedger === "number" ? body.result.latestLedger : null;
         ep.consecutiveFailures = 0;
         ep.circuitBreakerState = "CLOSED";
         ep.circuitBreakerResetAt = null;
@@ -476,6 +480,9 @@ export class RpcFallbackManager {
           ep.circuitBreakerResetAt = Date.now() + this.options.cooldownPeriodMs;
         }
         ep.latencyMs = latencyMs;
+        if (typeof body?.result?.latestLedger === "number") {
+          ep.latestLedger = body.result.latestLedger;
+        }
       }
     } catch {
       ep.consecutiveFailures += 1;
