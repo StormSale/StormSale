@@ -564,6 +564,7 @@ export function SplitPay() {
                   type="number"
                   min="0"
                   max="100"
+                  step="any"
                   placeholder="Share %"
                   value={recipient.sharePercent}
                   onChange={(e) => handleRecipientChange(idx, "sharePercent", e.target.value)}
