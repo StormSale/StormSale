@@ -7,7 +7,7 @@ import { TransactionAnnouncementProvider } from "./context/TransactionAnnounceme
 import { SorobanEventsProvider } from "./context/SorobanEventsContext";
 import { useWeb3 } from "./hooks/useWeb3";
 import { usePreference } from "./hooks/usePreference";
-import { ConnectWalletModal } from "./components/shared/ConnectWalletModal";
+import { CryptoAuthModal } from "./components/shared/CryptoAuthModal";
 import { initTelegramWebApp, syncTelegramTheme, isTelegramMiniApp } from "./lib/telegram";
 import { MultiSigApprovalModal } from "./components/shared/MultiSigApprovalModal";
 import { RpcStatusModal } from "./components/shared/RpcStatusModal";
@@ -16,6 +16,7 @@ import { parseProofFromUrl } from "./lib/zkProofEngine";
 import { parseRecruiterInviteFromUrl } from "./lib/referralTree";
 import type { ZKRevenueProof } from "./types/zkProof";
 import { loadBrandConfig } from "./lib/branding";
+import { useCheckoutAttribution } from "./hooks/useCheckoutAttribution";
 import { ProtectedRoute } from "./components/auth/ProtectedRoute";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { ShortLinkRedirect } from "./components/affiliate/ShortLinkRedirect";
@@ -183,7 +184,12 @@ const VALID_PAGES = [
 type Page = (typeof VALID_PAGES)[number];
 
 function Router() {
-  const { isConnected, openWalletModal } = useWeb3();
+  const { isConnected, userAddress, openWalletModal } = useWeb3();
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  // Capture `?ref=G...&c=...` referral touches on landing (#707); the hook
+  // persists them so they survive refresh and wallet sign-in.
+  const { attribution: checkoutAttribution, selfReferralBlocked } =
+    useCheckoutAttribution(userAddress);
   const [tmaMode, setTmaMode] = useState(() => isTelegramMiniApp());
 
   const [currentPage, setCurrentPage] = usePreference<Page>(
@@ -214,6 +220,10 @@ function Router() {
     const invite = parseRecruiterInviteFromUrl(window.location.href);
     if (invite.recruiterAddress) {
       setCurrentPage("affiliate");
+    }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("view") === "split") {
+      setCurrentPage("split");
     }
   }, [setCurrentPage]);
   const [activeBrandSubdomain, setActiveBrandSubdomain] = useState<string | null>(() => {
@@ -260,7 +270,37 @@ function Router() {
 
   if (isCheckoutOpen) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-[#09090b] p-4 sm:p-8 flex items-center justify-center font-sans">
+      <div className="min-h-screen bg-slate-50 dark:bg-[#09090b] p-4 sm:p-8 flex flex-col items-center justify-center gap-4 font-sans">
+        {(checkoutAttribution || selfReferralBlocked) && (
+          <div
+            data-testid="checkout-affiliate"
+            className="w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3 text-xs"
+          >
+            {selfReferralBlocked ? (
+              <p className="text-rose-600 dark:text-rose-400 font-semibold">
+                Self-referral is not allowed: the connected wallet is the attributed affiliate, so
+                no affiliate will be credited for this checkout.
+              </p>
+            ) : checkoutAttribution ? (
+              <p className="text-zinc-600 dark:text-zinc-300">
+                Affiliate credited at checkout:{" "}
+                <span
+                  className="font-bold font-mono text-zinc-900 dark:text-white"
+                  title={checkoutAttribution.affiliateAddress}
+                >
+                  {checkoutAttribution.affiliateAddress.slice(0, 6)}…
+                  {checkoutAttribution.affiliateAddress.slice(-4)}
+                </span>
+                {checkoutAttribution.campaignId
+                  ? ` · Campaign #${checkoutAttribution.campaignId}`
+                  : ""}
+                {` · Attribution saved until ${new Date(
+                  checkoutAttribution.expiresAt,
+                ).toLocaleDateString()}`}
+              </p>
+            ) : null}
+          </div>
+        )}
         <MultiCurrencyCheckout />
       </div>
     );
@@ -284,7 +324,7 @@ function Router() {
   if (isPublicLeaderboardOpen) {
     return (
       <>
-        <ConnectWalletModal />
+        <CryptoAuthModal isOpen={isAuthModalOpen} onClose={() => setIsAuthModalOpen(false)} />
         <div className="min-h-screen bg-slate-50 dark:bg-[#09090b] font-sans selection:bg-indigo-500/30">
           <header className="border-b border-slate-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/70 backdrop-blur-xl sticky top-0 z-50">
             <div className="container mx-auto px-4 py-3 flex justify-between items-center">
@@ -309,11 +349,11 @@ function Router() {
                 <ThemeToggle />
                 {!isConnected ? (
                   <Button
-                    onClick={openWalletModal}
+                    onClick={() => setIsAuthModalOpen(true)}
                     className="rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-bold text-xs h-9 px-4 shadow-sm"
                   >
                     <Zap className="w-3.5 h-3.5 mr-1.5" />
-                    Connect Wallet
+                    Sign In
                   </Button>
                 ) : (
                   <Button
@@ -333,7 +373,8 @@ function Router() {
             <AffiliateLeaderboard
               onSelectMilestones={() => {
                 if (!isConnected) {
-                  openWalletModal();
+                  if (typeof openWalletModal === "function") openWalletModal();
+                  setIsAuthModalOpen(true);
                 } else {
                   setIsPublicLeaderboardOpen(false);
                   setCurrentPage("affiliate");
@@ -349,7 +390,7 @@ function Router() {
   return (
     <>
       <OfflineActionQueueBanner />
-      <ConnectWalletModal />
+      <CryptoAuthModal isOpen={isAuthModalOpen} onClose={() => setIsAuthModalOpen(false)} />
       <MultiSigApprovalModal />
       <RpcStatusModal />
       <ZKProofVerifierModal

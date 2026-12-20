@@ -456,7 +456,12 @@ export const BatchSaleUploader: React.FC = () => {
   const runBatchLogging = async (targetRows: ValidatedBatchSaleRow[]) => {
     if (isLoggingRef.current) return;
     if (!isConnected) {
-      openWalletModal();
+      if (typeof openWalletModal === "function") openWalletModal();
+      showNotification({
+        type: "warning",
+        title: "Sign In Required",
+        message: "Please sign in with your Passkey or Recovery Passphrase to log sales on-chain.",
+      });
       return;
     }
     if (!parseResult || targetRows.length === 0) {

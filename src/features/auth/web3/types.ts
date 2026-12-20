@@ -110,6 +110,17 @@ export interface Web3ContextType {
     autoSwap?: AutoSwapConfig | null,
   ) => Promise<BatchClaimReceipt>;
 
+  auditSaleOnChain: (
+    campaignId: number,
+    saleId: string,
+    approved: boolean,
+  ) => Promise<{ success: boolean; txHash?: string }>;
+
+  executeSplitOnChain: (
+    campaignId: number,
+    amount: number,
+  ) => Promise<{ success: boolean; txHash?: string }>;
+
   registerPasskeyAccount: (userName?: string) => Promise<PasskeyCredentialRecord>;
 
   // Token Allowance & Escrow Operations
@@ -155,6 +166,7 @@ export interface Web3ContextType {
   simulateRpcFailover: (reason?: string) => void;
   checkRpcHealth: () => Promise<void>;
   addCustomRpcEndpoint: (name: string, url: string, isLocal?: boolean) => void;
+  backendStatus: "online" | "offline" | "unconfigured";
 
   // Compatibility helpers for legacy form callers
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -170,4 +182,6 @@ export interface Web3ContextType {
   // Stellar SEP-0010 Challenge-Response Authentication (#112)
   sep10Session: Sep10AuthSession | null;
   authenticateSep10: (role?: string) => Promise<Sep10AuthResult>;
+  isContractPaused: boolean;
+  refreshContractPaused: () => Promise<void>;
 }

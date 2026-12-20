@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useContext } from "react";
+import { useState, useEffect, useMemo, useContext, useCallback, useRef } from "react";
 import { Button } from "../../components/ui/button";
 import {
   Card,
@@ -46,6 +46,14 @@ import { getStellarExpertUrl } from "../../lib/stellar/explorer";
 import { NotificationContext } from "../../context/NotificationContext";
 import { DisputeModal } from "./DisputeModal";
 import { getAllDisputeRecords, type DisputeRecord } from "../../lib/affiliateDispute";
+import {
+  getCampaignContractQuery,
+  getSaleContractQuery,
+  type SaleContractData,
+} from "../../lib/stellar";
+import { useSafeWeb3 } from "../../context/Web3Context";
+import { useSorobanEventsActions } from "../../context/SorobanEventsContext";
+import type { SorobanStreamEvent } from "../../lib/sorobanEvents";
 
 export type SaleStatus = "in_clearing" | "unlocked" | "claimed" | "disputed" | "under_review";
 
@@ -57,6 +65,12 @@ export interface Sale {
   timestamp: number;
   clearingPeriod: number;
   claimed: boolean;
+  /** Campaign the on-chain sale belongs to (live rows, #709). */
+  campaignId?: number;
+  /** Auditor approval from get_sale / ('sale','audited'); undefined = unknown (static rows). */
+  approvedByAuditor?: boolean;
+  /** Exact Unix-seconds unlock time when known from chain (#709). */
+  unlockTimestamp?: number;
   /** Explicit status of the conversion; supports disputed and auditor review states (#171) */
   status?: SaleStatus;
   /** Stellar transaction hash for settled claims (#51) or linked conversion hash */
@@ -79,6 +93,10 @@ export interface SalesListProps {
   sales?: Sale[];
   /** Optional flag to allow demo mock sales fallback in non-production environments */
   allowDemoFallback?: boolean;
+  /** Campaigns to query get_sale against; discovered on-chain when omitted (#709). */
+  campaignIds?: number[];
+  /** Wallet to load sales for; defaults to the connected wallet (#709). */
+  userAddress?: string | null;
 }
 
 export type SaleStatusFilter = "all" | "claimed" | "unlocked" | "clearing" | "disputed";
@@ -116,7 +134,7 @@ export function calculateClearing(
           : `${seconds}s`;
 
   const unlockUtc =
-    new Date(unlockTimestamp * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC";
+    new Date(unlockTimestamp * 1000).toISOString().replace("T", " ").slice(0, 19) + " UTC";
 
   return {
     period,
@@ -204,10 +222,89 @@ export const createInitialMockSales = (): Sale[] => {
   ];
 };
 
+/** Formats i128 stroops (7 decimals) without floating-point rounding. */
+export function formatStroops(stroops: bigint): string {
+  const negative = stroops < 0n;
+  const abs = negative ? -stroops : stroops;
+  const whole = abs / 10_000_000n;
+  const fraction = (abs % 10_000_000n).toString().padStart(7, "0").replace(/0+$/, "");
+  return `${negative ? "-" : ""}${whole.toString()}${fraction ? `.${fraction}` : ".0"}`;
+}
+
+export function saleFromContract(data: SaleContractData): Sale {
+  return {
+    // A sale is keyed on-chain by (campaign, affiliate); the campaign id is
+    // the stable row identity for this affiliate's list.
+    id: data.campaignId,
+    campaignId: data.campaignId,
+    affiliate: data.affiliate ?? "",
+    saleAmount: formatStroops(data.amountStroops ?? 0n),
+    commissionAmount: formatStroops(data.commissionStroops ?? 0n),
+    timestamp: data.timestamp ?? 0,
+    clearingPeriod:
+      data.unlockTimestamp !== undefined
+        ? Math.max(0, data.unlockTimestamp - (data.timestamp ?? 0))
+        : (data.clearingPeriodSecs ?? DEFAULT_CLEARING_PERIOD),
+    ...(data.unlockTimestamp !== undefined ? { unlockTimestamp: data.unlockTimestamp } : {}),
+    claimed: data.claimed,
+    approvedByAuditor: data.approvedByAuditor,
+    status: data.claimed ? "claimed" : undefined,
+  };
+}
+
+/** Extracts (campaignId, affiliate) from a ('sale', ...) event payload/topics. */
+export function parseSaleEventRef(event: SorobanStreamEvent): {
+  campaignId?: number;
+  affiliate?: string;
+} {
+  const out: { campaignId?: number; affiliate?: string } = {};
+  const visit = (value: unknown, depth: number) => {
+    if (depth > 2 || value === null || value === undefined) return;
+    if (
+      typeof value === "number" &&
+      Number.isInteger(value) &&
+      value > 0 &&
+      out.campaignId === undefined
+    ) {
+      out.campaignId = value;
+    } else if (typeof value === "string") {
+      if (/^[GC][A-Z2-7]{55}$/.test(value) && out.affiliate === undefined) out.affiliate = value;
+      else if (/^\d+$/.test(value) && out.campaignId === undefined) out.campaignId = Number(value);
+    } else if (Array.isArray(value)) {
+      value.forEach((v) => visit(v, depth + 1));
+    } else if (typeof value === "object") {
+      const rec = value as Record<string, unknown>;
+      visit(rec.campaign_id ?? rec.campaignId ?? rec.campaign, depth + 1);
+      visit(rec.affiliate ?? rec.affiliate_address, depth + 1);
+    }
+  };
+  visit(event.value, 0);
+  // Topics beyond ('sale', 'logged'|'audited') may carry campaign/affiliate.
+  (event.topic ?? []).slice(2).forEach((t) => visit(t, 0));
+  return out;
+}
+
+const CAMPAIGN_DISCOVERY_BATCH = 10;
+const CAMPAIGN_DISCOVERY_CAP = 200;
+
 export const SalesList: React.FC<SalesListProps> = ({
   sales: initialSales,
   allowDemoFallback = false,
+  campaignIds,
+  userAddress: userAddressProp,
 }) => {
+  const web3 = useSafeWeb3();
+  const userAddress = userAddressProp ?? web3?.userAddress ?? null;
+  // Live mode (#709): no static rows supplied and demo fallback not opted in.
+  const isLive = initialSales === undefined && !allowDemoFallback;
+  let eventsActions: ReturnType<typeof useSorobanEventsActions> | undefined;
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    eventsActions = useSorobanEventsActions();
+  } catch {
+    // Rendered outside SorobanEventsProvider (tests/embeds): no live events.
+    eventsActions = undefined;
+  }
   const notifContext = useContext(NotificationContext);
   const [decryptedData, setDecryptedData] = useState<object | null>(null);
   const [decryptError, setDecryptError] = useState<string | null>(null);
@@ -216,25 +313,30 @@ export const SalesList: React.FC<SalesListProps> = ({
   const [decryptingId, setDecryptingId] = useState<number | null>(null);
   const [currentTime, setCurrentTime] = useState<number>(() => Math.floor(Date.now() / 1000));
 
-  // Initialize sales list and sync with persisted dispute dockets
-  const [salesList, setSalesList] = useState<Sale[]>(() => {
-    const base = initialSales ?? (allowDemoFallback ? createInitialMockSales() : []);
+  const applyDisputes = useCallback((base: Sale[]): Sale[] => {
     const storedDisputes = getAllDisputeRecords();
     if (storedDisputes.length === 0) return base;
-
     return base.map((sale) => {
       const match = storedDisputes.find((d) => d.saleId === sale.id);
-      if (match) {
-        return {
-          ...sale,
-          status: "under_review",
-          disputeDocketId: match.docketId,
-          disputeSubmittedAt: match.submittedAt,
-        };
-      }
-      return sale;
+      return match
+        ? {
+            ...sale,
+            status: "under_review" as const,
+            disputeDocketId: match.docketId,
+            disputeSubmittedAt: match.submittedAt,
+          }
+        : sale;
     });
-  });
+  }, []);
+
+  // Initialize sales list and sync with persisted dispute dockets. Live mode
+  // starts empty and fills from get_sale below — never from mock rows (#709).
+  const [salesList, setSalesList] = useState<Sale[]>(() =>
+    applyDisputes(initialSales ?? (allowDemoFallback ? createInitialMockSales() : [])),
+  );
+  const [isLoadingLive, setIsLoadingLive] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [liveWarning, setLiveWarning] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<SaleStatusFilter>("all");
@@ -249,6 +351,131 @@ export const SalesList: React.FC<SalesListProps> = ({
     }, 1000);
     return () => clearInterval(timer);
   }, []);
+
+  const campaignIdsKey = campaignIds?.join(",") ?? "";
+  const loadLiveSales = useCallback(async () => {
+    if (!isLive || !userAddress) return;
+    setIsLoadingLive(true);
+    setLiveError(null);
+    setLiveWarning(null);
+    try {
+      // Campaign enumeration: the contract exposes no count/list getter and
+      // the backend/indexer campaign lists are seeded demo data, so probe
+      // get_campaign sequentially (ids are assigned in creation order) in
+      // batches until a whole batch misses, capped for safety. Explicit
+      // campaignIds skip discovery. Only active campaigns are queried.
+      let campaigns: { id: number; clearingPeriodSecs?: number }[];
+      if (campaignIdsKey) {
+        const ids = campaignIdsKey
+          .split(",")
+          .map(Number)
+          .filter((n) => n > 0);
+        const settled = await Promise.allSettled(ids.map((id) => getCampaignContractQuery(id)));
+        campaigns = ids.map((id, i) => ({
+          id,
+          clearingPeriodSecs:
+            settled[i].status === "fulfilled" ? settled[i].value?.clearing_period : undefined,
+        }));
+      } else {
+        campaigns = [];
+        for (let start = 1; start <= CAMPAIGN_DISCOVERY_CAP; start += CAMPAIGN_DISCOVERY_BATCH) {
+          const batch = Array.from({ length: CAMPAIGN_DISCOVERY_BATCH }, (_, i) => start + i);
+          const settled = await Promise.allSettled(batch.map((id) => getCampaignContractQuery(id)));
+          const found = settled.flatMap((r) =>
+            r.status === "fulfilled" && r.value?.active
+              ? [{ id: r.value.id, clearingPeriodSecs: r.value.clearing_period }]
+              : [],
+          );
+          const anyExists = settled.some((r) => r.status === "fulfilled" && r.value);
+          const allFailed = settled.every((r) => r.status === "rejected");
+          if (allFailed) {
+            const first = settled[0] as PromiseRejectedResult;
+            throw first.reason instanceof Error ? first.reason : new Error("Campaign query failed");
+          }
+          campaigns.push(...found);
+          if (!anyExists) break;
+        }
+      }
+
+      const settled = await Promise.allSettled(
+        campaigns.map((c) => getSaleContractQuery(c.id, userAddress, c.clearingPeriodSecs)),
+      );
+      const rows = settled.flatMap((r) =>
+        r.status === "fulfilled" &&
+        r.value &&
+        r.value.amountStroops !== undefined &&
+        r.value.commissionStroops !== undefined &&
+        r.value.timestamp !== undefined
+          ? [saleFromContract(r.value)]
+          : [],
+      );
+      const failures = settled.filter((r) => r.status === "rejected");
+      if (failures.length > 0 && rows.length === 0 && campaigns.length > 0) {
+        const first = failures[0] as PromiseRejectedResult;
+        throw first.reason instanceof Error ? first.reason : new Error("Sale query failed");
+      }
+      if (failures.length > 0) {
+        setLiveWarning(
+          `${failures.length} campaign sale quer${failures.length === 1 ? "y" : "ies"} failed; showing the sales that loaded.`,
+        );
+      }
+      rows.sort((a, b) => b.timestamp - a.timestamp);
+      setSalesList(applyDisputes(rows));
+    } catch (error) {
+      // Live users see an error state with retry — never mock rows (#709).
+      setSalesList([]);
+      setLiveError(error instanceof Error ? error.message : "Failed to load on-chain sales.");
+    } finally {
+      setIsLoadingLive(false);
+    }
+  }, [isLive, userAddress, campaignIdsKey, applyDisputes]);
+
+  useEffect(() => {
+    void loadLiveSales();
+  }, [loadLiveSales]);
+
+  // Live ('sale','logged') / ('sale','audited') events (#709): an audit event
+  // flips the badge in place; a logged sale (or an audit for a row we do not
+  // have yet) reloads from get_sale so amounts stay chain-sourced.
+  const salesListRef = useRef(salesList);
+  const loadLiveSalesRef = useRef(loadLiveSales);
+  useEffect(() => {
+    salesListRef.current = salesList;
+    loadLiveSalesRef.current = loadLiveSales;
+  }, [salesList, loadLiveSales]);
+  const subscribeToTopic = eventsActions?.subscribeToTopic;
+  useEffect(() => {
+    if (!isLive || !subscribeToTopic) return;
+    const onAudited = (event: SorobanStreamEvent) => {
+      const ref = parseSaleEventRef(event);
+      if (ref.affiliate && userAddress && ref.affiliate !== userAddress) return;
+      const hasRow =
+        ref.campaignId === undefined ||
+        salesListRef.current.some((sale) => sale.campaignId === ref.campaignId);
+      if (!hasRow) {
+        void loadLiveSalesRef.current();
+        return;
+      }
+      setSalesList((prev) =>
+        prev.map((sale) =>
+          ref.campaignId === undefined || sale.campaignId === ref.campaignId
+            ? { ...sale, approvedByAuditor: true }
+            : sale,
+        ),
+      );
+    };
+    const onLogged = (event: SorobanStreamEvent) => {
+      const ref = parseSaleEventRef(event);
+      if (ref.affiliate && userAddress && ref.affiliate !== userAddress) return;
+      void loadLiveSalesRef.current();
+    };
+    const unsubAudited = subscribeToTopic("sale_audited", onAudited);
+    const unsubLogged = subscribeToTopic("sale_logged", onLogged);
+    return () => {
+      unsubAudited();
+      unsubLogged();
+    };
+  }, [isLive, subscribeToTopic, userAddress]);
 
   const handleOpenDispute = (sale: Sale) => {
     setSelectedDisputeSale(sale);
@@ -573,7 +800,58 @@ export const SalesList: React.FC<SalesListProps> = ({
               </div>
             </div>
 
-            {filteredSales.length === 0 ? (
+            {isLive && liveWarning && (
+              <div
+                data-testid="sales-live-warning"
+                className="mb-4 p-3 rounded-xl border border-amber-200 dark:border-amber-800/50 bg-amber-50 dark:bg-amber-950/30 text-xs font-medium text-amber-700 dark:text-amber-300"
+              >
+                {liveWarning}
+              </div>
+            )}
+
+            {isLive && !userAddress ? (
+              <div
+                data-testid="sales-connect-wallet"
+                className="text-center py-12 px-4 border border-dashed border-slate-200 dark:border-zinc-800 rounded-2xl"
+              >
+                <FileText className="w-8 h-8 text-zinc-400 mx-auto mb-2" />
+                <h4 className="text-sm font-bold text-zinc-900 dark:text-white">
+                  Connect your wallet
+                </h4>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                  Connect your wallet to load your on-chain sales.
+                </p>
+              </div>
+            ) : isLive && isLoadingLive && salesList.length === 0 ? (
+              <div
+                data-testid="sales-loading"
+                className="text-center py-12 px-4 border border-dashed border-slate-200 dark:border-zinc-800 rounded-2xl"
+              >
+                <Clock className="w-8 h-8 text-zinc-400 mx-auto mb-2 animate-pulse" />
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  Loading your on-chain sales…
+                </p>
+              </div>
+            ) : isLive && liveError ? (
+              <div
+                data-testid="sales-error"
+                className="text-center py-12 px-4 border border-dashed border-red-200 dark:border-red-800/50 rounded-2xl"
+              >
+                <AlertTriangle className="w-8 h-8 text-red-400 mx-auto mb-2" />
+                <h4 className="text-sm font-bold text-zinc-900 dark:text-white">
+                  Could not load on-chain sales
+                </h4>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">{liveError}</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void loadLiveSales()}
+                  className="mt-4 text-xs font-semibold rounded-xl"
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : filteredSales.length === 0 ? (
               <div
                 data-testid="sales-empty-state"
                 className="text-center py-12 px-4 border border-dashed border-slate-200 dark:border-zinc-800 rounded-2xl"
@@ -581,7 +859,9 @@ export const SalesList: React.FC<SalesListProps> = ({
                 <FileText className="w-8 h-8 text-zinc-400 mx-auto mb-2" />
                 <h4 className="text-sm font-bold text-zinc-900 dark:text-white">No sales found</h4>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                  No sales match your current search and filter criteria.
+                  {isLive && !searchQuery && statusFilter === "all"
+                    ? "No on-chain sales found for this wallet yet."
+                    : "No sales match your current search and filter criteria."}
                 </p>
                 {(searchQuery || statusFilter !== "all") && (
                   <Button
@@ -721,7 +1001,7 @@ export const SalesList: React.FC<SalesListProps> = ({
                                   <div className="bg-indigo-600 h-full rounded-full w-full" />
                                 </div>
                                 <div className="text-[10px] text-indigo-500/80 dark:text-indigo-400/80 font-mono">
-                                  Clearing period completed
+                                  Unlocked: {clearing.unlockUtc}
                                 </div>
                               </div>
                             ) : (
@@ -769,28 +1049,47 @@ export const SalesList: React.FC<SalesListProps> = ({
                                 )}
                               </div>
                             ) : (
-                              <span
-                                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                                  sale.claimed
-                                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400"
+                              <div className="flex flex-col gap-1 items-start">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                                    sale.claimed
+                                      ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400"
+                                      : clearing.isUnlocked
+                                        ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-400"
+                                        : "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400"
+                                  }`}
+                                >
+                                  {sale.claimed ? (
+                                    <CheckCircle2 className="w-3 h-3" />
+                                  ) : clearing.isUnlocked ? (
+                                    <CheckCircle2 className="w-3 h-3" />
+                                  ) : (
+                                    <Clock className="w-3 h-3" />
+                                  )}
+                                  {sale.claimed
+                                    ? "Claimed"
                                     : clearing.isUnlocked
-                                      ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-400"
-                                      : "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400"
-                                }`}
-                              >
-                                {sale.claimed ? (
-                                  <CheckCircle2 className="w-3 h-3" />
-                                ) : clearing.isUnlocked ? (
-                                  <CheckCircle2 className="w-3 h-3" />
-                                ) : (
-                                  <Clock className="w-3 h-3" />
+                                      ? "Unlocked"
+                                      : "In Clearing"}
+                                </span>
+                                {sale.approvedByAuditor !== undefined && (
+                                  <span
+                                    data-testid={`audit-badge-${sale.id}`}
+                                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                                      sale.approvedByAuditor
+                                        ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400"
+                                        : "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400"
+                                    }`}
+                                  >
+                                    {sale.approvedByAuditor ? (
+                                      <CheckCircle2 className="w-3 h-3" />
+                                    ) : (
+                                      <Clock className="w-3 h-3" />
+                                    )}
+                                    {sale.approvedByAuditor ? "Approved" : "Pending Audit"}
+                                  </span>
                                 )}
-                                {sale.claimed
-                                  ? "Claimed"
-                                  : clearing.isUnlocked
-                                    ? "Unlocked"
-                                    : "In Clearing"}
-                              </span>
+                              </div>
                             )}
                           </TableCell>
                           <TableCell className="py-4 font-mono text-xs">

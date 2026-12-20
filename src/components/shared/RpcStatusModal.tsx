@@ -28,6 +28,7 @@ export const RpcStatusModal: React.FC = () => {
     simulateRpcFailover,
     checkRpcHealth,
     addCustomRpcEndpoint,
+    backendStatus = "unconfigured",
   } = useWeb3();
 
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -43,6 +44,29 @@ export const RpcStatusModal: React.FC = () => {
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousActiveElement = useRef<HTMLElement | null>(null);
+
+  // Trigger live getHealth probes across all registered RPC nodes when the modal opens
+  useEffect(() => {
+    if (!isRpcModalOpen) return;
+    let cancelled = false;
+    setIsRefreshing(true);
+
+    Promise.resolve(checkRpcHealth())
+      .catch(() => {
+        if (!cancelled) {
+          setNoticeMessage("Failed to ping some RPC endpoints.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsRefreshing(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isRpcModalOpen, checkRpcHealth]);
 
   // Manage accessibility: focus trap, Escape dismissal, and return focus
   useEffect(() => {
@@ -285,6 +309,15 @@ export const RpcStatusModal: React.FC = () => {
               <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
                 Local node fallback logic with automatic silent failover across distributed nodes.
               </p>
+              <p
+                data-testid="backend-status-indicator"
+                className="text-[11px] mt-1 text-zinc-500 dark:text-zinc-400"
+              >
+                Backend API: {backendStatus}
+                {backendStatus === "offline"
+                  ? " — on-chain flows continue in direct RPC mode."
+                  : ""}
+              </p>
             </div>
             <button
               type="button"
@@ -319,11 +352,20 @@ export const RpcStatusModal: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex items-center space-x-2 shrink-0 self-end sm:self-center">
+              <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
                 {getStatusBadge(activeRpcEndpoint?.status)}
-                {activeRpcEndpoint?.latencyMs !== null && (
-                  <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 px-2 py-0.5 bg-emerald-50 dark:bg-emerald-950/50 rounded-lg border border-emerald-500/20">
-                    {activeRpcEndpoint.latencyMs}ms
+                {activeRpcEndpoint?.latencyMs !== null &&
+                  activeRpcEndpoint?.latencyMs !== undefined && (
+                    <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 px-2 py-0.5 bg-emerald-50 dark:bg-emerald-950/50 rounded-lg border border-emerald-500/20">
+                      {activeRpcEndpoint.latencyMs}ms
+                    </span>
+                  )}
+                {typeof activeRpcEndpoint?.latestLedger === "number" && (
+                  <span
+                    data-testid="active-rpc-latest-ledger"
+                    className="text-xs font-mono font-semibold text-indigo-700 dark:text-indigo-300 px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/50 rounded-lg border border-indigo-500/20"
+                  >
+                    Ledger #{activeRpcEndpoint.latestLedger.toLocaleString()}
                   </span>
                 )}
               </div>
@@ -495,11 +537,20 @@ export const RpcStatusModal: React.FC = () => {
                         {ep.latencyMs}ms
                       </span>
                     )}
+                    {typeof ep.latestLedger === "number" && (
+                      <span
+                        data-testid={`rpc-ledger-${ep.id}`}
+                        className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800"
+                      >
+                        #{ep.latestLedger.toLocaleString()}
+                      </span>
+                    )}
 
                     {!isActive && (
                       <button
                         type="button"
                         onClick={() => switchRpcEndpoint(ep.id)}
+                        aria-label={`Switch active RPC to ${ep.name}`}
                         className="p-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-zinc-600 dark:text-zinc-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
                         title="Switch active endpoint"
                       >

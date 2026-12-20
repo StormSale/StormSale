@@ -16,6 +16,16 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { useWeb3 } from "../hooks/useWeb3";
 import {
+  grantRoleContractCall,
+  revokeRoleContractCall,
+  getRoleContractQuery,
+  setPausedContractCall,
+  isPausedContractQuery,
+  transferAdminContractCall,
+  isAccountFundedOnHorizon,
+  decodeSorobanContractError,
+} from "../lib/stellar";
+import {
   getEmergencyPauseState,
   setGlobalEmergencyPause,
   setContractPause,
@@ -30,9 +40,36 @@ interface AdminProps {
 }
 
 export const Admin: React.FC<AdminProps> = ({ onBack }) => {
-  const { userAddress, userRole, isConnected, updateUserRole } = useWeb3();
+  const { userAddress, userRole, isConnected, updateUserRole, connectorType, refreshContractPaused } =
+    useWeb3();
   const [pauseState, setPauseState] = useState<ContractPauseState>(getEmergencyPauseState);
   const [auditLogs, setAuditLogs] = useState<EmergencyAuditLog[]>(getEmergencyAuditLogs);
+
+  // Role Management state (#723)
+  const [roleTargetAddress, setRoleTargetAddress] = useState("");
+  const [selectedRole, setSelectedRole] = useState<"Advertiser" | "Auditor" | "Admin" | "Affiliate">(
+    "Advertiser",
+  );
+  const [lookedUpRole, setLookedUpRole] = useState<string | null>(null);
+  const [roleTxHash, setRoleTxHash] = useState<string | null>(null);
+  const [roleError, setRoleError] = useState<string | null>(null);
+  const [isRoleBusy, setIsRoleBusy] = useState(false);
+
+  // Ownership Rotation state (#725)
+  const [newAdminAddress, setNewAdminAddress] = useState("");
+  const [confirmNewAdminAddress, setConfirmNewAdminAddress] = useState("");
+  const [transferTxHash, setTransferTxHash] = useState<string | null>(null);
+  const [transferError, setTransferError] = useState<string | null>(null);
+  const [isTransferBusy, setIsTransferBusy] = useState(false);
+
+  useEffect(() => {
+    if (!connectorType || connectorType === "demo" || connectorType === "mock") return;
+    isPausedContractQuery()
+      .then((paused) => {
+        setGlobalEmergencyPause(paused, "ON_CHAIN_SYNC", "Synced from Soroban is_paused()");
+      })
+      .catch(() => {});
+  }, [connectorType]);
 
   // Security challenge state for master kill-switch
   const [showConfirmModal, setShowConfirmModal] = useState(false);
@@ -127,7 +164,20 @@ export const Admin: React.FC<AdminProps> = ({ onBack }) => {
     setIsProcessing(true);
     try {
       const adminAddr = userAddress || "GAADMIN...ACTIVE";
-      if (confirmTarget === "GLOBAL") {
+      const isLiveWallet =
+        connectorType !== undefined &&
+        connectorType !== "demo" &&
+        connectorType !== "mock" &&
+        connectorType !== "readonly";
+      if (confirmTarget === "GLOBAL" && isLiveWallet && userAddress && connectorType) {
+        await setPausedContractCall(
+          userAddress,
+          confirmAction === "PAUSE",
+          connectorType,
+        );
+        await refreshContractPaused?.();
+        setGlobalEmergencyPause(confirmAction === "PAUSE", adminAddr, reasonInput);
+      } else if (confirmTarget === "GLOBAL") {
         setGlobalEmergencyPause(confirmAction === "PAUSE", adminAddr, reasonInput);
       } else {
         setContractPause(confirmTarget, confirmAction === "PAUSE", adminAddr, reasonInput);
@@ -135,6 +185,122 @@ export const Admin: React.FC<AdminProps> = ({ onBack }) => {
       setShowConfirmModal(false);
     } finally {
       setIsProcessing(false);
+    }
+  };
+
+  const handleLookupRole = async () => {
+    setRoleError(null);
+    setLookedUpRole(null);
+    if (!/^G[A-Z0-9]{55}$/.test(roleTargetAddress.trim())) {
+      setRoleError("Enter a valid Stellar G... address.");
+      return;
+    }
+    setIsRoleBusy(true);
+    try {
+      const role = await getRoleContractQuery(roleTargetAddress.trim());
+      setLookedUpRole(role ?? "None");
+    } catch (err) {
+      setRoleError(decodeSorobanContractError(err));
+    } finally {
+      setIsRoleBusy(false);
+    }
+  };
+
+  const handleGrantRole = async () => {
+    setRoleError(null);
+    setRoleTxHash(null);
+    if (!userAddress) {
+      setRoleError("Connect an Admin wallet first.");
+      return;
+    }
+    if (!/^G[A-Z0-9]{55}$/.test(roleTargetAddress.trim())) {
+      setRoleError("Enter a valid Stellar G... address.");
+      return;
+    }
+    setIsRoleBusy(true);
+    try {
+      const res = await grantRoleContractCall(
+        userAddress,
+        roleTargetAddress.trim(),
+        selectedRole,
+        connectorType || "passkey",
+      );
+      setRoleTxHash(res.txHash);
+      const updated = await getRoleContractQuery(roleTargetAddress.trim());
+      setLookedUpRole(updated ?? selectedRole);
+    } catch (err) {
+      setRoleError(decodeSorobanContractError(err));
+    } finally {
+      setIsRoleBusy(false);
+    }
+  };
+
+  const handleRevokeRole = async () => {
+    setRoleError(null);
+    setRoleTxHash(null);
+    if (!userAddress) {
+      setRoleError("Connect an Admin wallet first.");
+      return;
+    }
+    if (!/^G[A-Z0-9]{55}$/.test(roleTargetAddress.trim())) {
+      setRoleError("Enter a valid Stellar G... address.");
+      return;
+    }
+    setIsRoleBusy(true);
+    try {
+      const res = await revokeRoleContractCall(
+        userAddress,
+        roleTargetAddress.trim(),
+        connectorType || "passkey",
+      );
+      setRoleTxHash(res.txHash);
+      const updated = await getRoleContractQuery(roleTargetAddress.trim());
+      setLookedUpRole(updated ?? "None");
+    } catch (err) {
+      setRoleError(decodeSorobanContractError(err));
+    } finally {
+      setIsRoleBusy(false);
+    }
+  };
+
+  const handleTransferAdmin = async () => {
+    setTransferError(null);
+    setTransferTxHash(null);
+    if (!userAddress) {
+      setTransferError("Connect an Admin wallet first.");
+      return;
+    }
+    const next = newAdminAddress.trim();
+    const confirm = confirmNewAdminAddress.trim();
+    if (!/^G[A-Z0-9]{55}$/.test(next)) {
+      setTransferError("Enter a valid Stellar G... address for the new admin.");
+      return;
+    }
+    if (next !== confirm) {
+      setTransferError("Confirmation address does not match.");
+      return;
+    }
+    setIsTransferBusy(true);
+    try {
+      const funded = await isAccountFundedOnHorizon(next);
+      if (!funded) {
+        setTransferError("New admin address is not funded on Horizon.");
+        return;
+      }
+      const res = await transferAdminContractCall(
+        userAddress,
+        next,
+        connectorType || "passkey",
+      );
+      setTransferTxHash(res.txHash);
+      await Promise.all([
+        getRoleContractQuery(userAddress).catch(() => null),
+        getRoleContractQuery(next).catch(() => null),
+      ]);
+    } catch (err) {
+      setTransferError(decodeSorobanContractError(err));
+    } finally {
+      setIsTransferBusy(false);
     }
   };
 
@@ -524,6 +690,126 @@ export const Admin: React.FC<AdminProps> = ({ onBack }) => {
           </div>
         </div>
       )}
+
+      {/* Role Management Panel (#723) */}
+      <Card className="border-slate-800 bg-slate-900/60 mt-6">
+        <CardHeader>
+          <CardTitle className="text-base text-white">On-Chain Role Management</CardTitle>
+          <CardDescription className="text-slate-400">
+            Grant or revoke Advertiser, Auditor, Admin, or Affiliate roles via Soroban.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <input
+              type="text"
+              value={roleTargetAddress}
+              onChange={(e) => setRoleTargetAddress(e.target.value)}
+              placeholder="G... target address"
+              aria-label="Target Stellar Address"
+              className="px-3 py-2 rounded-md bg-slate-950 border border-slate-700 text-sm text-white font-mono"
+            />
+            <select
+              value={selectedRole}
+              onChange={(e) => setSelectedRole(e.target.value as any)}
+              aria-label="Role"
+              className="px-3 py-2 rounded-md bg-slate-950 border border-slate-700 text-sm text-white"
+            >
+              <option value="Advertiser">Advertiser</option>
+              <option value="Auditor">Auditor</option>
+              <option value="Admin">Admin</option>
+              <option value="Affiliate">Affiliate</option>
+            </select>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" disabled={isRoleBusy} onClick={handleLookupRole}>
+                Lookup Role
+              </Button>
+              <Button size="sm" disabled={isRoleBusy} onClick={handleGrantRole}>
+                Grant Role
+              </Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={isRoleBusy}
+                onClick={handleRevokeRole}
+              >
+                Revoke Role
+              </Button>
+            </div>
+          </div>
+          {lookedUpRole !== null && (
+            <p className="text-xs text-slate-300 font-mono">
+              Current on-chain role: <span className="font-bold text-indigo-400">{lookedUpRole}</span>
+            </p>
+          )}
+          {roleTxHash && (
+            <p className="text-xs text-emerald-400 font-mono">
+              Tx submitted:{" "}
+              <a
+                href={`https://stellar.expert/explorer/testnet/tx/${roleTxHash}`}
+                target="_blank"
+                rel="noreferrer"
+                className="underline"
+              >
+                {roleTxHash}
+              </a>
+            </p>
+          )}
+          {roleError && <p className="text-xs text-rose-400">{roleError}</p>}
+        </CardContent>
+      </Card>
+
+      {/* Admin Ownership Rotation (#725) */}
+      <Card className="border-slate-800 bg-slate-900/60 mt-6">
+        <CardHeader>
+          <CardTitle className="text-base text-white">Admin Ownership Rotation</CardTitle>
+          <CardDescription className="text-slate-400">
+            Transfer contract Admin ownership to a funded multisig or hardware wallet.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <input
+              type="text"
+              value={newAdminAddress}
+              onChange={(e) => setNewAdminAddress(e.target.value)}
+              placeholder="New Admin G... address"
+              aria-label="New Admin Address"
+              className="px-3 py-2 rounded-md bg-slate-950 border border-slate-700 text-sm text-white font-mono"
+            />
+            <input
+              type="text"
+              value={confirmNewAdminAddress}
+              onChange={(e) => setConfirmNewAdminAddress(e.target.value)}
+              placeholder="Confirm New Admin G... address"
+              aria-label="Confirm New Admin Address"
+              className="px-3 py-2 rounded-md bg-slate-950 border border-slate-700 text-sm text-white font-mono"
+            />
+          </div>
+          <Button
+            size="sm"
+            variant="destructive"
+            disabled={isTransferBusy}
+            onClick={handleTransferAdmin}
+          >
+            {isTransferBusy ? "Transferring..." : "Transfer Admin Ownership"}
+          </Button>
+          {transferTxHash && (
+            <p className="text-xs text-emerald-400 font-mono">
+              Ownership transferred:{" "}
+              <a
+                href={`https://stellar.expert/explorer/testnet/tx/${transferTxHash}`}
+                target="_blank"
+                rel="noreferrer"
+                className="underline"
+              >
+                {transferTxHash}
+              </a>
+            </p>
+          )}
+          {transferError && <p className="text-xs text-rose-400">{transferError}</p>}
+        </CardContent>
+      </Card>
     </div>
   );
 };

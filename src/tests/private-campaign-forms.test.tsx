@@ -17,6 +17,8 @@ const web3 = vi.hoisted(() => ({
   refreshTokenAllowance: vi.fn(),
   approveTokenAllowance: vi.fn(),
   getCampaignContract: vi.fn(),
+  logSaleOnChain: vi.fn(),
+  connectorType: "freighter",
   tokenAllowance: 0,
   // Native balance must clear the 100 XLM budget plus the minimum reserve for
   // the reserve-aware submit guard to allow the campaign.
@@ -110,8 +112,33 @@ vi.mock("../lib/stellar", () => ({
     reserveXlm: 1,
     spendableXlm: 499,
   })),
+  // LogSaleForm live campaign selector + accumulated preview (#708). The
+  // advertiser's live campaign is #7 at 10% with ample escrow; no prior
+  // accumulated sale exists for the affiliate.
+  listCampaignsForAdvertiser: vi.fn(async () => [
+    {
+      id: 7,
+      advertiser: "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
+      commission_rate: 1000,
+      commissionRatePercent: 10,
+      clearing_period: 604800,
+      remaining_budget: 50_000_000_000n,
+      remainingBudgetStroops: 50_000_000_000n,
+      active: true,
+      raw: {},
+      role: "advertiser",
+    },
+  ]),
+  getSaleContractQuery: vi.fn(async () => null),
+  calculateSaleCommissionStroops: (amount: bigint, bps: number) =>
+    amount <= 0n || bps <= 0 ? 0n : (amount * BigInt(Math.floor(bps))) / 10_000n,
+  existingUnpaidCommissionStroops: (
+    sale: { claimed: boolean; commissionStroops?: bigint } | null,
+  ) => (!sale || sale.claimed ? 0n : (sale.commissionStroops ?? null)),
+  formatStroopsAsXlm: (stroops: bigint) => `${Number(stroops) / 10_000_000} XLM`,
 }));
 vi.mock("../lib/crypto", () => crypto);
+vi.mock("../utils/api", () => ({ API_URL: "/api", fetchCampaign: vi.fn(async () => null) }));
 vi.mock("../lib/webhookEngine", () => webhooks);
 
 import { CreateCampaignForm } from "../components/advertiser/CreateCampaignForm";
@@ -137,6 +164,7 @@ beforeEach(() => {
     isConnected: true,
     isMultiSigAccount: false,
     tokenAllowance: 0,
+    connectorType: "freighter",
   });
   web3.refreshTokenAllowance.mockReset().mockResolvedValue(0);
   web3.approveTokenAllowance.mockReset().mockResolvedValue({ txHash: "approvetx123456" });
@@ -145,6 +173,7 @@ beforeEach(() => {
     .mockResolvedValue({ campaignId: 7, txHash: "createtx1234567890" });
   web3.openMultiSigModal.mockReset();
   web3.getCampaignContract.mockReset();
+  web3.logSaleOnChain.mockReset();
   webhooks.triggerConversionPostback.mockReset().mockResolvedValue([]);
 });
 afterEach(() => {
@@ -197,6 +226,8 @@ describe("CreateCampaignForm", () => {
   });
 
   it("approves, creates, and records a private campaign against its advertiser", async () => {
+    Object.assign(web3, { connectorType: undefined });
+    try {
     render(<CreateCampaignForm />);
     fillCampaign();
     const toggle = screen.getByRole("switch");
@@ -217,6 +248,9 @@ describe("CreateCampaignForm", () => {
     expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByTestId("campaign-receipt")).toBeNull();
+    } finally {
+      Object.assign(web3, { connectorType: "freighter" });
+    }
   });
 
   it("publishes the private setting to the backend for a live wallet (#716)", async () => {
@@ -356,10 +390,10 @@ describe("CreateCampaignForm", () => {
 
 /* ─────────────────────────────── Log Sale ─────────────────────────────── */
 
-function fillSale(campaign: string, customer = "") {
-  fireEvent.change(screen.getByPlaceholderText(/Campaign ID \(e\.g\. 1\)/), {
-    target: { value: campaign },
-  });
+async function fillSale(campaign: string, customer = "") {
+  const select = screen.getByTestId("select-campaign") as HTMLSelectElement;
+  await waitFor(() => expect(select.options.length).toBeGreaterThan(0));
+  fireEvent.change(select, { target: { value: campaign } });
   fireEvent.change(screen.getByPlaceholderText(/GAFFILIATE/), { target: { value: AFFILIATE } });
   fireEvent.change(screen.getByPlaceholderText("e.g., 100.50"), { target: { value: "25" } });
   if (customer) {
@@ -370,10 +404,12 @@ function fillSale(campaign: string, customer = "") {
 const submitSale = () =>
   fireEvent.submit(screen.getByPlaceholderText(/GAFFILIATE/).closest("form")!);
 
-function contract(wait: () => Promise<unknown> = async () => ({ txHash: "saletx" })) {
-  const logEncryptedSale = vi.fn(async () => ({ wait }));
-  web3.getCampaignContract.mockReturnValue({ logEncryptedSale });
-  return logEncryptedSale;
+function contract(
+  result: () => Promise<unknown> = async () => ({ success: true, txHash: "saletx" }),
+) {
+  const logSaleOnChain = vi.fn(result);
+  web3.logSaleOnChain.mockImplementation(logSaleOnChain);
+  return logSaleOnChain;
 }
 
 describe("LogSaleForm", () => {
@@ -381,14 +417,14 @@ describe("LogSaleForm", () => {
     render(<LogSaleForm />);
     submitSale();
     await screen.findAllByText(/./);
-    expect(web3.getCampaignContract).not.toHaveBeenCalled();
+    expect(web3.logSaleOnChain).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
   });
 
   it("asks for a wallet first", async () => {
     Object.assign(web3, { userAddress: null });
     render(<LogSaleForm />);
-    fillSale("7");
+    await fillSale("7");
     submitSale();
     await waitFor(() => expect(titles()).toContain("Wallet Not Connected"));
   });
@@ -403,7 +439,7 @@ describe("LogSaleForm", () => {
     reviewApplication(app.id, ADVERTISER, "rejected");
     const logSale = contract();
     render(<LogSaleForm />);
-    fillSale("7");
+    await fillSale("7");
     submitSale();
     await waitFor(() => expect(titles()).toContain("Affiliate Not Approved"));
     expect(logSale).not.toHaveBeenCalled();
@@ -421,12 +457,11 @@ describe("LogSaleForm", () => {
     webhooks.triggerConversionPostback.mockResolvedValue([{}]);
     const logSale = contract();
     render(<LogSaleForm />);
-    fillSale("7", "jane@example.com");
+    await fillSale("7", "jane@example.com");
     submitSale();
 
     await waitFor(() => expect(titles()).toContain("Sale Logged Successfully!"));
-    expect(web3.getCampaignContract).toHaveBeenCalledWith("7");
-    expect(logSale).toHaveBeenCalledWith(AFFILIATE, "25", "cipher", "wrapped", "wrapped", 10);
+    expect(logSale).toHaveBeenCalledWith(7, AFFILIATE, 25, undefined, 10);
     expect(titles()).toContain("Webhooks Dispatched");
     expect(webhooks.dispatchWebhookEvent).toHaveBeenCalledWith(
       "conversion.created",
@@ -439,7 +474,7 @@ describe("LogSaleForm", () => {
     webhooks.triggerConversionPostback.mockRejectedValue(new Error("endpoint down"));
     contract();
     render(<LogSaleForm />);
-    fillSale("7");
+    await fillSale("7");
     submitSale();
     await waitFor(() => expect(titles()).toContain("Sale Logged Successfully!"));
     expect(titles()).toContain("Postback Notice");
@@ -451,7 +486,7 @@ describe("LogSaleForm", () => {
       throw new Error("tx failed");
     });
     render(<LogSaleForm />);
-    fillSale("7");
+    await fillSale("7");
     await act(async () => {
       submitSale();
     });

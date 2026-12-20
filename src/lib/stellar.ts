@@ -30,7 +30,17 @@ import { isAffiliatePaused } from "./fraudRiskEngine";
 import type { TwoTierCommissionSplit } from "../types/referral";
 
 export type WalletType =
-  "freighter" | "albedo" | "xbull" | "ledger" | "passkey" | "mock" | "readonly";
+  | "freighter"
+  | "albedo"
+  | "xbull"
+  | "ledger"
+  | "passkey"
+  | "mock"
+  | "readonly"
+  | "demo"
+  | "passphrase"
+  | "walletconnect";
+export type AuthMode = WalletType;
 
 export interface StellarAccountInfo {
   address: string;
@@ -238,8 +248,11 @@ export async function signWalletTransaction(
   } else if (walletType === "passkey") {
     const { signXdrWithPasskey } = await import("./passkeySigner");
     return await signXdrWithPasskey(preparedXdr, STELLAR_CONFIG.networkPassphrase);
+  } else if (walletType === "passphrase") {
+    const { signXdrWithPassphrase } = await import("./passphraseVault");
+    return await signXdrWithPassphrase(preparedXdr, STELLAR_CONFIG.networkPassphrase);
   } else {
-    // Mock / Read-only fallback
+    // Demo / mock / read-only sandbox fallback
     return preparedXdr;
   }
 }
@@ -344,7 +357,7 @@ export const stellarOperations = {
     callerAddress: string,
     methodName: string,
     scValArgs: xdr.ScVal[],
-    walletType: WalletType = "freighter",
+    walletType: WalletType = "passkey",
     contractIdOverride?: string,
   ): Promise<SorobanInvokeResult> =>
     invokeSorobanMethod(callerAddress, methodName, scValArgs, walletType, contractIdOverride),
@@ -368,12 +381,12 @@ export async function approveTokenAllowance(
   tokenContractAddress: string,
   spenderAddress: string,
   amount: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   decimals: number = 7,
 ): Promise<{ success: boolean; txHash: string }> {
   const amountStroops = parseUnitsToBigInt(amount, decimals);
 
-  if (walletType === "mock" || walletType === "readonly") {
+  if (walletType === "demo" || walletType === "mock") {
     return {
       success: true,
       txHash: "SIM_ALLOWANCE_" + Math.random().toString(36).substring(2, 10).toUpperCase(),
@@ -885,11 +898,11 @@ export async function invokeSorobanMethod(
   callerAddress: string,
   methodName: string,
   scValArgs: xdr.ScVal[],
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   contractIdOverride?: string,
 ): Promise<SorobanInvokeResult> {
-  // If mock wallet is specified (e.g. automated tests or sandbox simulation), return simulated success
-  if (walletType === "mock") {
+  // If demo sandbox is active, return simulated success
+  if (walletType === "demo" || walletType === "mock") {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -940,7 +953,7 @@ export async function invokeSorobanMethod(
     );
   }
 
-  // 6. Sign transaction via the active wallet (Freighter, Albedo, xBull)
+  // 6. Sign transaction via the unified cryptographic signer (Passkey / Passphrase)
   const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType);
   const signedTx = TransactionBuilder.fromXDR(signedXdr, STELLAR_CONFIG.networkPassphrase);
 
@@ -1004,7 +1017,7 @@ export async function createCampaignContractCall(
   commissionRatePercent: number,
   clearingPeriodSecs: number,
   budgetAmount: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   assetCode: SupportedEscrowAssetCode = "XLM",
 ): Promise<{
   success: boolean;
@@ -1016,7 +1029,7 @@ export async function createCampaignContractCall(
   const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
   const budgetStroops = parseUnitsToBigInt(budgetAmount, assetConfig.decimals);
 
-  if (walletType === "mock" || advertiserAddress.startsWith("GASTORMSALE7")) {
+  if ((walletType === "demo" || walletType === "mock") || advertiserAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     const campaignId = Math.floor(Math.random() * 9000) + 1000;
@@ -1132,7 +1145,7 @@ export async function logSaleContractCall(
   campaignId: number,
   affiliateAddress: string,
   saleAmountXlm: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   recruiterAddress?: string,
   commissionRatePercent: number = 10.0,
 ): Promise<{ success: boolean; txHash: string; split?: TwoTierCommissionSplit }> {
@@ -1147,7 +1160,7 @@ export async function logSaleContractCall(
     affiliateAddress,
   );
 
-  if (walletType === "mock" || advertiserAddress.startsWith("GASTORMSALE7")) {
+  if ((walletType === "demo" || walletType === "mock") || advertiserAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1214,7 +1227,7 @@ export function decodeSorobanContractError(error: unknown): string {
 export async function claimPayoutContractCall(
   affiliateAddress: string,
   campaignId: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   assetCode?: SupportedEscrowAssetCode,
 ): Promise<{
   success: boolean;
@@ -1234,7 +1247,7 @@ export async function claimPayoutContractCall(
     : undefined;
 
   // When not explicitly provided by the caller, attempt to query the campaign's settlement asset from contract storage
-  if (!resolvedAssetCode && !affiliateAddress.startsWith("GASTORMSALE7") && walletType !== "mock") {
+  if (!resolvedAssetCode && !affiliateAddress.startsWith("GASTORMSALE7") && walletType !== "demo" && walletType !== "mock") {
     try {
       const campaign = await getCampaignContractQuery(campaignId);
       if (campaign && campaign.asset) {
@@ -1251,7 +1264,7 @@ export async function claimPayoutContractCall(
     }
   }
 
-  if (walletType === "mock" || affiliateAddress.startsWith("GASTORMSALE7")) {
+  if ((walletType === "demo" || walletType === "mock") || affiliateAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1278,9 +1291,165 @@ export async function claimPayoutContractCall(
 }
 
 /**
- * Reads campaign metadata directly from Soroban contract storage.
+ * Normalized view of the escrow contract's `get_campaign` struct (#706).
+ *
+ * The contract stores `commission_rate` in basis points (2_500 = 25%),
+ * `clearing_period` in seconds and the escrow budget in the settlement
+ * asset's smallest unit (stroops for the 7-decimal SAC assets). Snake-case
+ * fields mirror the on-chain names; camel-case aliases are for UI code.
  */
-export async function getCampaignContractQuery(campaignId: number): Promise<any> {
+export interface CampaignContractData {
+  id: number;
+  advertiser?: string;
+  /** Commission rate in basis points, exactly as stored on-chain. */
+  commission_rate: number;
+  commissionRatePercent: number;
+  /** Clearing period in seconds, exactly as stored on-chain. */
+  clearing_period: number;
+  /** Remaining escrow budget in smallest units (stroops). */
+  remaining_budget: bigint;
+  remainingBudgetStroops: bigint;
+  /** Total budget in smallest units when the struct carries one. */
+  budget?: bigint;
+  active: boolean;
+  /** Settlement asset contract address when the struct carries one. */
+  asset?: string;
+  assetCode?: SupportedEscrowAssetCode;
+  /** The untouched struct returned by the contract. */
+  raw: Record<string, unknown>;
+}
+
+function campaignField(raw: Record<string, unknown>, names: readonly string[]): unknown {
+  for (const name of names) {
+    if (raw[name] !== undefined && raw[name] !== null) return raw[name];
+  }
+  return undefined;
+}
+
+/** Coerces a Soroban integer (number | bigint | numeric string) to bigint. */
+function campaignIntegerToBigInt(value: unknown): bigint | null {
+  if (typeof value === "bigint") return value;
+  if (typeof value === "number") {
+    return Number.isFinite(value) && Number.isInteger(value) ? BigInt(value) : null;
+  }
+  if (typeof value === "string" && /^-?\d+$/.test(value.trim())) {
+    try {
+      return BigInt(value.trim());
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function campaignIntegerToNumber(value: unknown): number | null {
+  const asBigInt = campaignIntegerToBigInt(value);
+  if (asBigInt === null || asBigInt > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  return Number(asBigInt);
+}
+
+function campaignAddressToString(value: unknown): string | undefined {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (value && typeof value === "object" && typeof value.toString === "function") {
+    const text = value.toString();
+    if (/^[GC][A-Z2-7]{55}$/.test(text)) return text;
+  }
+  return undefined;
+}
+
+/**
+ * Normalizes a raw `get_campaign` result into {@link CampaignContractData}.
+ * Returns null for anything that is not a recognizable campaign struct, so
+ * callers can show a not-found state instead of inventing display values.
+ */
+export function normalizeCampaignContractData(
+  rawValue: unknown,
+  requestedCampaignId?: number,
+): CampaignContractData | null {
+  if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) return null;
+  const raw = rawValue as Record<string, unknown>;
+
+  const commissionRateBps = campaignIntegerToNumber(
+    campaignField(raw, ["commission_rate", "commissionRate", "commission_rate_bps", "rate_bps"]),
+  );
+  const clearingPeriodSecs = campaignIntegerToNumber(
+    campaignField(raw, ["clearing_period", "clearingPeriod", "clearing_period_seconds"]),
+  );
+  const totalBudget = campaignIntegerToBigInt(campaignField(raw, ["budget", "total_budget"]));
+  const spent = campaignIntegerToBigInt(campaignField(raw, ["spent", "spent_budget"]));
+  const explicitRemaining = campaignIntegerToBigInt(
+    campaignField(raw, ["remaining_budget", "remainingBudget", "remaining", "escrow_balance"]),
+  );
+  // `budget` is the live escrow balance on the deployed contract; only when a
+  // separate `spent` figure exists does remaining need deriving from it.
+  const remainingBudget =
+    explicitRemaining ??
+    (totalBudget !== null && spent !== null
+      ? totalBudget > spent
+        ? totalBudget - spent
+        : 0n
+      : totalBudget);
+
+  if (
+    commissionRateBps === null ||
+    commissionRateBps < 0 ||
+    commissionRateBps > 10_000 ||
+    clearingPeriodSecs === null ||
+    clearingPeriodSecs < 0 ||
+    remainingBudget === null ||
+    remainingBudget < 0n
+  ) {
+    return null;
+  }
+
+  const rawId = campaignIntegerToNumber(campaignField(raw, ["id", "campaign_id", "campaignId"]));
+  const id =
+    rawId !== null && rawId > 0
+      ? rawId
+      : requestedCampaignId !== undefined && requestedCampaignId > 0
+        ? requestedCampaignId
+        : null;
+  if (id === null) return null;
+
+  const activeValue = campaignField(raw, ["active", "is_active", "isActive"]);
+  const asset = campaignAddressToString(
+    campaignField(raw, ["asset", "asset_address", "settlement_asset", "token"]),
+  );
+  const assetCode = asset
+    ? Object.values(SUPPORTED_ESCROW_ASSETS).find(
+        (candidate) => candidate.contractAddress.toLowerCase() === asset.toLowerCase(),
+      )?.code
+    : undefined;
+
+  return {
+    id,
+    advertiser: campaignAddressToString(
+      campaignField(raw, ["advertiser", "advertiser_address", "owner"]),
+    ),
+    commission_rate: commissionRateBps,
+    commissionRatePercent: commissionRateBps / 100,
+    clearing_period: clearingPeriodSecs,
+    remaining_budget: remainingBudget,
+    remainingBudgetStroops: remainingBudget,
+    ...(totalBudget !== null ? { budget: totalBudget } : {}),
+    // Older structs without an `active` flag are treated as live; the
+    // remaining-budget check still gates purchases for them.
+    active: typeof activeValue === "boolean" ? activeValue : true,
+    ...(asset ? { asset } : {}),
+    ...(assetCode ? { assetCode } : {}),
+    raw,
+  };
+}
+
+/**
+ * Reads campaign metadata directly from Soroban contract storage.
+ * Resolves to null when the campaign does not exist (or the simulation
+ * cannot produce a recognizable campaign struct); transport failures reject
+ * so callers can offer a retry instead of a misleading empty state.
+ */
+export async function getCampaignContractQuery(
+  campaignId: number,
+): Promise<CampaignContractData | null> {
   return rpcFallbackManager.executeWithFallback(async (server) => {
     const contract = new Contract(STELLAR_CONFIG.contractId);
     const dummyAccount = new Account(
@@ -1298,10 +1467,313 @@ export async function getCampaignContractQuery(campaignId: number): Promise<any>
 
     const sim = await server.simulateTransaction(tx);
     if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
-      return scValToNative(sim.result.retval);
+      return normalizeCampaignContractData(scValToNative(sim.result.retval), campaignId);
     }
     return null;
   });
+}
+
+/**
+ * A live campaign the connected wallet may log sales for (#708): it is the
+ * campaign's on-chain Advertiser, or its Operator when the campaign struct
+ * carries an operator field.
+ */
+export interface AdvertiserCampaign extends CampaignContractData {
+  role: "advertiser" | "operator";
+  operator?: string;
+}
+
+/** Operator addresses carried by a campaign struct, when it has any. */
+export function campaignOperatorAddresses(campaign: CampaignContractData): string[] {
+  const operators: string[] = [];
+  for (const name of ["operator", "operator_address", "operators", "manager", "managers"]) {
+    const value = campaign.raw[name];
+    const candidates = Array.isArray(value) ? value : [value];
+    for (const candidate of candidates) {
+      const address = campaignAddressToString(candidate);
+      if (address && !operators.includes(address)) operators.push(address);
+    }
+  }
+  return operators;
+}
+
+export interface ListAdvertiserCampaignsOptions {
+  /** Highest campaign id to probe. Campaign ids are sequential u32s. */
+  maxCampaignId?: number;
+  /** Parallel `get_campaign` simulations per batch. */
+  batchSize?: number;
+  /** Stop after this many consecutive ids with no campaign. */
+  missLimit?: number;
+  /** Injectable for tests; defaults to the live simulation query. */
+  queryCampaign?: (campaignId: number) => Promise<CampaignContractData | null>;
+}
+
+/**
+ * Lists the live on-chain campaigns a wallet is Advertiser or Operator of.
+ *
+ * The escrow contract exposes no list/count entrypoint (only
+ * `create_campaign`, `log_sale`, `claim_payout`, `get_campaign`,
+ * `refund_escrow`), and the backend only serves metadata for a single
+ * campaign id (`fetchCampaign`), so enumeration probes sequential campaign
+ * ids with the existing {@link getCampaignContractQuery} simulation and
+ * keeps the campaigns whose struct names this wallet as advertiser (or
+ * operator). Probing stops after `missLimit` consecutive missing ids, so a
+ * campaign created after a long run of never-created ids — or a struct that
+ * carries no advertiser field — cannot be discovered this way; a contract
+ * list entrypoint or an indexer feed is the follow-up that removes the cap.
+ * Transport failures reject instead of returning a partial list dressed up
+ * as complete.
+ */
+export async function listCampaignsForAdvertiser(
+  walletAddress: string,
+  options: ListAdvertiserCampaignsOptions = {},
+): Promise<AdvertiserCampaign[]> {
+  const address = walletAddress?.trim();
+  if (!address) return [];
+  const maxCampaignId = options.maxCampaignId ?? 1000;
+  const batchSize = Math.max(1, options.batchSize ?? 10);
+  const missLimit = Math.max(1, options.missLimit ?? 25);
+  const queryCampaign = options.queryCampaign ?? getCampaignContractQuery;
+  const sameAccount = (candidate?: string) =>
+    candidate !== undefined && candidate.toUpperCase() === address.toUpperCase();
+
+  const matches: AdvertiserCampaign[] = [];
+  let consecutiveMisses = 0;
+  for (let start = 1; start <= maxCampaignId && consecutiveMisses < missLimit; start += batchSize) {
+    const ids = Array.from(
+      { length: Math.min(batchSize, maxCampaignId - start + 1) },
+      (_, index) => start + index,
+    );
+    const campaigns = await Promise.all(ids.map((id) => queryCampaign(id)));
+    for (const campaign of campaigns) {
+      if (!campaign) {
+        consecutiveMisses += 1;
+        continue;
+      }
+      consecutiveMisses = 0;
+      const operators = campaignOperatorAddresses(campaign);
+      if (sameAccount(campaign.advertiser)) {
+        matches.push({
+          ...campaign,
+          role: "advertiser",
+          ...(operators[0] ? { operator: operators[0] } : {}),
+        });
+      } else if (operators.some(sameAccount)) {
+        matches.push({ ...campaign, role: "operator", operator: address });
+      }
+    }
+  }
+  return matches.sort((a, b) => a.id - b.id);
+}
+
+/**
+ * Normalized view of the escrow contract's `get_sale(campaign_id, affiliate)`
+ * record (#708/#709). Sales accumulate per (campaign, affiliate). Amounts
+ * are i128 stroops (7 decimals); `timestamp`/`unlockTimestamp` are Unix
+ * seconds. Fields are optional because struct shapes vary: #708 derives
+ * unpaid commission from amount+rate when no commission figure exists, and
+ * #709 display rows require amount, commission and timestamp (filtered in
+ * SalesList). `approved_by_auditor` gates claiming and flips when the
+ * ('sale', 'audited') event lands.
+ */
+export interface SaleContractData {
+  campaignId: number;
+  affiliate?: string;
+  amountStroops?: bigint;
+  commissionStroops?: bigint;
+  timestamp?: number;
+  unlockTimestamp?: number;
+  clearingPeriodSecs?: number;
+  claimed: boolean;
+  approvedByAuditor: boolean;
+  /** Alias of approvedByAuditor when the struct uses `approved`. */
+  approved?: boolean;
+  raw: Record<string, unknown>;
+}
+
+/**
+ * Normalizes a raw `get_sale` result. Returns null for non-structs
+ * (including a missing sale). `campaignClearingPeriodSecs` derives unlock
+ * time when the struct carries neither unlock timestamp nor clearing period.
+ */
+export function normalizeSaleContractData(
+  rawValue: unknown,
+  requestedCampaignId: number,
+  requestedAffiliate?: string,
+  campaignClearingPeriodSecs?: number,
+): SaleContractData | null {
+  if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) return null;
+  const raw = rawValue as Record<string, unknown>;
+
+  const amountStroops = campaignIntegerToBigInt(
+    campaignField(raw, [
+      "amount",
+      "sale_amount",
+      "saleAmount",
+      "amount_stroops",
+      "total_amount",
+      "accumulated_amount",
+      "total_sales",
+      "volume",
+    ]),
+  );
+  const commissionStroops = campaignIntegerToBigInt(
+    campaignField(raw, [
+      "commission",
+      "commission_amount",
+      "commissionAmount",
+      "commission_stroops",
+      "total_commission",
+      "accumulated_commission",
+      "unpaid_commission",
+      "unpaid_balance",
+      "pending_commission",
+      "commission_earned",
+      "earned",
+      "balance",
+      "payout_amount",
+      "amount_due",
+    ]),
+  );
+  if (
+    (amountStroops !== null && amountStroops < 0n) ||
+    (commissionStroops !== null && commissionStroops < 0n)
+  ) {
+    return null;
+  }
+
+  const timestamp = campaignIntegerToNumber(
+    campaignField(raw, ["timestamp", "logged_at", "created_at", "sale_timestamp"]),
+  );
+  const explicitUnlock = campaignIntegerToNumber(
+    campaignField(raw, ["unlock_time", "unlock_timestamp", "unlockTimestamp", "unlocks_at"]),
+  );
+  const ownClearing = campaignIntegerToNumber(
+    campaignField(raw, ["clearing_period", "clearingPeriod", "clearing_period_seconds"]),
+  );
+  const clearingPeriodSecs =
+    ownClearing !== null && ownClearing >= 0
+      ? ownClearing
+      : campaignClearingPeriodSecs !== undefined && campaignClearingPeriodSecs >= 0
+        ? campaignClearingPeriodSecs
+        : undefined;
+  const unlockTimestamp =
+    explicitUnlock !== null && explicitUnlock > 0
+      ? explicitUnlock
+      : timestamp !== null && timestamp > 0 && clearingPeriodSecs !== undefined
+        ? timestamp + clearingPeriodSecs
+        : undefined;
+
+  const approvedValue = campaignField(raw, [
+    "approved_by_auditor",
+    "approvedByAuditor",
+    "auditor_approved",
+    "approved",
+    "is_approved",
+  ]);
+  const claimedValue = campaignField(raw, ["claimed", "is_claimed", "isClaimed", "paid", "is_paid"]);
+  const rawCampaignId = campaignIntegerToNumber(campaignField(raw, ["campaign_id", "campaignId"]));
+
+  return {
+    campaignId: rawCampaignId !== null && rawCampaignId > 0 ? rawCampaignId : requestedCampaignId,
+    affiliate:
+      campaignAddressToString(campaignField(raw, ["affiliate", "affiliate_address"])) ??
+      requestedAffiliate,
+    ...(amountStroops !== null ? { amountStroops } : {}),
+    ...(commissionStroops !== null ? { commissionStroops } : {}),
+    ...(timestamp !== null && timestamp > 0 ? { timestamp } : {}),
+    ...(unlockTimestamp !== undefined ? { unlockTimestamp } : {}),
+    ...(clearingPeriodSecs !== undefined ? { clearingPeriodSecs } : {}),
+    claimed: claimedValue === true,
+    approvedByAuditor: approvedValue === true,
+    ...(typeof approvedValue === "boolean" ? { approved: approvedValue } : {}),
+    raw,
+  };
+}
+
+/**
+ * Reads the sale record for a (campaign, affiliate) pair with a read-only
+ * `get_sale` simulation, following {@link getCampaignContractQuery}.
+ * Resolves null when no sale exists; transport failures reject so callers
+ * never preview/display against a silently-assumed zero.
+ */
+export async function getSaleContractQuery(
+  campaignId: number,
+  affiliateAddress: string,
+  campaignClearingPeriodSecs?: number,
+): Promise<SaleContractData | null> {
+  return rpcFallbackManager.executeWithFallback(async (server) => {
+    const contract = new Contract(STELLAR_CONFIG.contractId);
+    const dummyAccount = new Account(
+      "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "0",
+    );
+
+    const tx = new TransactionBuilder(dummyAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+      .addOperation(
+        contract.call(
+          "get_sale",
+          nativeToScVal(campaignId, { type: "u32" }),
+          new Address(affiliateAddress).toScVal(),
+        ),
+      )
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+      return normalizeSaleContractData(
+        scValToNative(sim.result.retval),
+        campaignId,
+        affiliateAddress,
+        campaignClearingPeriodSecs,
+      );
+    }
+    return null;
+  });
+}
+
+/**
+ * Exact commission a sale deducts from escrow: integer stroops math with
+ * truncating division, mirroring the contract's basis-point calculation.
+ */
+export function calculateSaleCommissionStroops(
+  saleAmountStroops: bigint,
+  commissionRateBps: number,
+): bigint {
+  if (saleAmountStroops <= 0n || commissionRateBps <= 0) return 0n;
+  return (saleAmountStroops * BigInt(Math.floor(commissionRateBps))) / 10_000n;
+}
+
+/**
+ * The affiliate's existing unpaid commission from a `get_sale` record: zero
+ * when there is no sale or it was already claimed, the struct's commission
+ * figure when present, otherwise derived from the accumulated sale amount
+ * at the campaign's live rate. Returns null when the record exists but
+ * carries neither figure, so callers can refuse to preview a guess.
+ */
+export function existingUnpaidCommissionStroops(
+  sale: SaleContractData | null,
+  commissionRateBps: number,
+): bigint | null {
+  if (!sale || sale.claimed) return 0n;
+  if (sale.commissionStroops !== undefined) return sale.commissionStroops;
+  if (sale.amountStroops !== undefined) {
+    return calculateSaleCommissionStroops(sale.amountStroops, commissionRateBps);
+  }
+  return null;
+}
+
+/** Formats stroops (7 decimals) as an exact XLM amount string. */
+export function formatStroopsAsXlm(stroops: bigint): string {
+  const negative = stroops < 0n;
+  const absolute = negative ? -stroops : stroops;
+  const whole = (absolute / 10_000_000n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const fraction = (absolute % 10_000_000n).toString().padStart(7, "0").replace(/0+$/, "");
+  return `${negative ? "-" : ""}${whole}${fraction ? `.${fraction}` : ""} XLM`;
 }
 
 /**
@@ -1382,7 +1854,7 @@ export async function approveTokenContractCall(
   ownerAddress: string,
   amount: number,
   spenderAddress: string = CONTRACT_ADDRESSES.CAMPAIGN_ESCROW,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   tokenContractId: string = CONTRACT_ADDRESSES.NATIVE_XLM_SAC,
   decimals: number = 7,
 ): Promise<{ success: boolean; txHash: string; allowance: number }> {
@@ -1390,7 +1862,7 @@ export async function approveTokenContractCall(
   if (amount <= 0) throw new Error("Approval amount must be greater than zero");
 
   if (
-    walletType === "mock" ||
+    (walletType === "demo" || walletType === "mock") ||
     ownerAddress.startsWith("GASTORMSALE7") ||
     (typeof (globalThis as any).process !== "undefined" &&
       (globalThis as any).process?.env?.NODE_ENV === "test")
@@ -1450,9 +1922,9 @@ export async function approveTokenContractCall(
 export async function refundCampaignEscrowContractCall(
   advertiserAddress: string,
   campaignId: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string; refundedAmount?: number }> {
-  if (walletType === "mock" || advertiserAddress.startsWith("GASTORMSALE7") || !advertiserAddress) {
+  if ((walletType === "demo" || walletType === "mock") || advertiserAddress.startsWith("GASTORMSALE7") || !advertiserAddress) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1477,16 +1949,97 @@ export async function refundCampaignEscrowContractCall(
  * Mints an on-chain non-transferable soulbound achievement badge on Soroban / Stellar.
  * Badges cannot be transferred and cryptographically verify affiliate milestone sales volume.
  */
+export async function auditSaleContractCall(
+  auditorAddress: string,
+  campaignId: number,
+  saleId: string,
+  approved: boolean,
+  walletType: WalletType = "passkey",
+): Promise<{ success: boolean; txHash: string }> {
+  if ((walletType === "demo" || walletType === "mock") || auditorAddress.startsWith("GASTORMSALE7")) {
+    const mockHash =
+      "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    return { success: true, txHash: mockHash };
+  }
+
+  const args: xdr.ScVal[] = [
+    new Address(auditorAddress).toScVal(),
+    nativeToScVal(campaignId, { type: "u32" }),
+    nativeToScVal(saleId, { type: "string" }),
+    nativeToScVal(approved, { type: "bool" }),
+  ];
+
+  const result = await invokeSorobanMethod(auditorAddress, "audit_sale", args, walletType);
+  return { success: true, txHash: result.txHash };
+}
+
+export function executeSplitContractCall(
+  senderAddress: string,
+  recipients: string[],
+  bpsShares: number[],
+  totalAmountXlm: number,
+  walletType?: WalletType,
+): Promise<{ success: boolean; txHash: string }>;
+export function executeSplitContractCall(
+  callerAddress: string,
+  campaignId: number,
+  amount: number,
+  walletType?: WalletType,
+  decimals?: number,
+): Promise<{ success: boolean; txHash: string }>;
+export async function executeSplitContractCall(
+  callerAddress: string,
+  recipientsOrCampaignId: string[] | number,
+  bpsSharesOrAmount: number[] | number,
+  totalAmountOrWalletType: number | WalletType = "freighter",
+  walletTypeOrDefault: WalletType | number = "freighter",
+  decimals: number = 7,
+): Promise<{ success: boolean; txHash: string }> {
+  if (Array.isArray(recipientsOrCampaignId)) {
+    const recipients = recipientsOrCampaignId;
+    const bpsShares = bpsSharesOrAmount as number[];
+    const totalAmountXlm = totalAmountOrWalletType as number;
+    const walletType = walletTypeOrDefault as WalletType;
+    const args = encodeExecuteSplitArgs(callerAddress, recipients, bpsShares, totalAmountXlm);
+    const result = await invokeSorobanMethod(callerAddress, "execute_split", args, walletType);
+    return { success: true, txHash: result.txHash };
+  }
+
+  const campaignId = recipientsOrCampaignId;
+  const amount = bpsSharesOrAmount as number;
+  const walletType = totalAmountOrWalletType as WalletType;
+  const resolvedDecimals = typeof walletTypeOrDefault === "number" ? walletTypeOrDefault : decimals;
+  if (
+    walletType === "demo" ||
+    walletType === "mock" ||
+    callerAddress.startsWith("GASTORMSALE7")
+  ) {
+    const mockHash =
+      "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    return { success: true, txHash: mockHash };
+  }
+
+  const amountStroops = parseUnitsToBigInt(amount, resolvedDecimals);
+  const args: xdr.ScVal[] = [
+    new Address(callerAddress).toScVal(),
+    nativeToScVal(campaignId, { type: "u32" }),
+    nativeToScVal(amountStroops, { type: "i128" }),
+  ];
+
+  const result = await invokeSorobanMethod(callerAddress, "execute_split", args, walletType);
+  return { success: true, txHash: result.txHash };
+}
+
 export async function mintMilestoneBadgeContractCall(
   affiliateAddress: string,
   milestoneTier: "1k" | "10k" | "100k",
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string; tokenId: string }> {
   const tierFormatted = milestoneTier.toUpperCase();
   const tokenId = `SBT-STORM-${tierFormatted}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
-  // If mock wallet or automated testing
-  if (walletType === "mock") {
+  // If demo sandbox or automated testing
+  if (walletType === "demo" || walletType === "mock") {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1560,32 +2113,42 @@ export async function isPausedContractQuery(): Promise<boolean> {
   }
 }
 
-/**
- * Invokes `execute_split` on the Soroban contract to distribute funds across recipients.
- */
-export async function executeSplitContractCall(
+export const MAX_SPLIT_RECIPIENTS = 25;
+export const SPLIT_BPS_TOTAL = 10_000;
+
+export function validateSplitConfig(recipients: string[], bpsShares: number[]): void {
+  if (recipients.length === 0) {
+    throw new Error("Split Pay requires at least one recipient.");
+  }
+  if (recipients.length > MAX_SPLIT_RECIPIENTS) {
+    throw new Error(`Split Pay supports at most ${MAX_SPLIT_RECIPIENTS} recipients.`);
+  }
+  if (recipients.length !== bpsShares.length) {
+    throw new Error("Each recipient must have a matching basis-point share.");
+  }
+  if (bpsShares.some((bps) => !Number.isInteger(bps) || bps <= 0)) {
+    throw new Error("Each recipient share must be a positive number of basis points.");
+  }
+  const totalBps = bpsShares.reduce((sum, bps) => sum + bps, 0);
+  if (totalBps !== SPLIT_BPS_TOTAL) {
+    throw new Error(`Recipient shares must sum to ${SPLIT_BPS_TOTAL} bps.`);
+  }
+}
+
+export function encodeExecuteSplitArgs(
   senderAddress: string,
   recipients: string[],
   bpsShares: number[],
   totalAmountXlm: number,
-  walletType: WalletType = "freighter",
-): Promise<{ success: boolean; txHash: string }> {
+): xdr.ScVal[] {
+  validateSplitConfig(recipients, bpsShares);
   const totalStroops = BigInt(Math.round(totalAmountXlm * 1e7));
-  const args: xdr.ScVal[] = [
+  return [
     new Address(senderAddress).toScVal(),
-    nativeToScVal(
-      recipients.map((addr) => new Address(addr)),
-      { type: "vec" },
-    ),
-    nativeToScVal(bpsShares, { type: "vec" }),
+    xdr.ScVal.scvVec(recipients.map((addr) => new Address(addr).toScVal())),
+    xdr.ScVal.scvVec(bpsShares.map((bps) => nativeToScVal(bps, { type: "u32" }))),
     nativeToScVal(totalStroops, { type: "i128" }),
   ];
-
-  const result = await invokeSorobanMethod(senderAddress, "execute_split", args, walletType);
-  return {
-    success: true,
-    txHash: result.txHash,
-  };
 }
 
 /**
@@ -1653,6 +2216,118 @@ export async function isOperatorContractQuery(
       }
       return false;
     });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Queries an address's on-chain role (`get_role`).
+ */
+export async function getRoleContractQuery(targetAddress: string): Promise<string | null> {
+  if (!targetAddress || !/^G[A-Z0-9]{55}$/.test(targetAddress.trim())) {
+    return null;
+  }
+  return rpcFallbackManager.executeWithFallback(async (server) => {
+    const contract = new Contract(STELLAR_CONFIG.contractId);
+    const dummyAccount = new Account(
+      "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "0",
+    );
+
+    const tx = new TransactionBuilder(dummyAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+      .addOperation(contract.call("get_role", new Address(targetAddress.trim()).toScVal()))
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+      const val = scValToNative(sim.result.retval);
+      return val != null ? String(val) : null;
+    }
+    return null;
+  });
+}
+
+/**
+ * Grants an on-chain role to a target address (`grant_role`).
+ */
+export async function grantRoleContractCall(
+  adminAddress: string,
+  targetAddress: string,
+  role: string,
+  walletType: WalletType,
+): Promise<{ txHash: string }> {
+  const args: xdr.ScVal[] = [
+    new Address(adminAddress.trim()).toScVal(),
+    new Address(targetAddress.trim()).toScVal(),
+    nativeToScVal(role, { type: "symbol" }),
+  ];
+  const result = await invokeSorobanMethod(adminAddress, "grant_role", args, walletType);
+  return { txHash: result.txHash };
+}
+
+/**
+ * Revokes an on-chain role from a target address (`revoke_role`).
+ */
+export async function revokeRoleContractCall(
+  adminAddress: string,
+  targetAddress: string,
+  walletType: WalletType,
+): Promise<{ txHash: string }> {
+  const args: xdr.ScVal[] = [
+    new Address(adminAddress.trim()).toScVal(),
+    new Address(targetAddress.trim()).toScVal(),
+  ];
+  const result = await invokeSorobanMethod(adminAddress, "revoke_role", args, walletType);
+  return { txHash: result.txHash };
+}
+
+/**
+ * Toggles the on-chain emergency pause state (`set_paused`).
+ */
+export async function setPausedContractCall(
+  adminAddress: string,
+  paused: boolean,
+  walletType: WalletType,
+): Promise<{ txHash: string }> {
+  const args: xdr.ScVal[] = [
+    new Address(adminAddress.trim()).toScVal(),
+    nativeToScVal(paused, { type: "bool" }),
+  ];
+  const result = await invokeSorobanMethod(adminAddress, "set_paused", args, walletType);
+  return { txHash: result.txHash };
+}
+
+/**
+ * Transfers on-chain Admin ownership to a new address (`transfer_admin`).
+ */
+export async function transferAdminContractCall(
+  currentAdmin: string,
+  newAdmin: string,
+  walletType: WalletType,
+): Promise<{ txHash: string }> {
+  const args: xdr.ScVal[] = [
+    new Address(currentAdmin.trim()).toScVal(),
+    new Address(newAdmin.trim()).toScVal(),
+  ];
+  const result = await invokeSorobanMethod(currentAdmin, "transfer_admin", args, walletType);
+  return { txHash: result.txHash };
+}
+
+/**
+ * Verifies whether a Stellar G... address is funded on Horizon.
+ */
+export async function isAccountFundedOnHorizon(address: string): Promise<boolean> {
+  if (!address || !/^G[A-Z0-9]{55}$/.test(address.trim())) {
+    return false;
+  }
+  try {
+    const res = await fetch(`${STELLAR_CONFIG.horizonUrl}/accounts/${address.trim()}`);
+    return res.ok;
   } catch {
     return false;
   }

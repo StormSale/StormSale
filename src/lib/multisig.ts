@@ -153,7 +153,7 @@ export async function inspectMultiSigAccount(
   // 3. Fallback for test accounts / demo accounts
   if (
     address.startsWith("GASTORMSALE7") ||
-    address === "mock" ||
+    address === "demo" ||
     (typeof process !== "undefined" && process.env?.NODE_ENV === "test")
   ) {
     const defaultThresholds = { low_threshold: 1, med_threshold: 1, high_threshold: 1 };
@@ -437,7 +437,7 @@ export async function coSignTransaction(
   requiredWeight: number;
 }> {
   // If in mock mode, generate a mock signature from a registered pending signer
-  if (signerWalletType === "mock") {
+  if (signerWalletType === "demo" || signerWalletType === "mock") {
     const progress = analyzeTransactionSignatures(transactionXdr, accountInfo, networkPassphrase);
     const nextPending = progress.pendingSigners[0];
     const mockKeypair = nextPending ? Keypair.fromPublicKey(nextPending.key) : Keypair.random();
