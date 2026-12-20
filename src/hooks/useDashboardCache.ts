@@ -2,8 +2,10 @@ import { useState, useEffect, useCallback } from "react";
 import { idbCache, DASHBOARD_CACHE_KEYS } from "../lib/idb";
 
 export interface DashboardMetrics {
+  userAddress: string | null;
   userRole: string | null;
   xlmBalance: string;
+  assetBalances?: Record<string, string>;
   network: string;
   isConnected: boolean;
   connectorType: string | null;
@@ -11,8 +13,10 @@ export interface DashboardMetrics {
 }
 
 const DEFAULT_METRICS: DashboardMetrics = {
+  userAddress: null,
   userRole: null,
   xlmBalance: "0.00",
+  assetBalances: { XLM: "0.00", USDC: "0.00", EURC: "0.00" },
   network: "TESTNET",
   isConnected: false,
   connectorType: null,

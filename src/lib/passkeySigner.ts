@@ -15,6 +15,7 @@ import {
   zeroizeBytes,
   deriveKeypairFromPassphrase,
   loadPassphraseFromVault,
+  savePassphraseToVault,
   type EncryptedVaultEnvelope,
 } from "./passphraseVault";
 
@@ -718,4 +719,313 @@ export async function verifyPasskeyBiometric(stellarAddress?: string): Promise<b
     if (!hasLinked) return false;
   }
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Encrypted Passkey Vault Backup Export & Restore (.stormkey.json) (#648)
+// ---------------------------------------------------------------------------
+
+export const PASSKEY_BACKUP_FORMAT = "stormsale-passkey-vault-backup" as const;
+export const PASSKEY_BACKUP_VERSION = 1 as const;
+export const PASSKEY_BACKUP_EXTENSION = ".stormkey.json";
+export const PASSKEY_BACKUP_MIN_PASSWORD_LENGTH = 6;
+
+export interface EncryptedPasskeyBackupFile {
+  format: typeof PASSKEY_BACKUP_FORMAT;
+  version: typeof PASSKEY_BACKUP_VERSION;
+  exportedAt: string;
+  recordCount: number;
+  addresses: string[];
+  checksum: string;
+  envelope: EncryptedVaultEnvelope;
+}
+
+interface PasskeyBackupInnerPayload {
+  records: PasskeyCredentialRecord[];
+  exportedSeeds?: Record<string, string>;
+  passphrases?: Record<string, string>;
+}
+
+export interface PasskeyVaultRestoreResult {
+  restoredRecords: PasskeyCredentialRecord[];
+  primaryAddress: string;
+  totalVaultRecords: number;
+}
+
+async function computeBackupEnvelopeChecksum(envelope: EncryptedVaultEnvelope): Promise<string> {
+  const cryptoApi = getWebCrypto();
+  const canonical = [
+    String(envelope.version),
+    envelope.kdf,
+    String(envelope.iterations),
+    envelope.salt,
+    envelope.iv,
+    envelope.ciphertext,
+  ].join("|");
+  const encoded = new TextEncoder().encode(canonical);
+  const digest = await cryptoApi.subtle.digest("SHA-256", encoded);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Exports all local PasskeyCredentialRecord vault entries into a password-protected
+ * AES-256-GCM encrypted `.stormkey.json` backup object with SHA-256 integrity checksum.
+ * Zeroizes plaintext passphrase and seed buffers immediately after key derivation/encryption.
+ */
+export async function exportEncryptedPasskeyVault(
+  password: string,
+  options?: { records?: PasskeyCredentialRecord[] },
+): Promise<EncryptedPasskeyBackupFile> {
+  if (!password || password.trim().length < PASSKEY_BACKUP_MIN_PASSWORD_LENGTH) {
+    throw new Error(
+      `Backup passphrase must be at least ${PASSKEY_BACKUP_MIN_PASSWORD_LENGTH} characters long.`,
+    );
+  }
+
+  const records = options?.records ?? (await loadEncryptedPasskeyVault());
+  if (!records || records.length === 0) {
+    throw new Error("No Passkey vault entries found to export.");
+  }
+
+  const passwordBytes = new TextEncoder().encode(password);
+  const exportedSeeds: Record<string, string> = {};
+  const passphrases: Record<string, string> = {};
+  const wrappingSecret = getOrCreateDeviceWrappingSecret();
+
+  try {
+    for (const record of records) {
+      if (record.encryptedSeed) {
+        let rawSeed: Uint8Array | null = null;
+        try {
+          rawSeed = await decryptVaultData(record.encryptedSeed, wrappingSecret);
+          exportedSeeds[record.stellarAddress] = uint8ToBase64(rawSeed);
+        } catch {
+          // If seed was wrapped under another key, retain record metadata as-is
+        } finally {
+          zeroizeBytes(rawSeed);
+        }
+      }
+      try {
+        const entry = await loadPassphraseFromVault(record.stellarAddress);
+        if (entry?.passphrase) {
+          passphrases[record.stellarAddress] = entry.passphrase;
+        }
+      } catch {
+        // Non-blocking: optional recovery passphrase linkage
+      }
+    }
+
+    const payload: PasskeyBackupInnerPayload = {
+      records,
+      ...(Object.keys(exportedSeeds).length > 0 ? { exportedSeeds } : {}),
+      ...(Object.keys(passphrases).length > 0 ? { passphrases } : {}),
+    };
+
+    const plaintextBytes = new TextEncoder().encode(JSON.stringify(payload));
+    let envelope: EncryptedVaultEnvelope;
+    try {
+      envelope = await encryptVaultData(plaintextBytes, passwordBytes, {
+        kdf: "PBKDF2-SHA256",
+      });
+    } finally {
+      zeroizeBytes(plaintextBytes);
+    }
+
+    const checksum = await computeBackupEnvelopeChecksum(envelope);
+    const addresses = Array.from(new Set(records.map((r) => r.stellarAddress)));
+
+    return {
+      format: PASSKEY_BACKUP_FORMAT,
+      version: PASSKEY_BACKUP_VERSION,
+      exportedAt: new Date().toISOString(),
+      recordCount: records.length,
+      addresses,
+      checksum,
+      envelope,
+    };
+  } finally {
+    zeroizeBytes(passwordBytes);
+    zeroizeBytes(wrappingSecret);
+  }
+}
+
+/**
+ * Validates checksum and structure of an encrypted `.stormkey.json` backup, decrypts
+ * the credentials with the supplied password, re-wraps signing seeds for the current
+ * browser, and merges them into the local Passkey vault without corrupting existing data on error.
+ */
+export async function importEncryptedPasskeyVault(
+  rawBackup: string | EncryptedPasskeyBackupFile,
+  password: string,
+): Promise<PasskeyVaultRestoreResult> {
+  if (!password || password.trim().length === 0) {
+    throw new Error("Please enter the backup passphrase to decrypt this file.");
+  }
+
+  let parsed: Partial<EncryptedPasskeyBackupFile>;
+  try {
+    parsed =
+      typeof rawBackup === "string"
+        ? (JSON.parse(rawBackup) as Partial<EncryptedPasskeyBackupFile>)
+        : rawBackup;
+  } catch {
+    throw new Error("Invalid .stormkey.json backup file: malformed JSON.");
+  }
+
+  if (
+    !parsed ||
+    parsed.format !== PASSKEY_BACKUP_FORMAT ||
+    parsed.version !== PASSKEY_BACKUP_VERSION ||
+    typeof parsed.checksum !== "string" ||
+    !parsed.envelope ||
+    typeof parsed.envelope.salt !== "string" ||
+    typeof parsed.envelope.iv !== "string" ||
+    typeof parsed.envelope.ciphertext !== "string"
+  ) {
+    throw new Error("Invalid .stormkey.json backup file format.");
+  }
+
+  const expectedChecksum = await computeBackupEnvelopeChecksum(parsed.envelope);
+  if (expectedChecksum !== parsed.checksum) {
+    throw new Error(
+      "Backup checksum verification failed. The file may be corrupted or tampered with.",
+    );
+  }
+
+  const passwordBytes = new TextEncoder().encode(password);
+  let decryptedBytes: Uint8Array | null = null;
+
+  try {
+    try {
+      decryptedBytes = await decryptVaultData(parsed.envelope, passwordBytes);
+    } catch {
+      throw new Error("Incorrect backup passphrase. Could not decrypt Passkey vault.");
+    }
+
+    let payload: PasskeyBackupInnerPayload;
+    try {
+      const jsonText = new TextDecoder().decode(decryptedBytes);
+      payload = JSON.parse(jsonText) as PasskeyBackupInnerPayload;
+    } catch {
+      throw new Error("Decrypted backup payload is corrupted.");
+    }
+
+    if (!payload || !Array.isArray(payload.records) || payload.records.length === 0) {
+      throw new Error("Backup file contains no Passkey credentials.");
+    }
+
+    const wrappingSecret = getOrCreateDeviceWrappingSecret();
+    const restoredRecords: PasskeyCredentialRecord[] = [];
+    try {
+      for (const rec of payload.records) {
+        if (!rec || typeof rec.credentialId !== "string" || typeof rec.stellarAddress !== "string") {
+          continue;
+        }
+        const nextRec: PasskeyCredentialRecord = { ...rec };
+        const exportedSeedB64 = payload.exportedSeeds?.[rec.stellarAddress];
+        if (exportedSeedB64) {
+          const seedBytes = base64ToUint8(exportedSeedB64);
+          try {
+            const derivedAddr = Keypair.fromRawEd25519Seed(Buffer.from(seedBytes)).publicKey();
+            if (derivedAddr !== rec.stellarAddress) {
+              throw new Error(
+                "Backup integrity error: decrypted signing seed does not match Stellar address.",
+              );
+            }
+            nextRec.encryptedSeed = await encryptVaultData(seedBytes, wrappingSecret);
+          } finally {
+            zeroizeBytes(seedBytes);
+          }
+        }
+        restoredRecords.push(nextRec);
+
+        const phrase = payload.passphrases?.[rec.stellarAddress];
+        if (phrase) {
+          try {
+            await savePassphraseToVault(phrase, rec.stellarAddress, true);
+          } catch {
+            // Non-blocking: passkey seed is already restored
+          }
+        }
+      }
+    } finally {
+      zeroizeBytes(wrappingSecret);
+    }
+
+    if (restoredRecords.length === 0) {
+      throw new Error("Backup file contains no valid Passkey credentials.");
+    }
+
+    const existingVault = await loadEncryptedPasskeyVault();
+    const merged = [...existingVault];
+    for (const rec of restoredRecords) {
+      const idx = merged.findIndex((existing) => existing.credentialId === rec.credentialId);
+      if (idx >= 0) {
+        merged[idx] = rec;
+      } else {
+        merged.push(rec);
+      }
+    }
+
+    await saveEncryptedPasskeyVault(merged);
+
+    return {
+      restoredRecords,
+      primaryAddress: restoredRecords[0].stellarAddress,
+      totalVaultRecords: merged.length,
+    };
+  } finally {
+    zeroizeBytes(passwordBytes);
+    zeroizeBytes(decryptedBytes);
+  }
+}
+
+/**
+ * Triggers a browser file download for an encrypted `.stormkey.json` vault backup.
+ */
+export function downloadPasskeyBackupFile(
+  backup: EncryptedPasskeyBackupFile,
+  fileName?: string,
+): string {
+  const shortAddr = backup.addresses[0]
+    ? `${backup.addresses[0].slice(0, 6).toLowerCase()}`
+    : "vault";
+  const resolvedName =
+    fileName ??
+    `stormsale-${shortAddr}-${new Date().toISOString().slice(0, 10)}${PASSKEY_BACKUP_EXTENSION}`;
+
+  if (typeof document !== "undefined" && typeof URL !== "undefined" && URL.createObjectURL) {
+    const blob = new Blob([JSON.stringify(backup, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = resolvedName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  return resolvedName;
 }

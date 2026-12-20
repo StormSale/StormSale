@@ -4,7 +4,11 @@ import {
   campaignMetadataResponseSchema,
   conversionsListResponseSchema,
 } from "../lib/validation";
-import { buildSep10ChallengeTransaction, verifySep10SignedChallenge } from "../lib/sep10Auth";
+import {
+  buildSep10ChallengeTransaction,
+  getSep10AuthHeaders,
+  verifySep10SignedChallenge,
+} from "../lib/sep10Auth";
 
 export const API_URL = import.meta.env.VITE_API_URL || "/api";
 
@@ -15,7 +19,10 @@ export const registerUser = async (walletAddress: string, role: string = "AFFILI
   try {
     const res = await fetch(`${API_URL}/users`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...getSep10AuthHeaders(),
+      },
       body: JSON.stringify(validatedPayload),
     });
 
@@ -180,6 +187,7 @@ export const createCampaignApi = async (
         "Content-Type": "application/json",
         "X-Wallet-Address": walletAddress,
         "X-User-Role": userRole!.toUpperCase(),
+        ...getSep10AuthHeaders(),
       },
       body: JSON.stringify({
         ...payload,
