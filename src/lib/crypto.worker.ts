@@ -39,7 +39,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     if (op === "encrypt") {
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const plaintext = TEXT_ENCODER.encode(JSON.stringify(event.data.payload ?? {}));
-      const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext);
+      const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv.slice().buffer }, key, plaintext.slice().buffer);
       const envelope = base64Encode(
         TEXT_ENCODER.encode(
           JSON.stringify({
@@ -56,9 +56,9 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 
     const env = JSON.parse(TEXT_DECODER.decode(base64Decode(event.data.envelope ?? "")));
     const pt = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: base64Decode(env.iv) },
+      { name: "AES-GCM", iv: base64Decode(env.iv).slice().buffer },
       key,
-      base64Decode(env.data),
+      base64Decode(env.data).slice().buffer,
     );
     self.postMessage({
       id,

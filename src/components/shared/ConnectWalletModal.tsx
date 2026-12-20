@@ -28,9 +28,7 @@ import { resolveRecipient } from "../../lib/stellar";
 import type { WalletType } from "../../lib/stellar";
 
 export const ConnectWalletModal: React.FC = () => {
-  const { connectWallet } = useWeb3();
-  const isWalletModalOpen = false;
-  const closeWalletModal = () => {};
+  const { isWalletModalOpen, closeWalletModal, connectWallet } = useWeb3();
   const { connect: connectWalletConnect } = useWalletConnect();
   const [connectingType, setConnectingType] = useState<WalletType | "walletconnect" | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -135,7 +133,7 @@ export const ConnectWalletModal: React.FC = () => {
         }
         await connectWallet("readonly", resolution.address);
       } else if (type === "ledger") {
-        await connectWallet("ledger", getActiveBipPath());
+        await connectWallet("ledger", undefined, getActiveBipPath());
       } else {
         await connectWallet(type);
       }

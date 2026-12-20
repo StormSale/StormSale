@@ -136,7 +136,7 @@ export async function fetchAffiliateMaturedClaims(
   affiliateAddress: string,
   options?: { connectorType?: string; campaignIds?: number[] },
 ): Promise<ClaimableCampaignItem[]> {
-  if (options?.connectorType === "mock") {
+  if (!options?.connectorType || options.connectorType === "mock") {
     return [
       {
         campaignId: 101,
@@ -190,7 +190,7 @@ export async function fetchAffiliateMaturedClaims(
 
         const clearingPeriodSec = Number(campaign.clearing_period ?? 0);
         const saleTimestamp = Number(sale.timestamp ?? 0);
-        const approvedByAuditor = Boolean(sale.approved_by_auditor);
+        const approvedByAuditor = Boolean(sale.approvedByAuditor);
         const claimed = Boolean(sale.claimed);
 
         let status: ClaimableCampaignItem["status"];
@@ -204,14 +204,14 @@ export async function fetchAffiliateMaturedClaims(
           status = "in_clearing";
         }
 
-        const rawAmount = Number(sale.commission_amount ?? sale.amount ?? 0);
-        const claimableXlm = rawAmount > 0 ? rawAmount / 10_000_000 : 0;
+        const rawStroops = sale.commissionStroops ?? sale.amountStroops ?? 0n;
+        const claimableXlm = rawStroops > 0n ? Number(rawStroops) / 10_000_000 : 0;
 
         results.push({
           campaignId,
-          campaignName: String(campaign.name ?? `Campaign #${campaignId}`),
-          advertiserAddress: String(campaign.advertiser ?? ""),
-          maturedSalesCount: Number(sale.sales_count ?? 1),
+          campaignName: String(campaign.raw?.name ?? `Campaign #${campaignId}`),
+          advertiserAddress: String(campaign.advertiser ?? campaign.raw?.advertiser ?? ""),
+          maturedSalesCount: Number(sale.raw?.sales_count ?? 1),
           claimableXlm,
           clearingPeriodDays: Math.max(0, Math.round(clearingPeriodSec / 86400)),
           lastSaleDate: saleTimestamp
@@ -327,7 +327,7 @@ export async function executeBatchCommissionClaim(
   if (walletType === "readonly") {
     throw new Error("Readonly wallet cannot sign a batch claim transaction.");
   }
-  if (walletType === "demo" || (typeof window !== "undefined" && window.__MOCK_BATCH__)) {
+  if (walletType === "demo" || walletType === "mock" || (typeof window !== "undefined" && window.__MOCK_BATCH__)) {
     const mockHash = "0x" + randomHex64();
 
     return {

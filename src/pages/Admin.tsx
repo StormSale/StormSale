@@ -63,7 +63,7 @@ export const Admin: React.FC<AdminProps> = ({ onBack }) => {
   const [isTransferBusy, setIsTransferBusy] = useState(false);
 
   useEffect(() => {
-    if (connectorType === "demo") return;
+    if (!connectorType || connectorType === "demo" || connectorType === "mock") return;
     isPausedContractQuery()
       .then((paused) => {
         setGlobalEmergencyPause(paused, "ON_CHAIN_SYNC", "Synced from Soroban is_paused()");
@@ -164,15 +164,20 @@ export const Admin: React.FC<AdminProps> = ({ onBack }) => {
     setIsProcessing(true);
     try {
       const adminAddr = userAddress || "GAADMIN...ACTIVE";
-      if (confirmTarget === "GLOBAL") {
-        if (userAddress && connectorType !== "demo") {
-          await setPausedContractCall(
-            userAddress,
-            confirmAction === "PAUSE",
-            connectorType || "passkey",
-          );
-          await refreshContractPaused?.();
-        }
+      const isLiveWallet =
+        connectorType !== undefined &&
+        connectorType !== "demo" &&
+        connectorType !== "mock" &&
+        connectorType !== "readonly";
+      if (confirmTarget === "GLOBAL" && isLiveWallet && userAddress && connectorType) {
+        await setPausedContractCall(
+          userAddress,
+          confirmAction === "PAUSE",
+          connectorType,
+        );
+        await refreshContractPaused?.();
+        setGlobalEmergencyPause(confirmAction === "PAUSE", adminAddr, reasonInput);
+      } else if (confirmTarget === "GLOBAL") {
         setGlobalEmergencyPause(confirmAction === "PAUSE", adminAddr, reasonInput);
       } else {
         setContractPause(confirmTarget, confirmAction === "PAUSE", adminAddr, reasonInput);

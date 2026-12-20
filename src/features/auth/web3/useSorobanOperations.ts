@@ -58,8 +58,16 @@ interface UseSorobanOperationsParams {
 
 const isCryptographicSigner = (
   connector: WalletType | null,
-): connector is "passkey" | "passphrase" =>
-  connector === "passkey" || connector === "passphrase";
+): connector is "passkey" | "passphrase" | "freighter" | "albedo" | "xbull" | "ledger" =>
+  connector === "passkey" ||
+  connector === "passphrase" ||
+  connector === "freighter" ||
+  connector === "albedo" ||
+  connector === "xbull" ||
+  connector === "ledger";
+
+const isSandboxWallet = (connector: WalletType | null): boolean =>
+  connector === "demo" || connector === "mock";
 
 export function useSorobanOperations({
   userAddress,
@@ -325,7 +333,7 @@ export function useSorobanOperations({
         }
 
         const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
-        if (connectorType === "demo") {
+        if (isSandboxWallet(connectorType)) {
           try {
             const { fetchAffiliateMaturedClaims } = await import("../../../lib/batchClaim");
             const camps = await fetchAffiliateMaturedClaims(userAddress);
@@ -451,8 +459,8 @@ export function useSorobanOperations({
           return res;
         }
 
-        if (connectorType !== "demo") {
-          throw new Error(`Escrow top-up is not supported for ${connectorType} mode.`);
+        if (!isSandboxWallet(connectorType)) {
+          throw new Error(`Escrow top-up is not supported for ${connectorType} wallets.`);
         }
         const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
         if (typeof window !== "undefined" && window.localStorage) {
@@ -498,11 +506,11 @@ export function useSorobanOperations({
     const res = await executeBatchCommissionClaim(
       userAddress,
       campaigns,
-      connectorType || "passkey",
+      connectorType || "freighter",
       splitPlan,
       autoSwap,
     );
-    if (connectorType === "demo") {
+    if (isSandboxWallet(connectorType)) {
       setXlmBalance((prev) => (parseFloat(prev || "0") + res.totalClaimedXlm).toFixed(2));
     } else {
       setTimeout(() => refreshBalance(userAddress), 1000);

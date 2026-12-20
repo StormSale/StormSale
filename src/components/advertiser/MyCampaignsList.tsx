@@ -169,7 +169,7 @@ export const MyCampaignsList = () => {
 
         const hydrated = await Promise.all(
           indexed.map(async (remote) => {
-            let onChain: Record<string, unknown> | null = null;
+            let onChain: Awaited<ReturnType<typeof getCampaignContractQuery>> = null;
             try {
               const numericId = Number(remote.id);
               if (Number.isFinite(numericId) && numericId > 0) {
@@ -178,18 +178,13 @@ export const MyCampaignsList = () => {
             } catch {
               // Fallback to indexer data if RPC query fails
             }
-            const rawBudget =
-              onChain && typeof onChain.budget !== "undefined"
-                ? Number(onChain.budget) / 1e7
-                : (remote.remainingEscrowBalance ?? 0);
-            const isActive =
-              onChain && typeof onChain.active === "boolean"
-                ? onChain.active
-                : rawBudget > 0;
-            const commissionRate =
-              onChain && typeof onChain.commission_rate !== "undefined"
-                ? `${Number(onChain.commission_rate) / 100}%`
-                : "10%";
+            const rawBudget = onChain
+              ? Number(onChain.remaining_budget ?? onChain.budget ?? 0n) / 1e7
+              : (remote.remainingEscrowBalance ?? 0);
+            const isActive = onChain ? onChain.active : rawBudget > 0;
+            const commissionRate = onChain
+              ? `${onChain.commissionRatePercent}%`
+              : "10%";
 
             const extra = remote as unknown as {
               initialEscrowBalance?: number;

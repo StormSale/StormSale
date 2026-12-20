@@ -184,7 +184,7 @@ const VALID_PAGES = [
 type Page = (typeof VALID_PAGES)[number];
 
 function Router() {
-  const { isConnected, openWalletModal, userAddress } = useWeb3();
+  const { isConnected, userAddress, openWalletModal } = useWeb3();
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   // Capture `?ref=G...&c=...` referral touches on landing (#707); the hook
   // persists them so they survive refresh and wallet sign-in.
@@ -373,6 +373,7 @@ function Router() {
             <AffiliateLeaderboard
               onSelectMilestones={() => {
                 if (!isConnected) {
+                  if (typeof openWalletModal === "function") openWalletModal();
                   setIsAuthModalOpen(true);
                 } else {
                   setIsPublicLeaderboardOpen(false);
