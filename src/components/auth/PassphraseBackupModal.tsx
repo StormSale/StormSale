@@ -33,10 +33,7 @@ export const PassphraseBackupModal: React.FC<PassphraseBackupModalProps> = ({
   onVerified,
   onRemindLater,
 }) => {
-  const words = useMemo(() => {
-    const normalized = normalizePassphrase(passphrase);
-    return Array.isArray(normalized) ? normalized : String(normalized).split(" ").filter(Boolean);
-  }, [passphrase]);
+  const words = useMemo(() => normalizePassphrase(passphrase).split(" ").filter(Boolean), [passphrase]);
   const [isRevealed, setIsRevealed] = useState(false);
   const [copied, setCopied] = useState(false);
   const [step, setStep] = useState<"display" | "verify">("display");

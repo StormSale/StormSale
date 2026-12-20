@@ -480,6 +480,37 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
               </span>
               , to load its on-chain terms.
             </p>
+            <button
+              type="button"
+              data-testid="branded-watchlist-toggle-101"
+              aria-pressed={isWatched("101")}
+              aria-label={
+                isWatched("101")
+                  ? "Remove Apex Ultra Pro SaaS Launch from watchlist"
+                  : "Add Apex Ultra Pro SaaS Launch to watchlist"
+              }
+              onClick={() =>
+                toggleCampaign({
+                  id: "101",
+                  name: "Apex Ultra Pro SaaS Launch",
+                  advertiser: brandConfig.brandName,
+                  category: "Software & Cloud",
+                  asset: "XLM",
+                  commissionRate: "25%",
+                  clearingPeriod: "7 Days",
+                  totalPool: "5,000 XLM",
+                  description: "Preview campaign bookmark.",
+                  status: "active",
+                })
+              }
+              className="mx-auto rounded-lg border border-slate-200 p-1.5 text-zinc-400 hover:text-amber-500 dark:border-zinc-700"
+            >
+              {isWatched("101") ? (
+                <Star className="w-3.5 h-3.5 fill-current" />
+              ) : (
+                <StarOff className="w-3.5 h-3.5" />
+              )}
+            </button>
           </div>
         )}
 
@@ -569,37 +600,41 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
                       type="button"
                       onClick={() =>
                         toggleCampaign({
-                          id: String(camp.id),
-                          name: camp.name,
+                          id: String(campaign.id),
+                          name: loadState.metadata?.name ?? `Campaign #${campaign.id}`,
                           advertiser: brandConfig.brandName,
-                          category: camp.category,
-                          asset: "XLM",
-                          commissionRate: camp.commission,
-                          clearingPeriod: `${camp.clearingDays} Days`,
-                          totalPool: camp.escrowLocked,
-                          description: `Avg affiliate payout ${camp.avgPayout} with ${camp.clearingDays}-day clearing.`,
+                          category: loadState.metadata?.category,
+                          asset: campaign.assetCode ?? (campaign.asset ? "units" : "XLM"),
+                          commissionRate: formatCampaignCommission(campaign.commission_rate),
+                          clearingPeriod: formatClearingPeriod(campaign.clearing_period),
+                          totalPool: formatCampaignBudget(
+                            campaign.remaining_budget,
+                            campaign.assetCode ?? "XLM",
+                          ),
+                          description: loadState.metadata?.description,
                           status: "active",
+                          escrowReserve: Number(campaign.remaining_budget) / 10_000_000,
                         })
                       }
-                      data-testid={`branded-watchlist-toggle-${camp.id}`}
-                      aria-pressed={isWatched(String(camp.id))}
+                      data-testid={`branded-watchlist-toggle-${campaign.id}`}
+                      aria-pressed={isWatched(String(campaign.id))}
                       aria-label={
-                        isWatched(String(camp.id))
-                          ? `Remove ${camp.name} from watchlist`
-                          : `Add ${camp.name} to watchlist`
+                        isWatched(String(campaign.id))
+                          ? `Remove ${loadState.metadata?.name ?? `Campaign #${campaign.id}`} from watchlist`
+                          : `Add ${loadState.metadata?.name ?? `Campaign #${campaign.id}`} to watchlist`
                       }
                       title={
-                        isWatched(String(camp.id))
+                        isWatched(String(campaign.id))
                           ? "Remove from My Watchlist"
                           : "Bookmark to My Watchlist"
                       }
                       className={`rounded-lg border p-1.5 transition-colors ${
-                        isWatched(String(camp.id))
+                        isWatched(String(campaign.id))
                           ? "border-amber-200 bg-amber-50 text-amber-500 dark:border-amber-500/30 dark:bg-amber-500/10"
                           : "border-slate-200 bg-white text-zinc-400 hover:border-amber-300 hover:text-amber-500 dark:border-zinc-700 dark:bg-zinc-900"
                       }`}
                     >
-                      {isWatched(String(camp.id)) ? (
+                      {isWatched(String(campaign.id)) ? (
                         <Star className="w-3.5 h-3.5 fill-current" />
                       ) : (
                         <StarOff className="w-3.5 h-3.5" />

@@ -180,4 +180,6 @@ export interface Web3ContextType {
   // Stellar SEP-0010 Challenge-Response Authentication (#112)
   sep10Session: Sep10AuthSession | null;
   authenticateSep10: (role?: string) => Promise<Sep10AuthResult>;
+  isContractPaused: boolean;
+  refreshContractPaused: () => Promise<void>;
 }

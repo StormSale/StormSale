@@ -1,6 +1,11 @@
 import { createContext, useContext, useState, useCallback, useEffect } from "react";
 import type { ReactNode } from "react";
 import {
+  connectFreighterWallet,
+  connectAlbedoWallet,
+  connectXbullWallet,
+  checkFreighterInstalled,
+  getCurrentNetwork,
   fetchXlmBalance,
   fetchAssetBalances,
   approveTokenAllowance as approveTokenAllowanceCall,
@@ -73,7 +78,7 @@ export function Web3Provider({
   const [isContractPaused, setIsContractPaused] = useState<boolean>(false);
 
   const refreshContractPaused = useCallback(async () => {
-    if (connectorType === "demo") return;
+    if (connectorType === "demo" || connectorType === "mock") return;
     try {
       const paused = await isPausedContractQuery();
       setIsContractPaused(Boolean(paused));
@@ -123,7 +128,7 @@ export function Web3Provider({
     async (roleOverride?: string): Promise<Sep10AuthResult> => {
       if (!userAddress) throw new Error("Wallet not connected");
       const targetRole = roleOverride || userRole || "affiliate";
-      const isMock = connectorType === "demo";
+      const isMock = connectorType === "demo" || connectorType === "mock";
       const result = await authenticateWithSep10(userAddress, targetRole, isMock);
       if (result.success && result.session) {
         setSep10Session(result.session);
@@ -136,11 +141,15 @@ export function Web3Provider({
     [userAddress, userRole, connectorType],
   );
 
+  const openWalletModal = () => setIsWalletModalOpen(true);
+  const closeWalletModal = () => setIsWalletModalOpen(false);
+
   const refreshBalance = useCallback(
     async (address: string, overrideConnector?: WalletType) => {
       const activeConnector = overrideConnector ?? connectorType;
       if (
         activeConnector === "demo" ||
+        activeConnector === "mock" ||
         address === "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777"
       ) {
         return;
@@ -211,11 +220,15 @@ export function Web3Provider({
   const approveTokenAllowance = useCallback(
     async (amount: number, spender?: string, assetCode: SupportedEscrowAssetCode = "XLM") => {
       if (!userAddress) throw new Error("Wallet not connected");
-      const isCryptographicSigner =
-        connectorType === "passkey" || connectorType === "passphrase";
-      if (!isCryptographicSigner) {
-        if (connectorType !== "demo") {
-          throw new Error(`Allowance approval is not supported for ${connectorType} mode.`);
+      const isSupportedConnector =
+        connectorType === "freighter" ||
+        connectorType === "albedo" ||
+        connectorType === "xbull" ||
+        connectorType === "passkey" ||
+        connectorType === "passphrase";
+      if (!isSupportedConnector) {
+        if (connectorType !== "demo" && connectorType !== "mock") {
+          throw new Error(`Allowance approval is not supported for ${connectorType} wallets.`);
         }
         setTokenAllowance(amount);
         return { success: true, txHash: "sim_allowance", allowance: amount };
@@ -226,8 +239,6 @@ export function Web3Provider({
         amount,
         spender,
         connectorType,
-        isContractPaused,
-        refreshContractPaused,
         assetConfig.contractAddress,
         assetConfig.decimals,
       );
@@ -249,8 +260,9 @@ export function Web3Provider({
   }, []);
 
   const connectWallet = async (
-    type: WalletType = "passkey",
+    type: WalletType = "freighter",
     customAddressOrPassphrase?: string,
+    derivationPath?: string,
   ) => {
     try {
       let address = "";
@@ -290,16 +302,16 @@ export function Web3Provider({
         } = await import("../lib/passphraseVault");
         const { StrKey } = await import("@stellar/stellar-sdk");
 
-        if (customAddress && StrKey.isValidEd25519PublicKey(customAddress)) {
+        if (customAddressOrPassphrase && StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)) {
           // Passphrase recovery or explicit restored G... address
-          address = customAddress;
+          address = customAddressOrPassphrase;
         } else {
           const vault = await loadEncryptedPasskeyVault();
           if (vault.length === 0) {
             const passphrase = generatePassphrase();
             const keypair = await deriveKeypairFromPassphrase(passphrase);
             address = keypair.publicKey();
-            const userName = customAddress || "StormSale User";
+            const userName = customAddressOrPassphrase || "StormSale User";
             await bindPasskeyToAddress(address, userName, "Primary Device Passkey");
             await savePassphraseToVault(passphrase, address, false);
           } else {
@@ -322,6 +334,10 @@ export function Web3Provider({
           address = existing.stellarAddress;
         }
         setNetwork(STELLAR_CONFIG.network);
+      } else if (type === "readonly") {
+        if (!customAddressOrPassphrase) throw new Error("Please provide a valid Stellar address.");
+        address = customAddressOrPassphrase;
+        setNetwork(STELLAR_CONFIG.network);
       } else {
         address = "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777";
         setNetwork("TESTNET");
@@ -336,7 +352,7 @@ export function Web3Provider({
 
       await multiSigState.refreshMultiSigInfo(address);
 
-      if (type !== "demo") {
+      if (type !== "demo" && type !== "mock") {
         const balance = await refreshBalance(address, type);
         if (
           (type === "passkey" || type === "passphrase") &&
@@ -355,6 +371,7 @@ export function Web3Provider({
       }
       await refreshTokenAllowance(undefined, "XLM", address);
       await syncUserWithBackend(address);
+      setIsWalletModalOpen(false);
     } catch (error) {
       console.error("Wallet connection failed:", error);
       throw error;
@@ -449,8 +466,11 @@ export function Web3Provider({
         xlmBalance,
         assetBalances,
         connectorType,
-        isContractPaused,
-        refreshContractPaused,
+        isWalletModalOpen,
+        ledgerBipPath,
+        setLedgerBipPath,
+        openWalletModal,
+        closeWalletModal,
         connectWallet,
         disconnectWallet,
         updateUserRole,
@@ -473,6 +493,8 @@ export function Web3Provider({
         backendStatus,
         sep10Session,
         authenticateSep10,
+        isContractPaused,
+        refreshContractPaused,
       }}
     >
       {children}

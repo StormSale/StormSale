@@ -64,11 +64,16 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
       }
       onClose();
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Passkey authentication was cancelled. You can also try the Instant Demo Account below.",
-      );
+      if (err instanceof Error && err.name === "PasskeyUnsupportedError") {
+        setActiveTab("recover");
+        setError(err.message);
+      } else {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Passkey authentication was cancelled. You can unlock with your Recovery Passphrase or try the Instant Demo Account below.",
+        );
+      }
     } finally {
       setIsConnecting(false);
     }
@@ -132,7 +137,7 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
     setError(null);
     setIsConnecting(true);
     try {
-      await connectWallet("mock");
+      await connectWallet("demo");
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start demo session.");
