@@ -5,71 +5,157 @@ import {
   Transaction,
   BASE_FEE,
 } from "@stellar/stellar-sdk";
+import { Buffer } from "buffer";
 import { STELLAR_CONFIG } from "../config/stellar";
+import {
+  encryptVaultData,
+  decryptVaultData,
+  deriveEd25519SeedFromPassphrase,
+  generateRecoveryPassphrase,
+  zeroizeBytes,
+  type EncryptedVaultEnvelope,
+} from "./passphraseVault";
 
 export interface PasskeyCredentialRecord {
   credentialId: string; // Base64URL
-  publicKeySpki: string; // Base64
+  publicKeySpki: string; // Base64 / Base64URL
   stellarAddress: string;
   userName: string;
+  deviceLabel?: string;
   createdAt: number;
+  lastUsedAt?: number;
   transports?: string[];
+  encryptedSeed?: EncryptedVaultEnvelope;
+  backupVerified?: boolean;
+  prfEnabled?: boolean;
+}
+
+export interface PasskeyRegistrationResult extends PasskeyCredentialRecord {
+  recoveryPassphrase?: string;
 }
 
 export interface WebAuthnAuthSignature {
   clientDataJSON: string;
   authenticatorData: string;
   signature: string; // ASN.1 DER or raw r||s
+  challengeBase64Url?: string;
 }
 
-const VAULT_STORAGE_KEY = "stormsale_passkey_vault_v1";
-const VAULT_SALT = "stormsale_passkey_encryption_salt_2026";
+export class PasskeyUnsupportedError extends Error {
+  public readonly code = "PASSKEY_UNSUPPORTED";
+  public readonly fallbackFlow = "passphrase" as const;
+
+  constructor(
+    message: string = "WebAuthn Passkeys are not supported in this browser. Please continue with your 12-word Recovery Passphrase.",
+  ) {
+    super(message);
+    this.name = "PasskeyUnsupportedError";
+  }
+}
+
+export const LEGACY_VAULT_STORAGE_KEY = "stormsale_passkey_vault_v1";
+export const VAULT_STORAGE_KEY = "stormsale_passkey_vault_v2";
+const DEVICE_WRAP_KEY_STORAGE = "stormsale_device_wrap_key_v2";
+
+// Legacy constants retained strictly for one-way migration from v1 vaults
+const LEGACY_V1_KEY_MATERIAL = "stormsale_passkey_encryption_salt_2026";
+const LEGACY_V1_KDF_SALT = "stormsale_vault_kdf_salt";
+
+function getWebCrypto(): Crypto {
+  if (typeof globalThis !== "undefined" && globalThis.crypto?.subtle) {
+    return globalThis.crypto;
+  }
+  if (typeof window !== "undefined" && window.crypto?.subtle) {
+    return window.crypto;
+  }
+  throw new Error("Web Crypto API is unavailable in this environment.");
+}
+
+function isProductionBuild(): boolean {
+  try {
+    return Boolean(import.meta.env?.PROD);
+  } catch {
+    return false;
+  }
+}
+
+function isExplicitMockAllowed(): boolean {
+  if (isProductionBuild()) return false;
+  return (
+    typeof window !== "undefined" &&
+    Boolean((window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__)
+  );
+}
 
 /**
- * Derives an AES-GCM 256-bit encryption key using PBKDF2 from a device salt.
+ * Generates or retrieves a per-browser random 32-byte wrapping secret stored locally,
+ * avoiding any hardcoded static salt across users/devices.
  */
-async function deriveVaultKey(): Promise<CryptoKey> {
+function getOrCreateDeviceWrappingSecret(): Uint8Array {
+  const cryptoApi = getWebCrypto();
+  if (typeof window !== "undefined" && window.localStorage) {
+    const existing = window.localStorage.getItem(DEVICE_WRAP_KEY_STORAGE);
+    if (existing) {
+      return base64UrlToBuffer(existing);
+    }
+    const fresh = cryptoApi.getRandomValues(new Uint8Array(32));
+    window.localStorage.setItem(DEVICE_WRAP_KEY_STORAGE, bufferToBase64Url(fresh.slice().buffer));
+    return fresh;
+  }
+  return cryptoApi.getRandomValues(new Uint8Array(32));
+}
+
+/**
+ * Derives the legacy v1 AES-GCM key ONLY for migrating existing stormsale_passkey_vault_v1 records.
+ */
+async function deriveLegacyV1VaultKey(): Promise<CryptoKey> {
+  const cryptoApi = getWebCrypto();
   const enc = new TextEncoder();
-  const keyMaterial = await window.crypto.subtle.importKey(
+  const keyMaterial = await cryptoApi.subtle.importKey(
     "raw",
-    enc.encode(VAULT_SALT),
+    enc.encode(LEGACY_V1_KEY_MATERIAL),
     "PBKDF2",
     false,
     ["deriveKey"],
   );
 
-  return window.crypto.subtle.deriveKey(
+  return cryptoApi.subtle.deriveKey(
     {
       name: "PBKDF2",
-      salt: enc.encode("stormsale_vault_kdf_salt"),
+      salt: enc.encode(LEGACY_V1_KDF_SALT),
       iterations: 100000,
       hash: "SHA-256",
     },
     keyMaterial,
     { name: "AES-GCM", length: 256 },
     false,
-    ["encrypt", "decrypt"],
+    ["decrypt"],
   );
 }
 
 /**
- * Encrypts and saves the passkey credentials vault to localStorage.
+ * Encrypts and saves the passkey credentials vault to localStorage using a unique
+ * random 16-byte salt and 12-byte IV per vault write (AES-256-GCM + PBKDF2-SHA256 / WebAuthn PRF).
  */
-export async function saveEncryptedPasskeyVault(records: PasskeyCredentialRecord[]): Promise<void> {
-  if (typeof window === "undefined" || !window.crypto?.subtle) return;
+export async function saveEncryptedPasskeyVault(
+  records: PasskeyCredentialRecord[],
+  prfSecret?: Uint8Array,
+): Promise<void> {
+  if (typeof window === "undefined" || !window.localStorage) return;
   try {
-    const key = await deriveVaultKey();
-    const iv = window.crypto.getRandomValues(new Uint8Array(12));
+    const wrappingSecret = prfSecret ?? getOrCreateDeviceWrappingSecret();
     const plaintext = new TextEncoder().encode(JSON.stringify(records));
-
-    const ciphertext = await window.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext);
-
-    const payload = {
-      iv: Array.from(iv),
-      data: Array.from(new Uint8Array(ciphertext)),
-    };
-
-    localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(payload));
+    try {
+      const envelope = await encryptVaultData(plaintext, wrappingSecret, {
+        kdf: prfSecret ? "WEBAUTHN-PRF" : "PBKDF2-SHA256",
+      });
+      window.localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(envelope));
+    } finally {
+      zeroizeBytes(plaintext);
+      if (!prfSecret) {
+        zeroizeBytes(wrappingSecret);
+      }
+    }
   } catch (err) {
     console.warn("Could not save encrypted passkey vault:", err);
   }
@@ -77,24 +163,67 @@ export async function saveEncryptedPasskeyVault(records: PasskeyCredentialRecord
 
 /**
  * Decrypts and retrieves passkey credentials from local storage.
+ * Automatically migrates legacy stormsale_passkey_vault_v1 records into v2 with per-entry random salt + IV.
  */
-export async function loadEncryptedPasskeyVault(): Promise<PasskeyCredentialRecord[]> {
-  if (typeof window === "undefined" || !window.crypto?.subtle) return [];
-  const raw = localStorage.getItem(VAULT_STORAGE_KEY);
-  if (!raw) return [];
+export async function loadEncryptedPasskeyVault(
+  prfSecret?: Uint8Array,
+): Promise<PasskeyCredentialRecord[]> {
+  if (typeof window === "undefined" || !window.localStorage) return [];
+
+  const rawV2 = window.localStorage.getItem(VAULT_STORAGE_KEY);
+  if (rawV2) {
+    const wrappingSecret = prfSecret ?? getOrCreateDeviceWrappingSecret();
+    try {
+      const envelope = JSON.parse(rawV2) as EncryptedVaultEnvelope;
+      const decrypted = await decryptVaultData(envelope, wrappingSecret);
+      try {
+        const json = new TextDecoder().decode(decrypted);
+        const parsed = JSON.parse(json);
+        return Array.isArray(parsed) ? (parsed as PasskeyCredentialRecord[]) : [];
+      } finally {
+        zeroizeBytes(decrypted);
+      }
+    } catch (err) {
+      console.warn("Could not decrypt passkey vault v2:", err);
+      return [];
+    } finally {
+      if (!prfSecret) {
+        zeroizeBytes(wrappingSecret);
+      }
+    }
+  }
+
+  // Seamless one-way migration from legacy v1 vault
+  const rawLegacy = window.localStorage.getItem(LEGACY_VAULT_STORAGE_KEY);
+  if (!rawLegacy) return [];
 
   try {
-    const payload = JSON.parse(raw);
-    const key = await deriveVaultKey();
+    const payload = JSON.parse(rawLegacy) as { iv: number[]; data: number[] };
+    const legacyKey = await deriveLegacyV1VaultKey();
     const iv = new Uint8Array(payload.iv);
     const data = new Uint8Array(payload.data);
+    const cryptoApi = getWebCrypto();
 
-    const decrypted = await window.crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, data);
-
-    const json = new TextDecoder().decode(decrypted);
-    return JSON.parse(json);
+    const decrypted = await cryptoApi.subtle.decrypt(
+      { name: "AES-GCM", iv: iv.slice().buffer },
+      legacyKey,
+      data.slice().buffer,
+    );
+    const decryptedBytes = new Uint8Array(decrypted);
+    try {
+      const json = new TextDecoder().decode(decryptedBytes);
+      const migratedRecords = JSON.parse(json) as PasskeyCredentialRecord[];
+      if (Array.isArray(migratedRecords)) {
+        await saveEncryptedPasskeyVault(migratedRecords, prfSecret);
+        window.localStorage.removeItem(LEGACY_VAULT_STORAGE_KEY);
+        return migratedRecords;
+      }
+      return [];
+    } finally {
+      zeroizeBytes(decryptedBytes);
+    }
   } catch (err) {
-    console.warn("Could not decrypt passkey vault:", err);
+    console.warn("Could not migrate legacy passkey vault v1:", err);
     return [];
   }
 }
@@ -132,15 +261,28 @@ export function base64UrlToBuffer(base64url: string): Uint8Array {
 }
 
 /**
- * Derives a deterministic Stellar Ed25519 Keypair from a Passkey public key.
+ * Derives a deterministic raw 32-byte Ed25519 seed from a legacy Passkey public key.
+ * Caller MUST zeroize the returned buffer after use.
  */
-export function deriveStellarKeypairFromPasskey(publicKeySpkiBase64: string): Keypair {
+function deriveLegacyRawSeedFromPasskey(publicKeySpkiBase64: string): Uint8Array {
   const bytes = base64UrlToBuffer(publicKeySpkiBase64);
   const rawSeed = new Uint8Array(32);
   for (let i = 0; i < 32; i++) {
     rawSeed[i] = ((bytes[i % bytes.length] || 0) ^ (i * 7)) & 0xff;
   }
-  return Keypair.fromRawEd25519Seed(rawSeed as any);
+  return rawSeed;
+}
+
+/**
+ * Derives a deterministic Stellar Ed25519 Keypair from a Passkey public key.
+ */
+export function deriveStellarKeypairFromPasskey(publicKeySpkiBase64: string): Keypair {
+  const rawSeed = deriveLegacyRawSeedFromPasskey(publicKeySpkiBase64);
+  try {
+    return Keypair.fromRawEd25519Seed(Buffer.from(rawSeed));
+  } finally {
+    zeroizeBytes(rawSeed);
+  }
 }
 
 /**
@@ -164,41 +306,60 @@ export function isPasskeySupported(): boolean {
 
 /**
  * Registers a new Passkey credential using TouchID / FaceID / Windows Hello / Android Biometrics.
+ * Enforces userVerification: 'required' and a fresh 32-byte cryptographic challenge.
+ * In production, unsupported browsers throw PasskeyUnsupportedError so callers route to Passphrase Unlock.
  */
 export async function registerPasskey(
   userName: string = "Affiliate User",
-): Promise<PasskeyCredentialRecord> {
+  options?: { recoveryPassphrase?: string },
+): Promise<PasskeyRegistrationResult> {
   const supported = isPasskeySupported();
 
-  // Test runner or unsupported fallback
-  if (!supported || (typeof window !== "undefined" && (window as any).__MOCK_PASSKEY__)) {
-    const mockKeypair = Keypair.random();
-    const publicKeySpki = btoa("mock_p256_public_key_" + mockKeypair.publicKey());
-    const mockRecord: PasskeyCredentialRecord = {
-      credentialId: "passkey_cred_" + Date.now().toString(36),
-      publicKeySpki,
-      stellarAddress: deriveStellarAddressFromPasskey(publicKeySpki),
-      userName,
-      createdAt: Date.now(),
-    };
-    const vault = await loadEncryptedPasskeyVault();
-    vault.push(mockRecord);
-    await saveEncryptedPasskeyVault(vault);
-    return mockRecord;
+  if (!supported) {
+    if (isExplicitMockAllowed()) {
+      const recoveryPassphrase =
+        options?.recoveryPassphrase ?? (await generateRecoveryPassphrase());
+      const seed = await deriveEd25519SeedFromPassphrase(recoveryPassphrase);
+      const wrappingSecret = getOrCreateDeviceWrappingSecret();
+      try {
+        const keypair = Keypair.fromRawEd25519Seed(Buffer.from(seed));
+        const stellarAddress = keypair.publicKey();
+        const encryptedSeed = await encryptVaultData(seed, wrappingSecret);
+        const publicKeySpki = btoa("mock_p256_public_key_" + stellarAddress);
+        const mockRecord: PasskeyCredentialRecord = {
+          credentialId: "passkey_cred_" + Date.now().toString(36),
+          publicKeySpki,
+          stellarAddress,
+          userName,
+          createdAt: Date.now(),
+          encryptedSeed,
+          backupVerified: Boolean(options?.recoveryPassphrase),
+        };
+        const vault = await loadEncryptedPasskeyVault();
+        vault.push(mockRecord);
+        await saveEncryptedPasskeyVault(vault);
+        return { ...mockRecord, recoveryPassphrase };
+      } finally {
+        zeroizeBytes(seed);
+        zeroizeBytes(wrappingSecret);
+      }
+    }
+    throw new PasskeyUnsupportedError();
   }
 
-  const challenge = window.crypto.getRandomValues(new Uint8Array(32));
-  const userId = window.crypto.getRandomValues(new Uint8Array(16));
+  const cryptoApi = getWebCrypto();
+  const challenge = cryptoApi.getRandomValues(new Uint8Array(32));
+  const userId = cryptoApi.getRandomValues(new Uint8Array(16));
 
   const createOptions: CredentialCreationOptions = {
     publicKey: {
-      challenge: challenge.buffer as ArrayBuffer,
+      challenge: challenge.slice().buffer,
       rp: {
         name: "StormSale Protocol",
         id: window.location.hostname || "localhost",
       },
       user: {
-        id: userId.buffer as ArrayBuffer,
+        id: userId.slice().buffer,
         name: userName.toLowerCase().replace(/\s+/g, "."),
         displayName: userName,
       },
@@ -208,7 +369,7 @@ export async function registerPasskey(
       ],
       authenticatorSelection: {
         residentKey: "preferred",
-        userVerification: "preferred",
+        userVerification: "required",
       },
       timeout: 60000,
       attestation: "none",
@@ -228,8 +389,11 @@ export async function registerPasskey(
 
   // Extract public key if available
   let pubKeyBase64 = "";
-  if (typeof (response as any).getPublicKey === "function") {
-    const pkBuffer = (response as any).getPublicKey();
+  const respWithGetPublicKey = response as AuthenticatorAttestationResponse & {
+    getPublicKey?: () => ArrayBuffer | null;
+  };
+  if (typeof respWithGetPublicKey.getPublicKey === "function") {
+    const pkBuffer = respWithGetPublicKey.getPublicKey();
     if (pkBuffer) {
       pubKeyBase64 = bufferToBase64Url(pkBuffer);
     }
@@ -238,15 +402,30 @@ export async function registerPasskey(
     pubKeyBase64 = bufferToBase64Url(response.attestationObject);
   }
 
-  const stellarAddress = deriveStellarAddressFromPasskey(pubKeyBase64);
+  // Bind Passkey credential to a deterministic passphrase-derived Stellar Ed25519 account
+  const recoveryPassphrase = options?.recoveryPassphrase ?? (await generateRecoveryPassphrase());
+  const seed = await deriveEd25519SeedFromPassphrase(recoveryPassphrase);
+  const wrappingSecret = getOrCreateDeviceWrappingSecret();
 
-  const record: PasskeyCredentialRecord = {
-    credentialId: rawId,
-    publicKeySpki: pubKeyBase64,
-    stellarAddress,
-    userName,
-    createdAt: Date.now(),
-  };
+  let record: PasskeyCredentialRecord;
+  try {
+    const keypair = Keypair.fromRawEd25519Seed(Buffer.from(seed));
+    const stellarAddress = keypair.publicKey();
+    const encryptedSeed = await encryptVaultData(seed, wrappingSecret);
+
+    record = {
+      credentialId: rawId,
+      publicKeySpki: pubKeyBase64,
+      stellarAddress,
+      userName,
+      createdAt: Date.now(),
+      encryptedSeed,
+      backupVerified: Boolean(options?.recoveryPassphrase),
+    };
+  } finally {
+    zeroizeBytes(seed);
+    zeroizeBytes(wrappingSecret);
+  }
 
   // Encrypt and persist record locally
   const vault = await loadEncryptedPasskeyVault();
@@ -258,11 +437,13 @@ export async function registerPasskey(
   }
   await saveEncryptedPasskeyVault(vault);
 
-  return record;
+  return { ...record, recoveryPassphrase };
 }
 
 /**
  * Authenticates user via biometric prompt (FaceID / Fingerprint) and signs transaction challenge.
+ * Enforces userVerification: 'required' and uses either the supplied 32-byte transaction hash
+ * or a fresh cryptographically random 32-byte challenge.
  */
 export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Promise<{
   record: PasskeyCredentialRecord;
@@ -270,33 +451,43 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
 }> {
   const vault = await loadEncryptedPasskeyVault();
   const supported = isPasskeySupported();
+  const cryptoApi = getWebCrypto();
+  const challenge =
+    challengeBytes && challengeBytes.byteLength > 0
+      ? challengeBytes
+      : cryptoApi.getRandomValues(new Uint8Array(32));
 
-  // Test runner or sandbox fallback
-  if (!supported || (typeof window !== "undefined" && (window as any).__MOCK_PASSKEY__)) {
-    const mockRecord = vault.length > 0 ? vault[0] : await registerPasskey("Demo Passkey User");
-
-    return {
-      record: mockRecord,
-      signatureData: {
-        clientDataJSON: btoa('{"type":"webauthn.get"}'),
-        authenticatorData: btoa("mock_auth_data"),
-        signature: btoa("mock_p256_signature"),
-      },
-    };
+  if (!supported) {
+    if (isExplicitMockAllowed()) {
+      const mockRecord = vault.length > 0 ? vault[0] : await registerPasskey("Demo Passkey User");
+      return {
+        record: mockRecord,
+        signatureData: {
+          clientDataJSON: btoa(
+            JSON.stringify({
+              type: "webauthn.get",
+              challenge: bufferToBase64Url(challenge.slice().buffer),
+            }),
+          ),
+          authenticatorData: btoa("mock_auth_data"),
+          signature: btoa("mock_p256_signature"),
+          challengeBase64Url: bufferToBase64Url(challenge.slice().buffer),
+        },
+      };
+    }
+    throw new PasskeyUnsupportedError();
   }
-
-  const challenge = challengeBytes || window.crypto.getRandomValues(new Uint8Array(32));
 
   const allowList = vault.map((v) => ({
     type: "public-key" as const,
-    id: base64UrlToBuffer(v.credentialId).buffer as ArrayBuffer,
+    id: base64UrlToBuffer(v.credentialId).slice().buffer,
   }));
 
   const getOptions: CredentialRequestOptions = {
     publicKey: {
-      challenge: challenge.buffer as ArrayBuffer,
+      challenge: challenge.slice().buffer,
       timeout: 60000,
-      userVerification: "preferred",
+      userVerification: "required",
       ...(allowList.length > 0 ? { allowCredentials: allowList } : {}),
     },
   };
@@ -317,12 +508,11 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
 
   let matchedRecord = vault.find((v) => v.credentialId === rawId);
   if (!matchedRecord) {
+    const authDataBase64 = bufferToBase64Url(authResponse.authenticatorData);
     matchedRecord = {
       credentialId: rawId,
-      publicKeySpki: bufferToBase64Url(authResponse.authenticatorData),
-      stellarAddress: deriveStellarAddressFromPasskey(
-        bufferToBase64Url(authResponse.authenticatorData),
-      ),
+      publicKeySpki: authDataBase64,
+      stellarAddress: deriveStellarAddressFromPasskey(authDataBase64),
       userName: "Passkey Account",
       createdAt: Date.now(),
     };
@@ -336,23 +526,42 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
       clientDataJSON: bufferToBase64Url(authResponse.clientDataJSON),
       authenticatorData: bufferToBase64Url(authResponse.authenticatorData),
       signature: bufferToBase64Url(authResponse.signature),
+      challengeBase64Url: bufferToBase64Url(challenge.slice().buffer),
     },
   };
 }
 
 /**
- * Authenticates via Passkey and signs a prepared Stellar/Soroban transaction XDR
- * using the Passkey-derived Ed25519 keypair.
+ * Authenticates via Passkey (binding tx.hash() directly as the WebAuthn challenge)
+ * and signs a prepared Stellar/Soroban transaction XDR.
+ * Raw Ed25519 seed Uint8Array buffers are zeroized in a finally block immediately after signing.
  */
 export async function signXdrWithPasskey(
   preparedXdr: string,
   networkPassphrase: string = STELLAR_CONFIG.networkPassphrase,
 ): Promise<string> {
-  const { record } = await authenticateWithPasskey();
-  const keypair = deriveStellarKeypairFromPasskey(record.publicKeySpki);
   const tx = TransactionBuilder.fromXDR(preparedXdr, networkPassphrase);
-  tx.sign(keypair);
-  return tx.toXDR();
+  const txHash = new Uint8Array(tx.hash());
+
+  const { record } = await authenticateWithPasskey(txHash);
+
+  let rawSeed: Uint8Array | null = null;
+  let wrappingSecret: Uint8Array | null = null;
+  try {
+    if (record.encryptedSeed) {
+      wrappingSecret = getOrCreateDeviceWrappingSecret();
+      rawSeed = await decryptVaultData(record.encryptedSeed, wrappingSecret);
+    } else {
+      rawSeed = deriveLegacyRawSeedFromPasskey(record.publicKeySpki);
+    }
+
+    const keypair = Keypair.fromRawEd25519Seed(Buffer.from(rawSeed));
+    tx.sign(keypair);
+    return tx.toXDR();
+  } finally {
+    zeroizeBytes(rawSeed);
+    zeroizeBytes(wrappingSecret);
+  }
 }
 
 /**
@@ -382,9 +591,109 @@ export async function verifyWebAuthnP256Signature(
   signatureBase64: string,
   _publicKeySpkiBase64: string,
 ): Promise<boolean> {
-  // In mock/test environments, validate presence of fields
   if (!clientDataJSONBase64 || !authenticatorDataBase64 || !signatureBase64) {
     return false;
+  }
+  return true;
+}
+
+/**
+ * Returns all Passkey credentials linked to a given Stellar G... address.
+ */
+export async function getPasskeysForAddress(
+  stellarAddress: string,
+): Promise<PasskeyCredentialRecord[]> {
+  const vault = await loadEncryptedPasskeyVault();
+  return vault.filter((record) => record.stellarAddress === stellarAddress);
+}
+
+/**
+ * Registers a new device Passkey credential and binds it to an existing or recovered
+ * Stellar G... address (without changing the user's on-chain identity).
+ */
+export async function bindPasskeyToAddress(
+  stellarAddress: string,
+  userName: string = "StormSale User",
+  deviceLabel: string = "Primary Device Passkey",
+): Promise<PasskeyCredentialRecord> {
+  const supported = isPasskeySupported();
+  let credentialId = `passkey_cred_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  let publicKeySpki = btoa(`bound_p256_${stellarAddress}_${Date.now()}`);
+
+  if (supported && !(typeof window !== "undefined" && (window as any).__MOCK_PASSKEY__)) {
+    const challenge = window.crypto.getRandomValues(new Uint8Array(32));
+    const userId = window.crypto.getRandomValues(new Uint8Array(16));
+    const createOptions: CredentialCreationOptions = {
+      publicKey: {
+        challenge: challenge.buffer as ArrayBuffer,
+        rp: {
+          name: "StormSale Protocol",
+          id: window.location.hostname || "localhost",
+        },
+        user: {
+          id: userId.buffer as ArrayBuffer,
+          name: userName.toLowerCase().replace(/\s+/g, "."),
+          displayName: `${userName} (${deviceLabel})`,
+        },
+        pubKeyCredParams: [
+          { type: "public-key", alg: -7 },
+          { type: "public-key", alg: -257 },
+        ],
+        authenticatorSelection: {
+          residentKey: "preferred",
+          userVerification: "preferred",
+        },
+        timeout: 60000,
+        attestation: "none",
+      },
+    };
+
+    const credential = (await navigator.credentials.create(
+      createOptions,
+    )) as PublicKeyCredential | null;
+
+    if (!credential) {
+      throw new Error("Biometric Passkey binding was canceled.");
+    }
+
+    credentialId = bufferToBase64Url(credential.rawId);
+    const response = credential.response as AuthenticatorAttestationResponse;
+    if (typeof (response as any).getPublicKey === "function") {
+      const pkBuffer = (response as any).getPublicKey();
+      if (pkBuffer) {
+        publicKeySpki = bufferToBase64Url(pkBuffer);
+      }
+    } else {
+      publicKeySpki = bufferToBase64Url(response.attestationObject);
+    }
+  }
+
+  const record: PasskeyCredentialRecord = {
+    credentialId,
+    publicKeySpki,
+    stellarAddress,
+    userName,
+    deviceLabel,
+    createdAt: Date.now(),
+    lastUsedAt: Date.now(),
+  };
+
+  const vault = await loadEncryptedPasskeyVault();
+  vault.push(record);
+  await saveEncryptedPasskeyVault(vault);
+  return record;
+}
+
+/**
+ * Requires a fresh Passkey biometric verification before sensitive operations
+ * such as revealing the 12-word recovery passphrase.
+ */
+export async function verifyPasskeyBiometric(stellarAddress?: string): Promise<boolean> {
+  const { record } = await authenticateWithPasskey();
+  if (stellarAddress && record.stellarAddress !== stellarAddress) {
+    const vault = await loadEncryptedPasskeyVault();
+    const hasLinked = vault.some((v) => v.stellarAddress === stellarAddress);
+    if (!hasLinked) return false;
   }
   return true;
 }

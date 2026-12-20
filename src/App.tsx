@@ -7,7 +7,7 @@ import { TransactionAnnouncementProvider } from "./context/TransactionAnnounceme
 import { SorobanEventsProvider } from "./context/SorobanEventsContext";
 import { useWeb3 } from "./hooks/useWeb3";
 import { usePreference } from "./hooks/usePreference";
-import { ConnectWalletModal } from "./components/shared/ConnectWalletModal";
+import { CryptoAuthModal } from "./components/shared/CryptoAuthModal";
 import { initTelegramWebApp, syncTelegramTheme, isTelegramMiniApp } from "./lib/telegram";
 import { MultiSigApprovalModal } from "./components/shared/MultiSigApprovalModal";
 import { RpcStatusModal } from "./components/shared/RpcStatusModal";
@@ -323,7 +323,7 @@ function Router() {
   if (isPublicLeaderboardOpen) {
     return (
       <>
-        <ConnectWalletModal />
+        <CryptoAuthModal isOpen={isAuthModalOpen} onClose={() => setIsAuthModalOpen(false)} />
         <div className="min-h-screen bg-slate-50 dark:bg-[#09090b] font-sans selection:bg-indigo-500/30">
           <header className="border-b border-slate-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/70 backdrop-blur-xl sticky top-0 z-50">
             <div className="container mx-auto px-4 py-3 flex justify-between items-center">
@@ -348,11 +348,11 @@ function Router() {
                 <ThemeToggle />
                 {!isConnected ? (
                   <Button
-                    onClick={openWalletModal}
+                    onClick={() => setIsAuthModalOpen(true)}
                     className="rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-bold text-xs h-9 px-4 shadow-sm"
                   >
                     <Zap className="w-3.5 h-3.5 mr-1.5" />
-                    Connect Wallet
+                    Sign In
                   </Button>
                 ) : (
                   <Button
@@ -372,7 +372,7 @@ function Router() {
             <AffiliateLeaderboard
               onSelectMilestones={() => {
                 if (!isConnected) {
-                  openWalletModal();
+                  setIsAuthModalOpen(true);
                 } else {
                   setIsPublicLeaderboardOpen(false);
                   setCurrentPage("affiliate");
@@ -388,7 +388,7 @@ function Router() {
   return (
     <>
       <OfflineActionQueueBanner />
-      <ConnectWalletModal />
+      <CryptoAuthModal isOpen={isAuthModalOpen} onClose={() => setIsAuthModalOpen(false)} />
       <MultiSigApprovalModal />
       <RpcStatusModal />
       <ZKProofVerifierModal
