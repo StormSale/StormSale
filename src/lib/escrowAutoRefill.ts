@@ -164,7 +164,7 @@ export async function depositEscrowRefillContractCall(params: {
   const amountStroops = BigInt(Math.floor(amountXlm * 1e7));
 
   // If mock wallet or sandbox, execute local state update
-  if (walletType === "mock" || !callerAddress) {
+  if (walletType === "demo" || !callerAddress) {
     const prev = mockCampaignBalances.get(campaignId) || {
       current: 120, // Low balance default in mock
       initial: 2480,

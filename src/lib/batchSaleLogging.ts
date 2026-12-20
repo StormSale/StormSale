@@ -550,7 +550,7 @@ async function processBatchChunk(
   stats: FootprintOptimizationStats;
 }> {
   // Mock mode strictly for tests or when "mock" connector is explicitly selected
-  const isMock = walletType === "mock";
+  const isMock = walletType === "demo" || walletType === "mock";
 
   if (isMock) {
     onProgress?.("simulating", undefined, "Simulating Soroban batch operations...");
@@ -850,14 +850,14 @@ export async function executeBatchSaleLogging(
           onProgress: onProgressCallback,
         };
 
-  const walletType: WalletType = options.walletType ?? "freighter";
+  const walletType: WalletType = options.walletType ?? "passkey";
   const onProgress = options.onProgress ?? onProgressCallback;
 
   if (walletType === "readonly") {
     throw new Error("Read-only wallet cannot sign batch transactions.");
   }
 
-  if (walletType !== "mock") {
+  if (walletType !== "demo") {
     const contractId = StrKey.isValidContract(STELLAR_CONFIG.contractId)
       ? STELLAR_CONFIG.contractId
       : FALLBACK_TEST_CONTRACT_ID;
@@ -1088,7 +1088,7 @@ export async function resumeFailedBatchLogging(
   advertiserAddress: string,
   sales: SaleItem[],
   failedBatchIndices: number[],
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   onProgress?: BatchProgressCallback,
   existingTracker?: BatchAllocationProgressTracker,
 ): Promise<BatchSaleSummaryReceipt> {

@@ -33,7 +33,7 @@ function getSubtle(): SubtleCrypto {
   return subtle;
 }
 
-function randomBytes(length: number): Uint8Array {
+function randomBytes(length: number): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(length);
   globalThis.crypto.getRandomValues(bytes);
   return bytes;
@@ -58,9 +58,9 @@ export async function encryptTempReceiveSeed(seed: string): Promise<TempReceiveV
   const key = await loadOrCreateDeviceKey();
   const iv = randomBytes(12);
   const ciphertext = await getSubtle().encrypt(
-    { name: "AES-GCM", iv },
+    { name: "AES-GCM", iv: iv.slice().buffer },
     key,
-    new TextEncoder().encode(seed),
+    new TextEncoder().encode(seed).slice().buffer,
   );
   return {
     publicKey: keypair.publicKey(),
@@ -72,9 +72,9 @@ export async function encryptTempReceiveSeed(seed: string): Promise<TempReceiveV
 export async function decryptTempReceiveSeed(record: TempReceiveVaultRecord): Promise<string> {
   const key = await loadOrCreateDeviceKey();
   const plaintext = await getSubtle().decrypt(
-    { name: "AES-GCM", iv: new Uint8Array(record.iv) },
+    { name: "AES-GCM", iv: new Uint8Array(record.iv).slice().buffer },
     key,
-    new Uint8Array(record.ciphertext),
+    new Uint8Array(record.ciphertext).slice().buffer,
   );
   return new TextDecoder().decode(plaintext);
 }

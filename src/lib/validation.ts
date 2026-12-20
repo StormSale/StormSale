@@ -173,11 +173,8 @@ export const getCreateCampaignSchema = (maxDecimals: number = 7) =>
       .string()
       .trim()
       .min(1, "Clearing period is required")
-      .refine((val) => /^\d+$/.test(val) && parseInt(val, 10) > 0, {
-        message: "Must be a positive number of seconds",
-      })
-      .refine((val) => parseInt(val, 10) >= 3600, {
-        message: "Clearing period must be at least 1 hour (3600 seconds)",
+      .refine((val) => /^\d+$/.test(val) && parseInt(val, 10) >= 0, {
+        message: "Must be 0 or a positive number of seconds",
       }),
 
     // Issue #156: Optional rolling 24-hour commission payout cap per affiliate

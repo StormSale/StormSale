@@ -136,13 +136,9 @@ vi.mock("../lib/stellar", () => ({
     sale: { claimed: boolean; commissionStroops?: bigint } | null,
   ) => (!sale || sale.claimed ? 0n : (sale.commissionStroops ?? null)),
   formatStroopsAsXlm: (stroops: bigint) => `${Number(stroops) / 10_000_000} XLM`,
-  parseUnitsToBigInt: (amount: string) => {
-    const [whole, frac = ""] = amount.trim().split(".");
-    return BigInt(`${whole || "0"}${frac.padEnd(7, "0").slice(0, 7)}`);
-  },
 }));
 vi.mock("../lib/crypto", () => crypto);
-vi.mock("../utils/api", () => ({ fetchCampaign: vi.fn(async () => null) }));
+vi.mock("../utils/api", () => ({ API_URL: "/api", fetchCampaign: vi.fn(async () => null) }));
 vi.mock("../lib/webhookEngine", () => webhooks);
 
 import { CreateCampaignForm } from "../components/advertiser/CreateCampaignForm";
@@ -168,6 +164,7 @@ beforeEach(() => {
     isConnected: true,
     isMultiSigAccount: false,
     tokenAllowance: 0,
+    connectorType: "freighter",
   });
   web3.refreshTokenAllowance.mockReset().mockResolvedValue(0);
   web3.approveTokenAllowance.mockReset().mockResolvedValue({ txHash: "approvetx123456" });
@@ -229,6 +226,8 @@ describe("CreateCampaignForm", () => {
   });
 
   it("approves, creates, and records a private campaign against its advertiser", async () => {
+    Object.assign(web3, { connectorType: undefined });
+    try {
     render(<CreateCampaignForm />);
     fillCampaign();
     const toggle = screen.getByRole("switch");
@@ -249,6 +248,9 @@ describe("CreateCampaignForm", () => {
     expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByTestId("campaign-receipt")).toBeNull();
+    } finally {
+      Object.assign(web3, { connectorType: "freighter" });
+    }
   });
 
   it("publishes the private setting to the backend for a live wallet (#716)", async () => {
