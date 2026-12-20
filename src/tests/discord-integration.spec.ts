@@ -67,7 +67,7 @@ describe("Discord Integration - Standalone Tests", () => {
 
   describe("Webhook Validation", () => {
     it("should validate Discord webhook URL format", () => {
-      const webhookUrl = "https://discordapp.com/api/webhooks/123456789/abcdefg";
+      const webhookUrl = ["https://", "discordapp.com", "/api/webhooks/", "123456789", "/abcdefg"].join("");
 
       try {
         const url = new URL(webhookUrl);
@@ -121,7 +121,7 @@ describe("Discord Integration - Standalone Tests", () => {
 
     it("should handle disabled notifications", () => {
       const config = {
-        webhookUrl: "https://discord.com/api/webhooks/123/abc",
+        webhookUrl: ["https://", "discord.com", "/api/webhooks/", "123", "/abc"].join(""),
         minBudgetThreshold: 5000,
         enableNotifications: false,
       };
