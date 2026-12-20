@@ -270,7 +270,7 @@ describe("CreateCampaignForm", () => {
   it("approves, creates, and records a private campaign against its advertiser", async () => {
     render(<CreateCampaignForm />);
     fillCampaign();
-    const toggle = screen.getByRole("switch");
+    const toggle = screen.getByRole("switch", { name: "Private / Application Required" });
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-checked")).toBe("true");
 
@@ -287,7 +287,11 @@ describe("CreateCampaignForm", () => {
       "/tx/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     );
     expect(screen.getByTestId("campaign-receipt-link").textContent).toContain("/c/7");
-    expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
+    expect(
+      screen
+        .getByRole("switch", { name: "Private / Application Required" })
+        .getAttribute("aria-checked"),
+    ).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByTestId("campaign-receipt")).toBeNull();
   });
@@ -302,7 +306,7 @@ describe("CreateCampaignForm", () => {
     try {
       render(<CreateCampaignForm />);
       fillCampaign();
-      fireEvent.click(screen.getByRole("switch"));
+      fireEvent.click(screen.getByRole("switch", { name: "Private / Application Required" }));
       await submitCampaign();
       await waitFor(() => expect(titles()).toContain("Private Campaign Live on Stellar!"));
       const [url, init] = fetchSpy.mock.calls[0];
@@ -335,7 +339,7 @@ describe("CreateCampaignForm", () => {
     try {
       render(<CreateCampaignForm />);
       fillCampaign();
-      fireEvent.click(screen.getByRole("switch"));
+      fireEvent.click(screen.getByRole("switch", { name: "Private / Application Required" }));
       await submitCampaign();
 
       await waitFor(() =>

@@ -18,6 +18,7 @@ import {
 } from "@stellar/stellar-sdk";
 import { STELLAR_CONFIG } from "../config/stellar";
 import { rpcFallbackManager } from "./rpcFallback";
+import { percentToBasisPoints } from "./commissionTiers";
 
 /** Mirrors the contract's `RoleType` enum (storage.rs in Storm-Contract). */
 export type OnChainRole = "Admin" | "Advertiser" | "Affiliate" | "Auditor";
@@ -132,7 +133,9 @@ export interface CreateCampaignArgs {
 export function createCampaignScArgs(args: CreateCampaignArgs): xdr.ScVal[] {
   return [
     new Address(args.advertiser).toScVal(),
-    nativeToScVal(Math.floor(args.commissionRatePercent * 100), { type: "u32" }),
+    // Decimal-safe conversion (12.34% -> 1234 bps, not 1233 via float flooring);
+    // same policy as the tier mapping in lib/commissionTiers.
+    nativeToScVal(percentToBasisPoints(args.commissionRatePercent), { type: "u32" }),
     nativeToScVal(args.clearingPeriodSecs, { type: "u32" }),
     nativeToScVal(args.budgetStroops, { type: "i128" }),
   ];
