@@ -161,9 +161,11 @@ describe("[Affiliate] Auditable Payout & History Ledger Suite (#51)", () => {
     expect(filterUnlocked.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("preserves empty state when initialized without sales in production mode", () => {
+  it("shows connect-wallet state (never mock rows) without sales or wallet in production mode", () => {
+    // #709: live mode loads get_sale for the connected wallet; with no wallet
+    // it shows the connect state instead of the old empty/mock list.
     render(<SalesList />);
-    expect(screen.getByTestId("sales-empty-state")).toBeTruthy();
-    expect(screen.getByText("No sales found")).toBeTruthy();
+    expect(screen.getByTestId("sales-connect-wallet")).toBeTruthy();
+    expect(screen.queryByTestId("sales-empty-state")).toBeNull();
   });
 });
