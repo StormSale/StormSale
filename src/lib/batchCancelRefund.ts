@@ -98,6 +98,7 @@ export async function cancelBatchSaleContractCall(
   // Handle mock/testing mode
   if (
     walletType === "demo" ||
+    walletType === "mock" ||
     (typeof window !== "undefined" &&
       (window as unknown as { __MOCK_CANCEL__?: boolean }).__MOCK_CANCEL__)
   ) {

@@ -45,9 +45,15 @@ export interface Web3ContextType {
   xlmBalance: string;
   assetBalances: Record<SupportedEscrowAssetCode, string>;
   connectorType: WalletType | null;
+  isWalletModalOpen: boolean;
+  ledgerBipPath: string;
+  setLedgerBipPath: (path: string) => void;
+  openWalletModal: () => void;
+  closeWalletModal: () => void;
   connectWallet: (
     connectorType?: WalletType,
     customAddress?: string,
+    derivationPath?: string,
   ) => Promise<void>;
   disconnectWallet: () => void;
   updateUserRole: (role: string) => Promise<void>;
@@ -176,4 +182,6 @@ export interface Web3ContextType {
   // Stellar SEP-0010 Challenge-Response Authentication (#112)
   sep10Session: Sep10AuthSession | null;
   authenticateSep10: (role?: string) => Promise<Sep10AuthResult>;
+  isContractPaused: boolean;
+  refreshContractPaused: () => Promise<void>;
 }

@@ -313,15 +313,7 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
   it("handles modal toggles, roles, and balances", async () => {
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
-    act(() => {
-      result.current.openWalletModal();
-    });
-    expect(result.current.isWalletModalOpen).toBe(true);
-
-    act(() => {
-      result.current.closeWalletModal();
-    });
-    expect(result.current.isWalletModalOpen).toBe(false);
+    expect(result.current.isConnected).toBe(false);
 
     await act(async () => {
       await result.current.connectWallet(

@@ -5,9 +5,9 @@ import {
   logSaleContractCall,
   claimPayoutContractCall,
   refundCampaignEscrowContractCall,
+  decodeSorobanContractError,
   auditSaleContractCall,
   executeSplitContractCall,
-  decodeSorobanContractError,
   type WalletType,
 } from "../../../lib/stellar";
 import { topUpCampaignEscrowContractCall } from "../../../lib/escrowTopUp";
@@ -58,8 +58,16 @@ interface UseSorobanOperationsParams {
 
 const isCryptographicSigner = (
   connector: WalletType | null,
-): connector is "passkey" | "passphrase" =>
-  connector === "passkey" || connector === "passphrase";
+): connector is "passkey" | "passphrase" | "freighter" | "albedo" | "xbull" | "ledger" =>
+  connector === "passkey" ||
+  connector === "passphrase" ||
+  connector === "freighter" ||
+  connector === "albedo" ||
+  connector === "xbull" ||
+  connector === "ledger";
+
+const isSandboxWallet = (connector: WalletType | null): boolean =>
+  connector === "demo" || connector === "mock";
 
 export function useSorobanOperations({
   userAddress,
@@ -81,7 +89,7 @@ export function useSorobanOperations({
     clearingPeriodSecs: number,
     assetCode: SupportedEscrowAssetCode = "XLM",
   ) => {
-    if (!userAddress) throw new Error("Passkey account not signed in");
+    if (!userAddress) throw new Error("Wallet not connected");
 
     return executeWithOptimismAndQueue(
       "create_campaign",
@@ -193,7 +201,7 @@ export function useSorobanOperations({
     recruiterAddress?: string,
     commissionRatePercent?: number,
   ) => {
-    if (!userAddress) throw new Error("Passkey account not signed in");
+    if (!userAddress) throw new Error("Wallet not connected");
 
     return executeWithOptimismAndQueue(
       "log_sale",
@@ -210,7 +218,7 @@ export function useSorobanOperations({
           `[Soroban] Logging sale for Campaign #${campaignId}: Affiliate=${affiliateAddress}, Amount=${amountXlm} XLM`,
         );
 
-        if (!isWalletExtensionConnector(connectorType)) {
+        if (!isCryptographicSigner(connectorType)) {
           // #713: never fabricate a sale confirmation. log_sale requires a
           // real Stellar wallet that can sign the Soroban invocation.
           throw new Error(
@@ -271,7 +279,7 @@ export function useSorobanOperations({
     assetCode?: SupportedEscrowAssetCode,
     payoutAmount?: number,
   ) => {
-    if (!userAddress) throw new Error("Passkey account not signed in");
+    if (!userAddress) throw new Error("Wallet not connected");
     if (isAffiliatePaused(userAddress)) {
       throw new Error(
         `Payout claim rejected: Affiliate address ${userAddress} is paused due to fraud risk review.`,
@@ -325,7 +333,7 @@ export function useSorobanOperations({
         }
 
         const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
-        if (connectorType === "demo") {
+        if (isSandboxWallet(connectorType)) {
           try {
             const { fetchAffiliateMaturedClaims } = await import("../../../lib/batchClaim");
             const camps = await fetchAffiliateMaturedClaims(userAddress);
@@ -363,7 +371,7 @@ export function useSorobanOperations({
   };
 
   const refundCampaignEscrow = async (campaignId: number) => {
-    if (!userAddress) throw new Error("Passkey account not signed in");
+    if (!userAddress) throw new Error("Wallet not connected");
 
     return executeWithOptimismAndQueue(
       "refund_escrow",
@@ -406,7 +414,7 @@ export function useSorobanOperations({
     amount: number,
     assetCode: SupportedEscrowAssetCode = "XLM",
   ) => {
-    if (!userAddress) throw new Error("Passkey account not signed in");
+    if (!userAddress) throw new Error("Wallet not connected");
 
     return executeWithOptimismAndQueue(
       "topup_escrow",
@@ -451,8 +459,8 @@ export function useSorobanOperations({
           return res;
         }
 
-        if (connectorType !== "demo") {
-          throw new Error(`Escrow top-up is not supported for ${connectorType} mode.`);
+        if (!isSandboxWallet(connectorType)) {
+          throw new Error(`Escrow top-up is not supported for ${connectorType} wallets.`);
         }
         const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
         if (typeof window !== "undefined" && window.localStorage) {
@@ -482,7 +490,7 @@ export function useSorobanOperations({
     splitPlan?: SplitPlan | null,
     autoSwap?: AutoSwapConfig | null,
   ) => {
-    if (!userAddress) throw new Error("Passkey account not signed in");
+    if (!userAddress) throw new Error("Wallet not connected");
     if (isAffiliatePaused(userAddress)) {
       throw new Error(
         `Payout claim rejected: Affiliate address ${userAddress} is paused due to fraud risk review.`,
@@ -498,11 +506,11 @@ export function useSorobanOperations({
     const res = await executeBatchCommissionClaim(
       userAddress,
       campaigns,
-      connectorType || "passkey",
+      connectorType || "freighter",
       splitPlan,
       autoSwap,
     );
-    if (connectorType === "demo") {
+    if (isSandboxWallet(connectorType)) {
       setXlmBalance((prev) => (parseFloat(prev || "0") + res.totalClaimedXlm).toFixed(2));
     } else {
       setTimeout(() => refreshBalance(userAddress), 1000);
@@ -562,7 +570,7 @@ export function useSorobanOperations({
   });
 
   const auditSaleOnChain = async (campaignId: number, saleId: string, approved: boolean) => {
-    if (!userAddress) throw new Error("Passkey account not signed in");
+    if (!userAddress) throw new Error("Wallet not connected");
     return executeWithOptimismAndQueue(
       "audit_sale",
       `Audit sale ${saleId} on Campaign #${campaignId}`,
@@ -583,7 +591,7 @@ export function useSorobanOperations({
   };
 
   const executeSplitOnChain = async (campaignId: number, amount: number) => {
-    if (!userAddress) throw new Error("Passkey account not signed in");
+    if (!userAddress) throw new Error("Wallet not connected");
     return executeWithOptimismAndQueue(
       "execute_split",
       `Execute commission split for Campaign #${campaignId}`,
