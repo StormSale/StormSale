@@ -112,14 +112,30 @@ export const ContractTTLRestorer: React.FC<ContractTTLRestorerProps> = ({
 
       if (result.success) {
         showNotification({
-          type: "success",
-          title: "Contract State Rent Extended!",
-          message: `Successfully extended TTL to ledger #${result.newLiveUntil.toLocaleString()}.`,
+          type: result.refreshError ? "warning" : "success",
+          title: result.refreshError
+            ? "Extension Confirmed — Refresh Failed"
+            : "Contract State Rent Extended!",
+          message:
+            result.message ||
+            (result.newLiveUntil !== null
+              ? `Successfully extended TTL to ledger #${result.newLiveUntil.toLocaleString()}.`
+              : `TTL transaction ${result.txHash} confirmed on-chain.`),
         });
 
-        const refreshed = await fetchContractInstanceTTL(contractAddress);
-        setTtlInfo(refreshed);
-        if (onExtended) onExtended(refreshed);
+        try {
+          const refreshed = await fetchContractInstanceTTL(contractAddress);
+          setTtlInfo(refreshed);
+          setLoadError(null);
+          if (onExtended) onExtended(refreshed);
+        } catch (refreshErr) {
+          // Confirmed transaction stands; retained TTL is stale, not failed.
+          setLoadError(
+            `Extension confirmed (tx ${result.txHash}), but refreshing TTL failed: ${
+              decodeSorobanContractError(refreshErr) || "RPC unavailable"
+            }. Displayed TTL is stale — retry inspection, do not extend again yet.`,
+          );
+        }
       }
     } catch (err: unknown) {
       showNotification({
@@ -193,6 +209,15 @@ export const ContractTTLRestorer: React.FC<ContractTTLRestorerProps> = ({
 
   return (
     <div className={`space-y-4 ${className}`}>
+      {loadError && (
+        <div
+          role="alert"
+          className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 text-amber-800 dark:text-amber-300 text-xs sm:text-sm"
+        >
+          <strong>Stale TTL data:</strong> {loadError} The TTL below is the last
+          successfully loaded snapshot.
+        </div>
+      )}
       {/* Alert Banner when TTL requires restoration (< 10,000 ledgers) */}
       {ttlInfo.requiresRestoration && (
         <div

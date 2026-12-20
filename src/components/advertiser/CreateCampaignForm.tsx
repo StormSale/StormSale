@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { InputField } from "../../components/ui/input-group";
@@ -20,8 +20,25 @@ import {
   isPlainDecimalAmount,
 } from "../../lib/validation";
 import { CONTRACT_ADDRESSES } from "../../config/contracts";
-import { decodeSorobanContractError, formatStellarAddress } from "../../lib/stellar";
+import {
+  createTargetedCampaignContractCall,
+  decodeSorobanContractError,
+  formatStellarAddress,
+  parseUnitsToBigInt,
+  type AudienceType,
+} from "../../lib/stellar";
 import { postCampaignMetadata } from "../../lib/api";
+import {
+  announceCampaignsChanged,
+  canCreateCampaigns,
+  fundingBreakdown,
+} from "../../lib/advertiserLive";
+import { useCreateCampaignFee, useOnChainRole } from "../../hooks/useAdvertiserLive";
+import {
+  AdvertiserRoleBanner,
+  CampaignReceiptCard,
+  FundingBreakdownPanel,
+} from "./AdvertiserLivePanels";
 import {
   Zap,
   Target,
@@ -40,6 +57,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { setCampaignVisibility } from "../../lib/campaignAccess";
+import { publishCampaignPolicy } from "../../lib/applicationsApi";
 import { SUPPORTED_ESCROW_ASSETS } from "../../config/stellar";
 import type { SupportedEscrowAssetCode } from "../../config/stellar";
 import { LandingVariantConfig } from "./LandingVariantConfig";
@@ -98,14 +116,16 @@ export const CreateCampaignForm = () => {
   // Private campaigns require affiliates to apply and be approved before they
   // can generate tracking links or be credited with sales.
   const [isPrivate, setIsPrivate] = useState(false);
+  const [audienceType, setAudienceType] = useState<AudienceType>("B2C");
   const [abTestingEnabled, setAbTestingEnabled] = useState(false);
   const [landingVariants, setLandingVariants] = useState<LandingPageVariant[]>([
     { id: "var_a", name: "Variant A (Control)", url: "https://", weight: 50 },
     { id: "var_b", name: "Variant B (Promo)", url: "https://", weight: 50 },
   ]);
   const [lastCreatedCampaign, setLastCreatedCampaign] = useState<{
-    campaignId: number;
+    campaignId: number | null;
     txHash?: string;
+    asset: SupportedEscrowAssetCode;
   } | null>(null);
 
   const [assetAllowances, setAssetAllowances] = useState<Record<SupportedEscrowAssetCode, number>>({
@@ -118,6 +138,7 @@ export const CreateCampaignForm = () => {
     createCampaignOnChain,
     isConnected,
     userAddress,
+    connectorType,
     xlmBalance,
     tokenAllowance,
     refreshTokenAllowance,
@@ -126,6 +147,13 @@ export const CreateCampaignForm = () => {
     isMultiSigAccount,
     openMultiSigModal,
   } = useWeb3();
+  const isSigningWallet =
+    connectorType === "freighter" ||
+    connectorType === "albedo" ||
+    connectorType === "xbull" ||
+    connectorType === "ledger" ||
+    connectorType === "passkey";
+  const isLiveWallet = Boolean(isConnected && userAddress && isSigningWallet);
   const { showNotification } = useNotification();
   const { hasCapability, currentRole } = useOrganization();
   const canCreateCampaign = hasCapability("campaign:create");
@@ -178,6 +206,60 @@ export const CreateCampaignForm = () => {
     isValidBudget &&
     toStroops(budget) > toStroops(spendableXlm);
   const isReserveBlocked = isReservePending || exceedsSpendable;
+
+  // #694: create_campaign rejects wallets without the on-chain Advertiser
+  // (or Admin) role, so check it before the user signs anything.
+  const onChainRole = useOnChainRole(userAddress);
+  const isRoleBlocked =
+    onChainRole.status === "ready" && !!onChainRole.role && !canCreateCampaigns(onChainRole.role);
+
+  // #697: dry-run create_campaign for the network fee and check that
+  // spendable XLM covers budget + fee, not the budget alone.
+  const commissionNum = Number(commissionRate);
+  const clearingNum = Number(clearingPeriod);
+  const feeArgs = useMemo(
+    () =>
+      isConnected &&
+      userAddress &&
+      isValidBudget &&
+      commissionNum > 0 &&
+      commissionNum <= 100 &&
+      Number.isInteger(clearingNum) &&
+      clearingNum > 0
+        ? {
+            advertiser: userAddress,
+            commissionRatePercent: commissionNum,
+            clearingPeriodSecs: clearingNum,
+            budgetStroops: parseUnitsToBigInt(
+              budget,
+              SUPPORTED_ESCROW_ASSETS[selectedAsset].decimals,
+            ),
+            audience: audienceType,
+          }
+        : null,
+    [
+      isConnected,
+      userAddress,
+      isValidBudget,
+      commissionNum,
+      clearingNum,
+      budget,
+      selectedAsset,
+      audienceType,
+    ],
+  );
+  const feeEstimate = useCreateCampaignFee(isRoleBlocked ? null : feeArgs);
+  const breakdown =
+    feeArgs && feeEstimate.status === "ready" && feeEstimate.feeStroops !== null && isReserveReady
+      ? fundingBreakdown({
+          budgetStroops: feeArgs.budgetStroops,
+          feeStroops: feeEstimate.feeStroops,
+          spendableXlm,
+          budgetIsXlm: isXlmBudget,
+        })
+      : null;
+  const isFeeBlocked = !!breakdown && !breakdown.sufficient;
+  const isLiveBlocked = isRoleBlocked || isFeeBlocked;
 
   // Max must never offer an amount that could break the real reserve, so it is
   // unavailable while live Horizon data is missing (subentries unknown).
@@ -325,6 +407,16 @@ export const CreateCampaignForm = () => {
       return;
     }
 
+    if (!isSigningWallet) {
+      showNotification({
+        type: "error",
+        title: "Signing Wallet Required",
+        message:
+          "Campaign creation requires a signing wallet (Freighter, Albedo, xBull, Ledger, or Passkey). Read-only and demo connections cannot create campaigns.",
+      });
+      return;
+    }
+
     // Enforce the Stellar minimum reserve: escrow can only draw from spendable balance.
     if (isReservePending) {
       showNotification({
@@ -340,6 +432,24 @@ export const CreateCampaignForm = () => {
         type: "error",
         title: "Insufficient Spendable Balance",
         message: `Budget exceeds your spendable balance of ${formatXlm(spendableXlm)} XLM. ${formatXlm(reserveXlm)} XLM is locked by the Stellar minimum reserve.`,
+      });
+      return;
+    }
+
+    if (isRoleBlocked) {
+      showNotification({
+        type: "error",
+        title: "Advertiser Role Required",
+        message: `This wallet's on-chain role is ${onChainRole.role}. Ask a StormSale admin to grant the Advertiser role before creating a campaign.`,
+      });
+      return;
+    }
+
+    if (isFeeBlocked && breakdown) {
+      showNotification({
+        type: "error",
+        title: "Insufficient XLM for Budget + Fee",
+        message: `You need ${formatXlm(breakdown.shortfallXlm)} more spendable XLM to cover the budget and the estimated network fee.`,
       });
       return;
     }
@@ -386,31 +496,53 @@ export const CreateCampaignForm = () => {
         message: `Locking ${budgetNum} ${selectedAsset} budget and creating campaign on Stellar...`,
       });
 
-      const campaignResult = await createCampaignOnChain(
-        result.data.campaignName,
-        budgetNum,
-        Number(result.data.commissionRate),
-        parseInt(result.data.clearingPeriod, 10),
-        selectedAsset,
-      );
+      const campaignResult =
+        audienceType === "B2B" && userAddress
+          ? await createTargetedCampaignContractCall(
+              userAddress,
+              Number(result.data.commissionRate),
+              parseInt(result.data.clearingPeriod, 10),
+              budgetNum,
+              audienceType,
+              connectorType || "freighter",
+              selectedAsset,
+            )
+          : await createCampaignOnChain(
+              result.data.campaignName,
+              budgetNum,
+              Number(result.data.commissionRate),
+              parseInt(result.data.clearingPeriod, 10),
+              selectedAsset,
+            );
 
       // Record the access policy. This runs after the budget is already locked
       // in escrow, so a failure here must not be reported as a failed
       // creation: the campaign exists, and retrying would lock a second escrow.
       let visibilitySaved = true;
       try {
+        if (campaignResult.campaignId === null) {
+          throw new Error("the contract did not report the new campaign id");
+        }
         setCampaignVisibility(
           campaignResult.campaignId,
           userAddress ?? "",
           isPrivate ? "private" : "public",
         );
+        // #716: affiliates on other devices read the setting from the backend.
+        if (isLiveWallet) {
+          await publishCampaignPolicy(
+            campaignResult.campaignId,
+            userAddress ?? "",
+            isPrivate ? "private" : "public",
+          );
+        }
       } catch (visibilityError: any) {
         visibilitySaved = false;
         console.error("Campaign created, but its access setting was not saved:", visibilityError);
         showNotification({
           type: "warning",
           title: "Campaign Created — Access Setting Not Saved",
-          message: `Campaign #${campaignResult.campaignId} is live on-chain, but its ${
+          message: `Campaign ${campaignResult.campaignId === null ? "" : `#${campaignResult.campaignId} `}is live on-chain, but its ${
             isPrivate ? "private" : "public"
           } setting could not be saved: ${visibilityError?.message ?? "unknown error"}. Do not create it again.`,
         });
@@ -420,6 +552,16 @@ export const CreateCampaignForm = () => {
       // (campaignId, txHash) so title/description survive across
       // browsers/devices (#702). Non-fatal: the campaign is already live.
       try {
+        if (
+          campaignResult.campaignId === null ||
+          !Number.isInteger(campaignResult.campaignId) ||
+          campaignResult.campaignId <= 0 ||
+          !/^[0-9a-f]{64}$/i.test(campaignResult.txHash ?? "")
+        ) {
+          throw new Error(
+            "No confirmed on-chain campaign ID/transaction hash; metadata was not saved.",
+          );
+        }
         await postCampaignMetadata({
           campaignId: campaignResult.campaignId,
           txHash: campaignResult.txHash ?? "",
@@ -434,7 +576,10 @@ export const CreateCampaignForm = () => {
         showNotification({
           type: "warning",
           title: "Campaign Created — Metadata Not Saved",
-          message: `Campaign #${campaignResult.campaignId} is live on-chain, but its name/description could not be saved to the backend and will show as "Campaign #${campaignResult.campaignId}" until saved. Do not create it again.`,
+          message:
+            campaignResult.campaignId === null
+              ? "The campaign is live on-chain, but the contract did not report its id, so its name/description could not be saved to the backend. Do not create it again."
+              : `Campaign #${campaignResult.campaignId} is live on-chain, but its name/description could not be saved to the backend and will show as "Campaign #${campaignResult.campaignId}" until saved. Do not create it again.`,
         });
       }
 
@@ -444,15 +589,17 @@ export const CreateCampaignForm = () => {
           isPrivate && visibilitySaved
             ? "Private Campaign Live on Stellar!"
             : "Campaign Escrow Live on Stellar!",
-        message: `Campaign #${campaignResult.campaignId} deployed with ${selectedAsset} escrow. Tx: ${
+        message: `Campaign ${campaignResult.campaignId === null ? "" : `#${campaignResult.campaignId} `}deployed with ${selectedAsset} escrow. Tx: ${
           campaignResult.txHash ? campaignResult.txHash.slice(0, 10) + "..." : "Confirmed"
         }`,
       });
 
       setLastCreatedCampaign({
         campaignId: campaignResult.campaignId,
-        txHash: campaignResult.txHash ?? "",
+        txHash: campaignResult.txHash,
+        asset: selectedAsset,
       });
+      announceCampaignsChanged();
 
       setFlowStep("success");
       // The escrow deposit just reduced the on-chain XLM balance; reload the
@@ -481,43 +628,24 @@ export const CreateCampaignForm = () => {
   };
 
   const presetPeriods = [
+    { label: "Instant (0s — Testnet / Fast Payout)", value: "0" },
     { label: "1 Hour", value: "3600" },
     { label: "24 Hours", value: "86400" },
     { label: "7 Days", value: "604800" },
-    { label: "30 Days", value: "2592000" },
+    { label: "14 Days", value: "1209600" },
   ];
 
   return (
     <div className="max-w-4xl mx-auto space-y-8">
-      {/* Success Notification Banner for Newly Created Campaign */}
-      {lastCreatedCampaign && flowStep === "success" && (
-        <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 flex items-start justify-between">
-          <div className="flex items-start space-x-3">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-            <div>
-              <h5 className="font-bold text-sm text-emerald-950 dark:text-emerald-200">
-                Campaign #{lastCreatedCampaign.campaignId} Successfully Initialized
-              </h5>
-              <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-0.5">
-                On-chain escrow is funded and ready to record affiliate conversions in{" "}
-                {selectedAsset}.
-              </p>
-              {lastCreatedCampaign.txHash && (
-                <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400 block mt-1">
-                  Tx Hash: {lastCreatedCampaign.txHash}
-                </span>
-              )}
-            </div>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setLastCreatedCampaign(null)}
-            className="text-xs text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40"
-          >
-            Dismiss
-          </Button>
-        </div>
+      {/* #698: the receipt stays until dismissed, even after the form is reused. */}
+      {lastCreatedCampaign && (
+        <CampaignReceiptCard
+          campaignId={lastCreatedCampaign.campaignId}
+          txHash={lastCreatedCampaign.txHash}
+          advertiser={userAddress}
+          asset={lastCreatedCampaign.asset}
+          onDismiss={() => setLastCreatedCampaign(null)}
+        />
       )}
 
       <Card className="border-0 shadow-xl bg-white/80 dark:bg-zinc-900/80 backdrop-blur-md rounded-3xl overflow-hidden">
@@ -577,10 +705,44 @@ export const CreateCampaignForm = () => {
               </InputField>
 
               <InputField
+                label="Campaign Audience Mode"
+                description="Choose between B2C Creator referrals or B2B Partner enterprise distribution"
+                required
+              >
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setAudienceType("B2C")}
+                    className={`h-12 px-4 rounded-xl border text-sm font-semibold transition-all ${
+                      audienceType === "B2C"
+                        ? "border-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300"
+                        : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400"
+                    }`}
+                  >
+                    B2C Creator
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAudienceType("B2B")}
+                    className={`h-12 px-4 rounded-xl border text-sm font-semibold transition-all ${
+                      audienceType === "B2B"
+                        ? "border-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300"
+                        : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400"
+                    }`}
+                  >
+                    B2B Partner
+                  </button>
+                </div>
+              </InputField>
+
+              <InputField
                 label="Campaign Description"
+                htmlFor="campaign-description"
                 description="Shown to affiliates; saved to the backend after on-chain confirmation"
               >
                 <Input
+                  id="campaign-description"
+                  aria-label="Campaign Description"
                   value={campaignDescription}
                   onChange={(e) => setCampaignDescription(e.target.value)}
                   placeholder="e.g., 20% commission on premium subscriptions"
@@ -589,16 +751,20 @@ export const CreateCampaignForm = () => {
               </InputField>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                <InputField label="Product URL" description="Landing page affiliates promote">
+                <InputField label="Product URL" htmlFor="campaign-product-url" description="Landing page affiliates promote">
                   <Input
+                    id="campaign-product-url"
+                    aria-label="Product URL"
                     value={productUrl}
                     onChange={(e) => setProductUrl(e.target.value)}
                     placeholder="https://example.com/product"
                     className="h-12 border-slate-200 dark:border-zinc-800 focus:ring-indigo-600 dark:focus:ring-indigo-500 rounded-xl bg-slate-50 dark:bg-zinc-950"
                   />
                 </InputField>
-                <InputField label="Brand" description="Brand name shown with the campaign">
+                <InputField label="Brand" htmlFor="campaign-brand" description="Brand name shown with the campaign">
                   <Input
+                    id="campaign-brand"
+                    aria-label="Brand"
                     value={brand}
                     onChange={(e) => setBrand(e.target.value)}
                     placeholder="e.g., Acme"
@@ -864,12 +1030,12 @@ export const CreateCampaignForm = () => {
                     <TerminologyTooltip term="clearing_period" iconOnly />
                   </span>
                 }
-                description="Time before affiliates can claim commissions (min 1 hour)"
+                description="Time before affiliates can claim commissions (0s for instant payout)"
                 error={errors.clearingPeriod}
                 required
               >
                 <div className="space-y-4">
-                  <div className="flex gap-3">
+                  <div className="flex flex-wrap gap-3">
                     {presetPeriods.map((period) => (
                       <Button
                         key={period.value}
@@ -1290,6 +1456,21 @@ export const CreateCampaignForm = () => {
 
               {/* ACTION BUTTONS: Sequential 1-Click vs Step-by-Step */}
               <div className="space-y-3 pt-2">
+                {userAddress && (
+                  <AdvertiserRoleBanner
+                    address={userAddress}
+                    status={onChainRole.status}
+                    role={onChainRole.role}
+                    error={onChainRole.error}
+                    onRetry={onChainRole.retry}
+                  />
+                )}
+                <FundingBreakdownPanel
+                  asset={selectedAsset}
+                  status={feeEstimate.status}
+                  breakdown={breakdown}
+                  error={feeEstimate.error}
+                />
                 {isMultiSigAccount && (
                   <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-between text-xs text-amber-800 dark:text-amber-300">
                     <div className="flex items-center space-x-2">
@@ -1314,7 +1495,9 @@ export const CreateCampaignForm = () => {
                       type="submit"
                       loading={isExecuting}
                       cooldown
-                      disabled={isExecuting || !canCreateCampaign || isReserveBlocked}
+                      disabled={
+                        isExecuting || !canCreateCampaign || isReserveBlocked || isLiveBlocked
+                      }
                       title={
                         exceedsSpendable
                           ? `Budget exceeds your spendable balance of ${formatXlm(spendableXlm)} XLM`
@@ -1369,7 +1552,9 @@ export const CreateCampaignForm = () => {
                     type="submit"
                     loading={isExecuting}
                     cooldown
-                    disabled={isExecuting || !canCreateCampaign || isReserveBlocked}
+                    disabled={
+                      isExecuting || !canCreateCampaign || isReserveBlocked || isLiveBlocked
+                    }
                     title={
                       exceedsSpendable
                         ? `Budget exceeds your spendable balance of ${formatXlm(spendableXlm)} XLM`

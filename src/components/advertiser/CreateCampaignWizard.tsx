@@ -1,12 +1,26 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../ui/card";
 import { useSafeWeb3 } from "../../hooks/useWeb3";
 import { useNotification } from "../../context/NotificationContext";
-import { decodeSorobanContractError } from "../../lib/stellar";
+import { useAccountReserve } from "../../hooks/useAccountReserve";
+import { useCreateCampaignFee, useOnChainRole } from "../../hooks/useAdvertiserLive";
+import {
+  announceCampaignsChanged,
+  campaignShareLink,
+  canCreateCampaigns,
+  fundingBreakdown,
+} from "../../lib/advertiserLive";
+import { decodeSorobanContractError, parseUnitsToBigInt } from "../../lib/stellar";
 import { postCampaignMetadata } from "../../lib/api";
+import { SUPPORTED_ESCROW_ASSETS } from "../../config/stellar";
+import {
+  AdvertiserRoleBanner,
+  CampaignReceiptCard,
+  FundingBreakdownPanel,
+} from "./AdvertiserLivePanels";
 import {
   CheckCircle2,
   ChevronRight,
@@ -57,64 +71,158 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
   const [txHash, setTxHash] = useState<string | null>(null);
 
   // Step 4 & 5: Created Campaign & Shareable Link
-  const [createdCampaignId, setCreatedCampaignId] = useState<number>(101);
+  // Null until the contract reports the new campaign's id (#698).
+  const [createdCampaignId, setCreatedCampaignId] = useState<number | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
   const web3 = useSafeWeb3();
   const createCampaignOnChain = web3?.createCampaignOnChain;
   const userAddress = web3?.userAddress;
+  const connectorType = web3?.connectorType;
+  const isSigningWallet =
+    connectorType === "freighter" ||
+    connectorType === "albedo" ||
+    connectorType === "xbull" ||
+    connectorType === "ledger" ||
+    connectorType === "passkey";
   const { showNotification } = useNotification();
 
+  const CLEARING_PERIOD_SECS = 86400;
+  const budgetNum = Number(budget);
+  const commissionNum = Number(commissionRate);
+  const isValidInput =
+    Number.isFinite(budgetNum) && budgetNum > 0 && commissionNum > 0 && commissionNum <= 100;
+
+  // #694 / #697: the same live pre-flight checks as the single-page form.
+  const onChainRole = useOnChainRole(userAddress);
+  const isRoleBlocked =
+    onChainRole.status === "ready" && !!onChainRole.role && !canCreateCampaigns(onChainRole.role);
+  const { spendableXlm, isReady: isReserveReady } = useAccountReserve(
+    userAddress ?? null,
+    web3?.xlmBalance ?? 0,
+  );
+  const feeArgs = useMemo(
+    () =>
+      userAddress && isValidInput && currentStep === 3
+        ? {
+            advertiser: userAddress,
+            commissionRatePercent: commissionNum,
+            clearingPeriodSecs: CLEARING_PERIOD_SECS,
+            budgetStroops: parseUnitsToBigInt(budget, SUPPORTED_ESCROW_ASSETS[currency].decimals),
+          }
+        : null,
+    [userAddress, isValidInput, currentStep, commissionNum, budget, currency],
+  );
+  const feeEstimate = useCreateCampaignFee(isRoleBlocked ? null : feeArgs);
+  const breakdown =
+    feeArgs && feeEstimate.status === "ready" && feeEstimate.feeStroops !== null && isReserveReady
+      ? fundingBreakdown({
+          budgetStroops: feeArgs.budgetStroops,
+          feeStroops: feeEstimate.feeStroops,
+          spendableXlm,
+          budgetIsXlm: currency === "XLM",
+        })
+      : null;
+  const isLiveBlocked = isRoleBlocked || (!!breakdown && !breakdown.sufficient);
+
   const handleSignAndDeposit = async () => {
+    if (typeof createCampaignOnChain !== "function") {
+      showNotification({
+        type: "error",
+        title: "Wallet Not Connected",
+        message: "Connect a wallet to sign the escrow deposit.",
+      });
+      return;
+    }
+    if (!isValidInput) {
+      showNotification({
+        type: "error",
+        title: "Invalid Budget or Commission",
+        message: "Go back and enter a positive budget and a commission between 0 and 100%.",
+      });
+      return;
+    }
+    if (isLiveBlocked) return;
     setIsSigning(true);
     try {
-      if (typeof createCampaignOnChain !== "function" || !userAddress) {
+      if (!userAddress) {
         throw new Error("Connect your wallet before creating a campaign. No escrow was deposited.");
       }
+      if (!isSigningWallet) {
+        throw new Error(
+          "Campaign creation requires a signing wallet (Freighter, Albedo, xBull, Ledger, or Passkey). Read-only and demo connections cannot create campaigns. No escrow was deposited.",
+        );
+      }
+      // No fallback values: an id or hash shown here must come from the chain.
       const res = await createCampaignOnChain(
         title,
-        parseFloat(budget) || 1000,
-        parseFloat(commissionRate) || 10,
-        86400,
+        budgetNum,
+        commissionNum,
+        CLEARING_PERIOD_SECS,
         currency,
       );
-      if (!res?.campaignId || !res?.txHash) {
-        throw new Error("Campaign creation did not confirm on-chain. No escrow was deposited.");
-      }
-      const result = { campaignId: res.campaignId, txHash: res.txHash };
+      // An unreadable id/hash is reported on the receipt, never invented
+      // (#698) — and metadata is only POSTed for a confirmed live campaign
+      // id + transaction hash, so it can never bind to a guessed campaign.
+      const hasConfirmedCampaign =
+        !!res?.campaignId &&
+        Number.isInteger(res.campaignId) &&
+        res.campaignId > 0 &&
+        !!res?.txHash &&
+        /^[0-9a-f]{64}$/i.test(res.txHash);
+      const result = {
+        campaignId:
+          res?.campaignId && Number.isInteger(res.campaignId) && res.campaignId > 0
+            ? res.campaignId
+            : null,
+        txHash: res?.txHash && /^[0-9a-f]{64}$/i.test(res.txHash) ? res.txHash : null,
+      };
 
-      // Persist metadata to the live backend keyed by (campaignId, txHash)
-      // immediately after on-chain confirmation (#702). Non-fatal.
-      try {
-        await postCampaignMetadata({
-          campaignId: result.campaignId,
-          txHash: result.txHash,
-          name: title,
-          description: description.trim() || undefined,
-          productUrl: externalUrl.trim() || undefined,
-          advertiserAddress: userAddress,
-        });
-      } catch (metadataError) {
-        console.error("Campaign created, but metadata was not saved:", metadataError);
+      if (hasConfirmedCampaign) {
+        // Persist metadata to the live backend keyed by (campaignId, txHash)
+        // immediately after on-chain confirmation (#702). Non-fatal.
+        try {
+          await postCampaignMetadata({
+            campaignId: result.campaignId as number,
+            txHash: result.txHash as string,
+            name: title,
+            description: description.trim() || undefined,
+            productUrl: externalUrl.trim() || undefined,
+            advertiserAddress: userAddress,
+          });
+        } catch (metadataError) {
+          console.error("Campaign created, but metadata was not saved:", metadataError);
+          showNotification({
+            type: "warning",
+            title: "Campaign Created — Metadata Not Saved",
+            message: `Campaign #${result.campaignId} is live on-chain, but its title/description could not be saved to the backend. Do not create it again.`,
+          });
+        }
+      } else {
         showNotification({
           type: "warning",
           title: "Campaign Created — Metadata Not Saved",
-          message: `Campaign #${result.campaignId} is live on-chain, but its title/description could not be saved to the backend. Do not create it again.`,
+          message:
+            "The contract did not return a confirmed campaign ID and transaction hash, so no metadata was saved. Verify the transaction before retrying; do not create it again.",
         });
       }
 
       setCreatedCampaignId(result.campaignId);
       setTxHash(result.txHash);
       setIsDepositConfirmed(true);
+      announceCampaignsChanged();
 
-      showNotification({
-        type: "success",
-        title: "Escrow Deposit Confirmed",
-        message: `Successfully locked ${budget} ${currency} in Soroban smart contract escrow.`,
-      });
+      if (hasConfirmedCampaign) {
+        showNotification({
+          type: "success",
+          title: "Escrow Deposit Confirmed",
+          message: `Successfully locked ${budget} ${currency} in Soroban smart contract escrow.`,
+        });
+      }
 
-      onCampaignCreated?.({
+      if (hasConfirmedCampaign) onCampaignCreated?.({
         id: result.campaignId,
+        txHash: result.txHash,
         name: title,
         description,
         budget: parseFloat(budget),
@@ -137,11 +245,10 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
   };
 
   const shareableLink =
-    typeof window !== "undefined"
-      ? `${window.location.origin}/c/${createdCampaignId}?ref=${userAddress ? userAddress.slice(0, 8) : "advertiser"}`
-      : `http://127.0.0.1:4173/c/${createdCampaignId}`;
+    createdCampaignId !== null ? campaignShareLink(createdCampaignId, userAddress) : "";
 
   const handleCopyLink = () => {
+    if (!shareableLink) return;
     if (typeof navigator !== "undefined" && navigator.clipboard) {
       navigator.clipboard.writeText(shareableLink).catch(() => {});
     }
@@ -488,28 +595,35 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
             </div>
 
             {isDepositConfirmed ? (
-              <div
-                data-testid="escrow-confirmed-box"
-                className="p-5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/40 space-y-2"
-              >
-                <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-bold text-sm">
-                  <CheckCircle2 className="w-5 h-5 shrink-0" />
-                  <span>
-                    Escrow Deposit Confirmed — Soroban escrow deposit confirmation received!
-                  </span>
-                </div>
-                {txHash && (
-                  <p className="text-xs font-mono text-zinc-600 dark:text-zinc-400 truncate">
-                    Tx Hash: {txHash}
-                  </p>
-                )}
+              <div data-testid="escrow-confirmed-box">
+                <CampaignReceiptCard
+                  campaignId={createdCampaignId}
+                  txHash={txHash}
+                  advertiser={userAddress}
+                  asset={currency}
+                />
               </div>
             ) : (
-              <div className="text-center py-4">
+              <div className="text-center py-4 space-y-4 text-left">
+                {userAddress && (
+                  <AdvertiserRoleBanner
+                    address={userAddress}
+                    status={onChainRole.status}
+                    role={onChainRole.role}
+                    error={onChainRole.error}
+                    onRetry={onChainRole.retry}
+                  />
+                )}
+                <FundingBreakdownPanel
+                  asset={currency}
+                  status={feeEstimate.status}
+                  breakdown={breakdown}
+                  error={feeEstimate.error}
+                />
                 <Button
                   type="button"
                   data-testid="wizard-sign-escrow"
-                  disabled={isSigning}
+                  disabled={isSigning || isLiveBlocked}
                   onClick={handleSignAndDeposit}
                   className="h-12 px-8 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-bold text-sm shadow-md"
                 >
@@ -666,6 +780,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
                 <Button
                   type="button"
                   data-testid="copy-affiliate-link"
+                  disabled={!shareableLink}
                   onClick={handleCopyLink}
                   className="h-12 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shrink-0 flex items-center gap-1.5"
                 >
@@ -680,8 +795,9 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
               <p className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
                 <ExternalLink className="w-3.5 h-3.5 text-indigo-500" />
                 <span>
-                  Affiliates navigating to this URL automatically join Campaign #{createdCampaignId}{" "}
-                  and earn {commissionRate}% commission.
+                  {createdCampaignId !== null
+                    ? `Affiliates navigating to this URL automatically join Campaign #${createdCampaignId} and earn ${commissionRate}% commission.`
+                    : "The contract did not report this campaign's id, so no link can be built. Check the transaction in Step 3."}
                 </span>
               </p>
             </div>

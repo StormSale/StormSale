@@ -6,6 +6,7 @@ import {
   createCampaignContractCall,
   logSaleContractCall,
   claimPayoutContractCall,
+  stellarOperations,
 } from "../lib/stellar";
 import { createCustomShortLink, resolveShortLinkRedirect } from "../lib/customLinks";
 import { STELLAR_CONFIG } from "../config/stellar";
@@ -92,21 +93,25 @@ describe("StormSale End-to-End Protocol Flow Integration Suite", () => {
       expect(clearingPeriodSeconds).toBeGreaterThanOrEqual(0);
     });
 
-    it("simulates Soroban campaign creation and reserves escrow ID", async () => {
-      const result = await createCampaignContractCall(
-        advertiserWallet,
-        commissionRatePercent,
-        clearingPeriodSeconds,
-        initialBudgetXlm,
-        "mock",
-      );
-
-      expect(result.success).toBe(true);
-      expect(result.campaignId).toBeGreaterThan(0);
-      expect(result.txHash).toBeDefined();
-      expect(result.txHash).toMatch(/^0x[a-f0-9]{64}$/);
-
-      activeCampaignId = result.campaignId;
+    it("creates the campaign on-chain and reserves its escrow ID", async () => {
+      const invoke = vi
+        .spyOn(stellarOperations, "invokeSorobanMethod")
+        .mockResolvedValue({ success: true, txHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", resultValue: 4242 });
+      try {
+        const result = await createCampaignContractCall(
+          advertiserWallet,
+          commissionRatePercent,
+          clearingPeriodSeconds,
+          initialBudgetXlm,
+          "freighter",
+        );
+        expect(result.success).toBe(true);
+        expect(result.campaignId).toBe(4242);
+        expect(result.txHash).toMatch(/^[a-f0-9]{64}$/);
+        activeCampaignId = result.campaignId ?? 0;
+      } finally {
+        invoke.mockRestore();
+      }
     });
 
     it("verifies campaign contract configuration matches Stellar Testnet", () => {

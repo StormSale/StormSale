@@ -45,17 +45,18 @@ export interface Web3ContextType {
   xlmBalance: string;
   assetBalances: Record<SupportedEscrowAssetCode, string>;
   connectorType: WalletType | null;
-  isWalletModalOpen: boolean;
-  ledgerBipPath: string;
-  setLedgerBipPath: (path: string) => void;
-  openWalletModal: () => void;
-  closeWalletModal: () => void;
   connectWallet: (
     connectorType?: WalletType,
     customAddress?: string,
-    derivationPath?: string,
   ) => Promise<void>;
   disconnectWallet: () => void;
+  isWalletModalOpen: boolean;
+  openWalletModal: () => void;
+  closeWalletModal: () => void;
+  isContractPaused: boolean;
+  refreshContractPaused: () => Promise<void>;
+  ledgerBipPath: string;
+  setLedgerBipPath: (path: string) => void;
   updateUserRole: (role: string) => Promise<void>;
   requestFriendbotFunding: () => Promise<boolean>;
   refreshBalances: () => Promise<void>;
@@ -74,7 +75,8 @@ export interface Web3ContextType {
     assetCode?: SupportedEscrowAssetCode,
   ) => Promise<{
     success: boolean;
-    campaignId: number;
+    /** Null when the contract result could not be read (see createCampaignContractCall). */
+    campaignId: number | null;
     txHash?: string;
     asset?: SupportedEscrowAssetCode;
   }>;
@@ -108,6 +110,17 @@ export interface Web3ContextType {
     splitPlan?: SplitPlan | null,
     autoSwap?: AutoSwapConfig | null,
   ) => Promise<BatchClaimReceipt>;
+
+  auditSaleOnChain: (
+    campaignId: number,
+    saleId: string,
+    approved: boolean,
+  ) => Promise<{ success: boolean; txHash?: string }>;
+
+  executeSplitOnChain: (
+    campaignId: number,
+    amount: number,
+  ) => Promise<{ success: boolean; txHash?: string }>;
 
   registerPasskeyAccount: (userName?: string) => Promise<PasskeyCredentialRecord>;
 
@@ -154,6 +167,7 @@ export interface Web3ContextType {
   simulateRpcFailover: (reason?: string) => void;
   checkRpcHealth: () => Promise<void>;
   addCustomRpcEndpoint: (name: string, url: string, isLocal?: boolean) => void;
+  backendStatus: "online" | "offline" | "unconfigured";
 
   // Compatibility helpers for legacy form callers
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

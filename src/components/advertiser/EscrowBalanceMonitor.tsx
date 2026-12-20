@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useEscrowBalance, type EscrowTokenBalance } from "../../hooks/useEscrow";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../ui/card";
 import { Button } from "../ui/button";
@@ -17,13 +17,16 @@ import {
 } from "lucide-react";
 import { CONTRACT_ADDRESSES } from "../../config/contracts";
 import { STELLAR_CONFIG } from "../../config/stellar";
-import { formatStellarAddress } from "../../lib/stellar";
+import { formatStellarAddress, getCampaignContractQuery } from "../../lib/stellar";
 
 interface EscrowBalanceMonitorProps {
   contractAddress?: string;
   pollingIntervalMs?: number;
   className?: string;
   showContractSelector?: boolean;
+  campaignId?: number;
+  initialBudgetXlm?: number;
+  onTopUpBudget?: (campaignId?: number) => void;
 }
 
 const PRESET_CONTRACTS = [
@@ -46,10 +49,49 @@ export const EscrowBalanceMonitor: React.FC<EscrowBalanceMonitorProps> = ({
   pollingIntervalMs = 5000,
   className = "",
   showContractSelector = true,
+  campaignId,
+  initialBudgetXlm,
+  onTopUpBudget,
 }) => {
   const [selectedAddress, setSelectedAddress] = useState<string>(
     initialAddress || CONTRACT_ADDRESSES.CAMPAIGN_ESCROW,
   );
+  const [liveCampaignBudget, setLiveCampaignBudget] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!campaignId) return;
+    let cancelled = false;
+
+    const fetchCampaignBudget = async () => {
+      try {
+        const campaign = await getCampaignContractQuery(campaignId);
+        if (!cancelled && campaign && typeof campaign.budget !== "undefined") {
+          setLiveCampaignBudget(Number(campaign.budget) / 1e7);
+        }
+      } catch {
+        // Ignore transient RPC errors during polling
+      }
+    };
+
+    void fetchCampaignBudget();
+    const timer = window.setInterval(fetchCampaignBudget, pollingIntervalMs);
+    const handleSaleLogged = () => {
+      void fetchCampaignBudget();
+    };
+    window.addEventListener("sale/logged", handleSaleLogged);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("sale/logged", handleSaleLogged);
+    };
+  }, [campaignId, pollingIntervalMs]);
+
+  const isLowEscrow =
+    liveCampaignBudget !== null &&
+    typeof initialBudgetXlm === "number" &&
+    initialBudgetXlm > 0 &&
+    liveCampaignBudget / initialBudgetXlm < 0.2;
 
   const {
     balanceList,
@@ -67,6 +109,14 @@ export const EscrowBalanceMonitor: React.FC<EscrowBalanceMonitorProps> = ({
     pollingIntervalMs,
     enabled: true,
   });
+
+  useEffect(() => {
+    const onEscrowUpdated = () => {
+      refetch();
+    };
+    window.addEventListener("stormsale:escrow-updated", onEscrowUpdated);
+    return () => window.removeEventListener("stormsale:escrow-updated", onEscrowUpdated);
+  }, [refetch]);
 
   const getAssetColor = (code: string) => {
     switch (code) {
@@ -204,6 +254,29 @@ export const EscrowBalanceMonitor: React.FC<EscrowBalanceMonitorProps> = ({
       </CardHeader>
 
       <CardContent className="p-6">
+        {isLowEscrow && (
+          <div
+            role="alert"
+            data-testid="low-escrow-warning"
+            className="mb-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs flex items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>
+                Low escrow warning: Remaining campaign budget ({liveCampaignBudget?.toLocaleString()} XLM) is below 20% of initial budget.
+              </span>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => onTopUpBudget?.(campaignId)}
+              className="shrink-0"
+            >
+              Top Up Budget
+            </Button>
+          </div>
+        )}
+
         {error && (
           <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />

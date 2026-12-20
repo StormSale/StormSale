@@ -44,11 +44,14 @@ export interface ExtendTTLParams {
 export interface ExtendTTLResult {
   success: boolean;
   txHash: string;
-  newLiveUntil: number;
+  /** Null when the post-confirmation refresh failed; txHash is still valid. */
+  newLiveUntil: number | null;
   extendedByLedgers: number;
-  newRemainingLedgers: number;
+  newRemainingLedgers: number | null;
   operation: "extendFootprintTtl" | "restoreFootprint";
   message?: string;
+  /** Set when the transaction confirmed but re-reading TTL failed. */
+  refreshError?: string;
 }
 
 export function calculateTTLHealth(remainingLedgers: number): TTLHealthStatus {
@@ -171,14 +174,14 @@ async function pollTransactionConfirmation(
 
 /**
  * Real TTL transaction signed by the connected wallet, confirmed on-chain,
- * then live TTL is re-queried. Mock/read-only wallets and RPC failures
+ * then live TTL is re-queried. Demo/mock/read-only wallets and RPC failures
  * throw instead of faking success.
  */
 export async function extendContractInstanceTTL({
   contractId,
   callerAddress,
   extendToLedgers = DEFAULT_EXTEND_LEDGERS,
-  walletType = "freighter",
+  walletType = "passkey",
   server,
   signTransaction,
   pollIntervalMs = 1500,
@@ -186,9 +189,15 @@ export async function extendContractInstanceTTL({
   if (!callerAddress) {
     throw new Error("Connect your wallet before extending contract TTL.");
   }
-  if (walletType === "mock" || walletType === "readonly") {
+  // Upstream renamed the simulated wallet to "demo"; legacy "mock"/"readonly"
+  // values arriving via casts are rejected too, never simulated as success.
+  if (
+    walletType === "demo" ||
+    (walletType as string) === "mock" ||
+    (walletType as string) === "readonly"
+  ) {
     throw new Error(
-      "TTL extension requires a real wallet signature. Connect Freighter, Albedo, xBull, Ledger or Passkey and retry.",
+      "TTL extension requires a real wallet signature. Connect with Passkey or Passphrase and retry.",
     );
   }
   const rpcServer = server || getSorobanRpcServer();
@@ -218,7 +227,24 @@ export async function extendContractInstanceTTL({
     );
   }
   await pollTransactionConfirmation(rpcServer, sendResponse.hash, pollIntervalMs);
-  const after = await fetchContractInstanceTTL(contractId, rpcServer);
+  // The transaction is confirmed from here on: a failed refresh read must
+  // not turn it into a reported failure (which invites signing again).
+  let after: ContractTTLInfo;
+  try {
+    after = await fetchContractInstanceTTL(contractId, rpcServer);
+  } catch (refreshErr) {
+    return {
+      success: true,
+      txHash: sendResponse.hash,
+      newLiveUntil: null,
+      extendedByLedgers: 0,
+      newRemainingLedgers: null,
+      operation: archived ? "restoreFootprint" : "extendFootprintTtl",
+      refreshError:
+        refreshErr instanceof Error ? refreshErr.message : "TTL refresh failed after confirmation.",
+      message: `TTL transaction ${sendResponse.hash} confirmed on-chain, but refreshing the new expiration failed. Do not submit again; retry inspection instead.`,
+    };
+  }
   return {
     success: true,
     txHash: sendResponse.hash,
@@ -237,7 +263,9 @@ export interface TTLSimulationResult {
   minResourceFeeStroops: string;
   estimatedFeeXlm: string;
   costLedgers: number;
-  simulatedLiveUntil: number;
+  /** Null for restoreFootprint, which ignores extendToLedgers. */
+  simulatedLiveUntil: number | null;
+  operation?: "extendFootprintTtl" | "restoreFootprint";
   error?: string;
 }
 
@@ -253,7 +281,7 @@ export async function simulateExtendContractTTL(
       minResourceFeeStroops: "0",
       estimatedFeeXlm: "0",
       costLedgers: extendToLedgers,
-      simulatedLiveUntil: 0,
+      simulatedLiveUntil: null,
       error: "Connect your wallet before simulating a TTL extension.",
     };
   }
@@ -276,17 +304,21 @@ export async function simulateExtendContractTTL(
         minResourceFeeStroops: "0",
         estimatedFeeXlm: "0",
         costLedgers: extendToLedgers,
-        simulatedLiveUntil: 0,
+        simulatedLiveUntil: null,
         error: sim.error,
       };
     }
     const minResourceFee = String(sim.minResourceFee ?? "0");
+    const archived = info.remainingLedgers <= 0;
     return {
       canExtend: true,
       minResourceFeeStroops: minResourceFee,
       estimatedFeeXlm: (Number(minResourceFee) / 10_000_000).toFixed(7),
       costLedgers: extendToLedgers,
-      simulatedLiveUntil: info.latestLedger + extendToLedgers,
+      // restoreFootprint does not take extendToLedgers, so no expiration
+      // prediction is invented for archived entries.
+      simulatedLiveUntil: archived ? null : info.latestLedger + extendToLedgers,
+      operation: archived ? "restoreFootprint" : "extendFootprintTtl",
     };
   } catch (err) {
     return {
@@ -294,7 +326,7 @@ export async function simulateExtendContractTTL(
       minResourceFeeStroops: "0",
       estimatedFeeXlm: "0",
       costLedgers: extendToLedgers,
-      simulatedLiveUntil: 0,
+      simulatedLiveUntil: null,
       error: err instanceof Error ? err.message : "Simulation failed",
     };
   }
@@ -305,7 +337,7 @@ export async function checkAndAutoExtendTTL({
   callerAddress,
   thresholdLedgers = WARNING_TTL_THRESHOLD_LEDGERS,
   extendToLedgers = DEFAULT_EXTEND_LEDGERS,
-  walletType = "freighter",
+  walletType = "passkey",
   server,
   signTransaction,
   pollIntervalMs,

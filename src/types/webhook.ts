@@ -60,6 +60,10 @@ export interface WebhookDelivery {
   payload: Record<string, unknown>;
   logs: WebhookDeliveryAttempt[];
   signatureHeader: string;
+  /** Test deliveries must retry through the backend /test route. */
+  isTest?: boolean;
+  /** Backend registration this delivery was created against. */
+  backendId?: string;
 }
 
 export interface ConversionPayloadData {

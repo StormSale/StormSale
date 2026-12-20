@@ -17,6 +17,8 @@ const web3 = vi.hoisted(() => ({
   refreshTokenAllowance: vi.fn(),
   approveTokenAllowance: vi.fn(),
   getCampaignContract: vi.fn(),
+  logSaleOnChain: vi.fn(),
+  connectorType: "freighter",
   tokenAllowance: 0,
   // Native balance must clear the 100 XLM budget plus the minimum reserve for
   // the reserve-aware submit guard to allow the campaign.
@@ -64,6 +66,21 @@ vi.mock("../lib/stellar", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/stellar")>();
   return {
     decodeSorobanContractError: actual.decodeSorobanContractError,
+    // Merged mock: HEAD's (number | string, decimals) signature with
+    // upstream's exact decimal-string parsing (no float rounding), so
+    // CreateCampaignForm's budget stroops and LogSaleForm's sale-amount
+    // preview both compute identically to lib/stellar.
+    parseUnitsToBigInt: (amount: number | string, decimals = 7) => {
+      const str =
+        typeof amount === "number"
+          ? amount.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 })
+          : amount.trim();
+      if (!/^-?\d*(\.\d*)?$/.test(str) || str === "" || str === ".") {
+        throw new Error(`Invalid token amount: ${amount}`);
+      }
+      const [whole, frac = ""] = str.split(".");
+      return BigInt(`${whole || "0"}${frac.padEnd(decimals, "0").slice(0, decimals)}`);
+    },
     formatStellarAddress: (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`,
     // FederatedAddressInput reads these helpers; raw keys resolve without a fetch.
     isValidStellarAccount: (value: string) => /^G[A-Z2-7]{55}$/.test(value?.trim() ?? ""),
@@ -111,9 +128,40 @@ vi.mock("../lib/stellar", async (importOriginal) => {
       reserveXlm: 1,
       spendableXlm: 499,
     })),
+    // LogSaleForm live campaign selector + accumulated preview (#708). The
+    // advertiser's live campaign is #7 at 10% with ample escrow; no prior
+    // accumulated sale exists for the affiliate.
+    listCampaignsForAdvertiser: vi.fn(async () => [
+      {
+        id: 7,
+        advertiser: "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
+        commission_rate: 1000,
+        commissionRatePercent: 10,
+        clearing_period: 604800,
+        remaining_budget: 50_000_000_000n,
+        remainingBudgetStroops: 50_000_000_000n,
+        active: true,
+        raw: {},
+        role: "advertiser",
+      },
+    ]),
+    getSaleContractQuery: vi.fn(async () => null),
+    calculateSaleCommissionStroops: (amount: bigint, bps: number) =>
+      amount <= 0n || bps <= 0 ? 0n : (amount * BigInt(Math.floor(bps))) / 10_000n,
+    existingUnpaidCommissionStroops: (
+      sale: { claimed: boolean; commissionStroops?: bigint } | null,
+    ) => (!sale || sale.claimed ? 0n : (sale.commissionStroops ?? null)),
+    formatStroopsAsXlm: (stroops: bigint) => `${Number(stroops) / 10_000_000} XLM`,
   };
 });
 vi.mock("../lib/crypto", () => crypto);
+// applicationsApi (#716) reads API_URL from this module to publish the
+// campaign policy; the mock must export it or publishCampaignPolicy throws
+// before fetch, and the private-campaign success title is never shown.
+vi.mock("../utils/api", () => ({
+  API_URL: "/api",
+  fetchCampaign: vi.fn(async () => null),
+}));
 vi.mock("../lib/webhookEngine", () => webhooks);
 
 import { CreateCampaignForm } from "../components/advertiser/CreateCampaignForm";
@@ -135,12 +183,20 @@ beforeEach(() => {
   // Campaign metadata POST (#702) goes to the live backend; stub it here.
   vi.stubGlobal(
     "fetch",
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify({ campaignId: 7 }), {
-          status: 201,
-          headers: { "Content-Type": "application/json" },
-        }),
+    vi.fn(async (url: string, init?: RequestInit) =>
+      String(url).includes("/applications/policies/")
+        ? new Response(
+            JSON.stringify({
+              campaignId: "7",
+              advertiser: ADVERTISER,
+              visibility: JSON.parse(String(init?.body ?? "{}")).visibility ?? "private",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          )
+        : new Response(JSON.stringify({ campaignId: 7 }), {
+            status: 201,
+            headers: { "Content-Type": "application/json" },
+          }),
     ),
   );
   getLocalStorage().clear();
@@ -148,6 +204,7 @@ beforeEach(() => {
   Object.assign(web3, {
     userAddress: ADVERTISER,
     isConnected: true,
+    connectorType: "freighter",
     isMultiSigAccount: false,
     tokenAllowance: 0,
   });
@@ -155,9 +212,10 @@ beforeEach(() => {
   web3.approveTokenAllowance.mockReset().mockResolvedValue({ txHash: "approvetx123456" });
   web3.createCampaignOnChain
     .mockReset()
-    .mockResolvedValue({ campaignId: 7, txHash: "createtx1234567890" });
+    .mockResolvedValue({ campaignId: 7, txHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" });
   web3.openMultiSigModal.mockReset();
   web3.getCampaignContract.mockReset();
+  web3.logSaleOnChain.mockReset();
   webhooks.triggerConversionPostback.mockReset().mockResolvedValue([]);
 });
 afterEach(() => {
@@ -222,11 +280,42 @@ describe("CreateCampaignForm", () => {
     expect(web3.createCampaignOnChain).toHaveBeenCalledWith("Launch Week", 100, 10, 86400, "XLM");
     expect(getCampaignPolicy(7)).toMatchObject({ visibility: "private", advertiser: ADVERTISER });
 
-    // The success banner, and the form reset to public.
-    expect(screen.getByText(/Tx Hash: createtx1234567890/)).toBeTruthy();
+    // The receipt, and the form reset to public. The confirmed 64-hex hash
+    // gets an explorer link on the receipt (#698).
+    expect(screen.getByTestId("campaign-receipt")).toBeTruthy();
+    expect(screen.getByTestId("campaign-receipt-tx").getAttribute("href")).toContain(
+      "/tx/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    );
+    expect(screen.getByTestId("campaign-receipt-link").textContent).toContain("/c/7");
     expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(screen.queryByText(/Tx Hash:/)).toBeNull();
+    expect(screen.queryByTestId("campaign-receipt")).toBeNull();
+  });
+
+  it("publishes the private setting to the backend for a live wallet (#716)", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ campaignId: "7", advertiser: ADVERTISER, visibility: "private" }),
+    } as Response);
+    Object.assign(web3, { connectorType: "freighter" });
+    try {
+      render(<CreateCampaignForm />);
+      fillCampaign();
+      fireEvent.click(screen.getByRole("switch"));
+      await submitCampaign();
+      await waitFor(() => expect(titles()).toContain("Private Campaign Live on Stellar!"));
+      const [url, init] = fetchSpy.mock.calls[0];
+      expect(String(url)).toMatch(/\/applications\/policies\/7$/);
+      expect(init?.method).toBe("PUT");
+      expect(JSON.parse(String(init?.body))).toEqual({
+        advertiser: ADVERTISER,
+        visibility: "private",
+      });
+    } finally {
+      Object.assign(web3, { connectorType: "freighter" });
+      fetchSpy.mockRestore();
+    }
   });
 
   it("records a public campaign when the toggle is left off", async () => {
@@ -340,10 +429,10 @@ describe("CreateCampaignForm", () => {
 
 /* ─────────────────────────────── Log Sale ─────────────────────────────── */
 
-function fillSale(campaign: string, customer = "") {
-  fireEvent.change(screen.getByPlaceholderText(/Campaign ID \(e\.g\. 1\)/), {
-    target: { value: campaign },
-  });
+async function fillSale(campaign: string, customer = "") {
+  const select = screen.getByTestId("select-campaign") as HTMLSelectElement;
+  await waitFor(() => expect(select.options.length).toBeGreaterThan(0));
+  fireEvent.change(select, { target: { value: campaign } });
   fireEvent.change(screen.getByPlaceholderText(/GAFFILIATE/), { target: { value: AFFILIATE } });
   fireEvent.change(screen.getByPlaceholderText("e.g., 100.50"), { target: { value: "25" } });
   if (customer) {
@@ -354,10 +443,12 @@ function fillSale(campaign: string, customer = "") {
 const submitSale = () =>
   fireEvent.submit(screen.getByPlaceholderText(/GAFFILIATE/).closest("form")!);
 
-function contract(wait: () => Promise<unknown> = async () => ({ txHash: "saletx" })) {
-  const logEncryptedSale = vi.fn(async () => ({ wait }));
-  web3.getCampaignContract.mockReturnValue({ logEncryptedSale });
-  return logEncryptedSale;
+function contract(
+  result: () => Promise<unknown> = async () => ({ success: true, txHash: "saletx" }),
+) {
+  const logSaleOnChain = vi.fn(result);
+  web3.logSaleOnChain.mockImplementation(logSaleOnChain);
+  return logSaleOnChain;
 }
 
 describe("LogSaleForm", () => {
@@ -365,14 +456,14 @@ describe("LogSaleForm", () => {
     render(<LogSaleForm />);
     submitSale();
     await screen.findAllByText(/./);
-    expect(web3.getCampaignContract).not.toHaveBeenCalled();
+    expect(web3.logSaleOnChain).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
   });
 
   it("asks for a wallet first", async () => {
     Object.assign(web3, { userAddress: null });
     render(<LogSaleForm />);
-    fillSale("7");
+    await fillSale("7");
     submitSale();
     await waitFor(() => expect(titles()).toContain("Wallet Not Connected"));
   });
@@ -387,7 +478,7 @@ describe("LogSaleForm", () => {
     reviewApplication(app.id, ADVERTISER, "rejected");
     const logSale = contract();
     render(<LogSaleForm />);
-    fillSale("7");
+    await fillSale("7");
     submitSale();
     await waitFor(() => expect(titles()).toContain("Affiliate Not Approved"));
     expect(logSale).not.toHaveBeenCalled();
@@ -405,12 +496,11 @@ describe("LogSaleForm", () => {
     webhooks.triggerConversionPostback.mockResolvedValue([{}]);
     const logSale = contract();
     render(<LogSaleForm />);
-    fillSale("7", "jane@example.com");
+    await fillSale("7", "jane@example.com");
     submitSale();
 
     await waitFor(() => expect(titles()).toContain("Sale Logged Successfully!"));
-    expect(web3.getCampaignContract).toHaveBeenCalledWith("7");
-    expect(logSale).toHaveBeenCalledWith(AFFILIATE, "25", "cipher", "wrapped", "wrapped", 10);
+    expect(logSale).toHaveBeenCalledWith(7, AFFILIATE, 25, undefined, 10);
     expect(titles()).toContain("Webhooks Dispatched");
     expect(webhooks.dispatchWebhookEvent).toHaveBeenCalledWith(
       "conversion.created",
@@ -423,7 +513,7 @@ describe("LogSaleForm", () => {
     webhooks.triggerConversionPostback.mockRejectedValue(new Error("endpoint down"));
     contract();
     render(<LogSaleForm />);
-    fillSale("7");
+    await fillSale("7");
     submitSale();
     await waitFor(() => expect(titles()).toContain("Sale Logged Successfully!"));
     expect(titles()).toContain("Postback Notice");
@@ -435,7 +525,7 @@ describe("LogSaleForm", () => {
       throw new Error("tx failed");
     });
     render(<LogSaleForm />);
-    fillSale("7");
+    await fillSale("7");
     await act(async () => {
       submitSale();
     });

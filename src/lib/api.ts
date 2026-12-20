@@ -107,9 +107,23 @@ export function parseCampaignMetadata(
 ): CampaignMetadata | null {
   const record = unwrap(value, ["data", "campaign", "metadata"]);
   if (!record) return null;
-  const campaignId =
-    pickNumber(record, ["campaignId", "campaign_id", "onChainId", "on_chain_id", "id"]) ??
-    fallbackCampaignId;
+  const reportedId = pickNumber(record, [
+    "campaignId",
+    "campaign_id",
+    "onChainId",
+    "on_chain_id",
+    "id",
+  ]);
+  // A response that explicitly identifies a different campaign must never be
+  // merged onto the requested one.
+  if (
+    reportedId !== undefined &&
+    fallbackCampaignId !== undefined &&
+    reportedId !== fallbackCampaignId
+  ) {
+    return null;
+  }
+  const campaignId = reportedId ?? fallbackCampaignId;
   if (campaignId === undefined) return null;
   return {
     campaignId,
@@ -297,8 +311,16 @@ export interface BackendDeliveryAttempt {
 }
 
 export interface BackendWebhookDispatchResult {
-  /** HTTP status code the backend observed from the destination endpoint. */
+  /**
+   * HTTP status code the backend observed from the destination endpoint.
+   * 0 when the backend reported no destination status — never the backend's
+   * own HTTP status, which is preserved separately in `backendHttpStatus`.
+   */
   httpStatusCode: number;
+  /** HTTP status of the backend dispatch response itself. */
+  backendHttpStatus: number;
+  /** True only when an explicit destination status/attempt was reported. */
+  destinationStatusKnown: boolean;
   statusText: string;
   responseBody: string;
   durationMs: number;
@@ -343,12 +365,23 @@ export function parseBackendDispatchResult(
     record.attempts ?? record.retryLogs ?? record.retry_logs ?? record.logs,
   );
   const lastAttempt = attempts[attempts.length - 1];
-  const httpStatusCode =
-    pickNumber(record, ["httpStatusCode", "statusCode", "status_code", "destinationStatus"]) ??
-    lastAttempt?.httpStatusCode ??
-    backendHttpStatus;
+  const reportedDestinationStatus =
+    pickNumber(record, [
+      "destinationHttpStatusCode",
+      "destinationStatusCode",
+      "destination_status_code",
+      "destinationStatus",
+      "httpStatusCode",
+      "statusCode",
+      "status_code",
+    ]) ?? lastAttempt?.httpStatusCode;
+  const destinationStatusKnown =
+    reportedDestinationStatus !== undefined && reportedDestinationStatus > 0;
+  const httpStatusCode = destinationStatusKnown ? reportedDestinationStatus : 0;
   return {
     httpStatusCode,
+    backendHttpStatus,
+    destinationStatusKnown,
     statusText:
       pickString(record, ["statusText", "status_text"]) ??
       lastAttempt?.statusText ??
@@ -359,7 +392,12 @@ export function parseBackendDispatchResult(
       "",
     durationMs: pickNumber(record, ["durationMs", "duration_ms"]) ?? lastAttempt?.durationMs ?? 0,
     signatureHeader: pickString(record, ["signatureHeader", "signature_header", "signature"]) ?? "",
-    error: pickString(record, ["error", "errorMessage"]) ?? lastAttempt?.error,
+    error:
+      pickString(record, ["error", "errorMessage"]) ??
+      lastAttempt?.error ??
+      (destinationStatusKnown
+        ? undefined
+        : "Backend did not report a destination status; delivery outcome is unknown."),
     attempts,
   };
 }
@@ -406,13 +444,88 @@ export async function dispatchWebhookViaBackend(
   );
   const json = await readJson(res);
   const parsed = parseBackendDispatchResult(json, res.status);
-  if (!res.ok && parsed.httpStatusCode === res.status && !parsed.attempts.length) {
-    // Backend itself rejected/errored before dispatching to the destination.
+  if (!parsed.destinationStatusKnown) {
+    // The backend response alone (even HTTP 200, or a backend-level 410)
+    // is not evidence about the destination; never mark delivered or
+    // deactivate a subscription from it.
     return {
       ...parsed,
       durationMs: parsed.durationMs || Date.now() - startedAt,
-      error: parsed.error ?? `Backend webhook dispatch failed (HTTP ${res.status}).`,
+      error:
+        parsed.error ??
+        (res.ok
+          ? "Backend did not report a destination status; delivery outcome is unknown."
+          : `Backend webhook dispatch failed (HTTP ${res.status}) without reporting a destination status.`),
     };
   }
   return { ...parsed, durationMs: parsed.durationMs || Date.now() - startedAt };
+}
+
+/**
+ * Updates a backend webhook registration (pause/resume/edit) so revocation is
+ * durable server-side, not only in this browser. Throws on backend failure.
+ */
+export async function updateWebhookRegistration(
+  backendId: string,
+  patch: { isActive?: boolean; name?: string; url?: string; events?: string[] },
+  fetchFn: FetchFn = fetch,
+  baseUrl: string = API_BASE_URL,
+): Promise<void> {
+  const res = await fetchFn(apiUrl(`/webhooks/${encodeURIComponent(backendId)}`, baseUrl), {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    signal: timeoutSignal(),
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) {
+    const record = asRecord(await readJson(res));
+    throw new Error(
+      pickString(record ?? {}, ["error", "message"]) ??
+        `Webhook registration update failed (HTTP ${res.status}).`,
+    );
+  }
+}
+
+/** Deletes a backend webhook registration. Throws on backend failure. */
+export async function deleteWebhookRegistration(
+  backendId: string,
+  fetchFn: FetchFn = fetch,
+  baseUrl: string = API_BASE_URL,
+): Promise<void> {
+  const res = await fetchFn(apiUrl(`/webhooks/${encodeURIComponent(backendId)}`, baseUrl), {
+    method: "DELETE",
+    signal: timeoutSignal(),
+  });
+  if (!res.ok && res.status !== 404) {
+    const record = asRecord(await readJson(res));
+    throw new Error(
+      pickString(record ?? {}, ["error", "message"]) ??
+        `Webhook registration delete failed (HTTP ${res.status}).`,
+    );
+  }
+}
+
+export type BackendStatus = "online" | "offline" | "unconfigured";
+
+export function resolveBackendHealthUrl(
+  apiUrl: string | undefined = import.meta.env.VITE_API_URL,
+): string | null {
+  if (!apiUrl || !apiUrl.trim()) return null;
+  const trimmed = apiUrl.trim().replace(/\/+$/, "");
+  if (trimmed.endsWith("/api")) return `${trimmed}/health`;
+  return `${trimmed}/api/health`;
+}
+
+export async function pingBackendHealth(
+  fetchFn: typeof fetch = fetch,
+  apiUrl: string | undefined = import.meta.env.VITE_API_URL,
+): Promise<BackendStatus> {
+  const url = resolveBackendHealthUrl(apiUrl);
+  if (!url) return "unconfigured";
+  try {
+    const response = await fetchFn(url, { method: "GET" });
+    return response.ok ? "online" : "offline";
+  } catch {
+    return "offline";
+  }
 }

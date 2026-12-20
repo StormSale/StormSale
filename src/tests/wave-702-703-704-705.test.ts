@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { Account } from "@stellar/stellar-sdk";
+import { Account, SorobanDataBuilder } from "@stellar/stellar-sdk";
 import {
   normalizeApiBase,
   postCampaignMetadata,
@@ -13,7 +13,12 @@ import {
   parseBackendDispatchResult,
 } from "../lib/api";
 import { decodeSorobanContractError } from "../lib/stellar";
-import { buildTTLTransaction, computeContractTTLInfo } from "../lib/contractTTL";
+import {
+  buildTTLTransaction,
+  computeContractTTLInfo,
+  extendContractInstanceTTL,
+  simulateExtendContractTTL,
+} from "../lib/contractTTL";
 import {
   getRegisteredEndpoints,
   registerWebhookEndpoint,
@@ -21,6 +26,8 @@ import {
   resetWebhookEngineStore,
   clearWebhookDeliveries,
   saveWebhookEndpoint,
+  retryDeliveryNow,
+  getWebhookDeliveries,
 } from "../lib/webhookEngine";
 
 const jsonResponse = (body: unknown, status = 200) =>
@@ -292,5 +299,187 @@ describe("#705 backend webhook registration and dispatch", () => {
     expect(delivery?.status).not.toBe("delivered");
     expect(delivery?.logs[0].httpStatusCode).toBe(0);
     expect(delivery?.logs[0].error).toContain("backend offline");
+  });
+});
+
+describe("CodeRabbit review fixes (#787)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    resetWebhookEngineStore();
+    clearWebhookDeliveries();
+  });
+
+  const endpoint = {
+    id: "wh_cr",
+    name: "CRM",
+    url: "https://crm.example.com/hook",
+    secret: "whsec_testsecret",
+    events: ["conversion.confirmed"] as const,
+    isActive: true,
+    createdAt: new Date().toISOString(),
+    failureCount: 0,
+    totalDeliveries: 0,
+    backendId: "wh_backend_cr",
+  };
+
+  it("rejects metadata whose reported campaign id differs from the requested id", async () => {
+    expect(parseCampaignMetadata({ campaignId: 99, name: "Wrong" }, 42)).toBeNull();
+    const fetchFn = vi.fn(async () => jsonResponse({ campaignId: 99, name: "Wrong" }));
+    await expect(fetchCampaignMetadata(42, fetchFn as never, "http://x.test")).resolves.toBeNull();
+  });
+
+  it("backend HTTP 200 with no destination status is unknown, never delivered", async () => {
+    const parsed = parseBackendDispatchResult({}, 200);
+    expect(parsed.httpStatusCode).toBe(0);
+    expect(parsed.backendHttpStatus).toBe(200);
+    expect(parsed.destinationStatusKnown).toBe(false);
+
+    saveWebhookEndpoint({ ...endpoint, events: [...endpoint.events] });
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({})));
+    const delivery = await dispatchTestDummyPayload("wh_cr", "conversion.confirmed");
+    expect(delivery?.status).not.toBe("delivered");
+    expect(delivery?.logs[0].httpStatusCode).toBe(0);
+    expect(delivery?.logs[0].error).toContain("did not report a destination status");
+  });
+
+  it("backend-level 410 without destination status does not deactivate the endpoint", async () => {
+    saveWebhookEndpoint({ ...endpoint, events: [...endpoint.events] });
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ error: "gone" }, 410)));
+    const delivery = await dispatchTestDummyPayload("wh_cr", "conversion.confirmed");
+    expect(delivery?.status).not.toBe("delivered");
+    expect(getRegisteredEndpoints().find((ep) => ep.id === "wh_cr")?.isActive).toBe(true);
+  });
+
+  it("test deliveries retry through /test on manual retry", async () => {
+    saveWebhookEndpoint({ ...endpoint, events: [...endpoint.events] });
+    const urls: string[] = [];
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(String(url));
+        calls += 1;
+        return calls === 1
+          ? jsonResponse({ httpStatusCode: 503, statusText: "Service Unavailable" })
+          : jsonResponse({ httpStatusCode: 200, statusText: "OK" });
+      }),
+    );
+    const first = await dispatchTestDummyPayload("wh_cr", "conversion.confirmed");
+    expect(first?.isTest).toBe(true);
+    expect(first?.status).toBe("retrying");
+    const retried = await retryDeliveryNow(first!.id);
+    expect(retried?.status).toBe("delivered");
+    expect(urls).toHaveLength(2);
+    expect(urls.every((u) => u.endsWith("/api/webhooks/wh_backend_cr/test"))).toBe(true);
+  });
+
+  it("automatic retry fires after multiple failed backend attempts", async () => {
+    vi.useFakeTimers();
+    saveWebhookEndpoint({ ...endpoint, events: [...endpoint.events] });
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        calls += 1;
+        return calls === 1
+          ? jsonResponse({
+              httpStatusCode: 503,
+              statusText: "Service Unavailable",
+              attempts: [
+                { attempt: 1, statusCode: 500, statusText: "Internal Server Error" },
+                { attempt: 2, statusCode: 503, statusText: "Service Unavailable" },
+              ],
+            })
+          : jsonResponse({ httpStatusCode: 200, statusText: "OK" });
+      }),
+    );
+    const first = await dispatchTestDummyPayload("wh_cr", "conversion.confirmed");
+    expect(first?.attempts).toBe(2);
+    expect(first?.status).toBe("retrying");
+    await vi.advanceTimersByTimeAsync(10_000);
+    const after = getWebhookDeliveries().find((d) => d.id === first!.id);
+    expect(calls).toBe(2);
+    expect(after?.status).toBe("delivered");
+  });
+
+  it("does not redirect a retry to a changed registration", async () => {
+    saveWebhookEndpoint({ ...endpoint, events: [...endpoint.events] });
+    const fetchFn = vi.fn(async () =>
+      jsonResponse({ httpStatusCode: 503, statusText: "Service Unavailable" }),
+    );
+    vi.stubGlobal("fetch", fetchFn);
+    const first = await dispatchTestDummyPayload("wh_cr", "conversion.confirmed");
+    expect(first?.status).toBe("retrying");
+    // Operator edits the endpoint to a different destination/backend id.
+    saveWebhookEndpoint({
+      ...endpoint,
+      events: [...endpoint.events],
+      url: "https://other.example.com/hook",
+      backendId: "wh_backend_other",
+    });
+    const retried = await retryDeliveryNow(first!.id);
+    expect(retried?.status).toBe("failed");
+    expect(retried?.logs.at(-1)?.error).toContain("registration changed");
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("TTL: confirmed transaction is preserved when the refresh read fails", async () => {
+    const contractId = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+    const caller = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+    let reads = 0;
+    const server = {
+      getLatestLedger: vi.fn(async () => {
+        reads += 1;
+        if (reads > 1) throw new Error("RPC refresh down");
+        return { sequence: 1_000_000 };
+      }),
+      getLedgerEntries: vi.fn(async () => ({
+        latestLedger: 1_000_000,
+        entries: [{ liveUntilLedgerSeq: 1_008_500 }],
+      })),
+      getAccount: vi.fn(async () => new Account(caller, "100")),
+      simulateTransaction: vi.fn(async () => ({
+        minResourceFee: "1000",
+        latestLedger: 1_000_000,
+        transactionData: new SorobanDataBuilder().build(),
+        result: { auth: [] },
+      })),
+      sendTransaction: vi.fn(async () => ({ status: "PENDING", hash: "ttl-confirmed-hash" })),
+      getTransaction: vi.fn(async () => ({ status: "SUCCESS" })),
+    };
+    const result = await extendContractInstanceTTL({
+      contractId,
+      callerAddress: caller,
+      walletType: "freighter",
+      server: server as never,
+      signTransaction: async (xdr) => xdr,
+      pollIntervalMs: 0,
+    });
+    expect(result.success).toBe(true);
+    expect(result.txHash).toBe("ttl-confirmed-hash");
+    expect(result.newLiveUntil).toBeNull();
+    expect(result.refreshError).toContain("RPC refresh down");
+  });
+
+  it("TTL: restore simulation does not invent an expiration from extendTo", async () => {
+    const contractId = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+    const caller = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+    const server = {
+      getLatestLedger: vi.fn(async () => ({ sequence: 1_000_000 })),
+      getLedgerEntries: vi.fn(async () => ({ latestLedger: 1_000_000, entries: [] })),
+      getAccount: vi.fn(async () => new Account(caller, "100")),
+      simulateTransaction: vi.fn(async () => ({
+        minResourceFee: "1000",
+        latestLedger: 1_000_000,
+        transactionData: new SorobanDataBuilder().build(),
+        result: { auth: [] },
+      })),
+    };
+    const sim100k = await simulateExtendContractTTL(contractId, caller, 100_000, server as never);
+    const sim500k = await simulateExtendContractTTL(contractId, caller, 500_000, server as never);
+    expect(sim100k.operation).toBe("restoreFootprint");
+    expect(sim100k.simulatedLiveUntil).toBeNull();
+    expect(sim500k.simulatedLiveUntil).toBeNull();
   });
 });

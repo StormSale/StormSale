@@ -6,7 +6,13 @@ import type {
   ConversionPayloadData,
 } from "../types/webhook";
 import { generateWebhookSecret } from "./webhookSecurity";
-import { dispatchWebhookViaBackend, registerWebhook, type BackendDeliveryAttempt } from "./api";
+import {
+  deleteWebhookRegistration,
+  dispatchWebhookViaBackend,
+  registerWebhook,
+  updateWebhookRegistration,
+  type BackendDeliveryAttempt,
+} from "./api";
 import { addErrorBreadcrumb } from "./errorTracking";
 
 const STORAGE_ENDPOINTS_KEY = "stormsale_webhook_endpoints_v1";
@@ -313,6 +319,7 @@ export async function createDeliveryRecord(
   event: WebhookEventType,
   payload: Record<string, unknown>,
   maxRetries = 4,
+  isTest = false,
 ): Promise<WebhookDelivery> {
   const deliveryId = `del_${generateUUID()}`;
   const now = new Date().toISOString();
@@ -332,6 +339,8 @@ export async function createDeliveryRecord(
     payload,
     logs: [],
     signatureHeader: "",
+    isTest,
+    backendId: endpoint.backendId || endpoint.id,
   };
 
   saveWebhookDelivery(delivery);
@@ -389,7 +398,10 @@ export async function executeHttpDispatch(
         setTimeout(() => reject(new Error("Backend webhook dispatch timed out.")), timeoutMs),
       ),
     ]);
-    const success = result.httpStatusCode >= 200 && result.httpStatusCode < 300;
+    const success =
+      result.destinationStatusKnown &&
+      result.httpStatusCode >= 200 &&
+      result.httpStatusCode < 300;
     return {
       success,
       httpStatusCode: result.httpStatusCode,
@@ -425,7 +437,7 @@ export async function executeHttpDispatch(
 export async function dispatchDelivery(
   deliveryId: string,
   endpoints?: WebhookEndpoint[],
-  isTest = false,
+  isTest?: boolean,
 ): Promise<WebhookDelivery | null> {
   // Clear any scheduled retry timer for this delivery
   clearPendingRetryTimer(deliveryId);
@@ -452,14 +464,32 @@ export async function dispatchDelivery(
 
   const allEndpoints = endpoints || getRegisteredEndpoints();
   const endpoint = allEndpoints.find((ep) => ep.id === delivery.webhookId);
+  // Persisted test mode wins so automatic/manual retries keep the /test
+  // route; an explicit argument only seeds a delivery that has none stored.
+  const effectiveIsTest = delivery.isTest ?? isTest ?? false;
+  if (delivery.isTest === undefined) delivery.isTest = effectiveIsTest;
 
   try {
-    const result = await executeHttpDispatch(
-      delivery,
-      endpoint,
-      DEFAULT_DELIVERY_TIMEOUT_MS,
-      isTest,
-    );
+    // Bind the attempt to the registration the delivery was created
+    // against: if the endpoint was edited/re-registered to a different
+    // backend id or URL, do not silently redirect the original event.
+    const registrationChanged =
+      endpoint &&
+      ((delivery.backendId && (endpoint.backendId || endpoint.id) !== delivery.backendId) ||
+        endpoint.url !== delivery.url);
+    const result: DispatchExecutionResult = registrationChanged
+      ? {
+          success: false,
+          httpStatusCode: 0,
+          statusText: "Registration Changed",
+          signatureHeader: "",
+          responseBody: "",
+          durationMs: 0,
+          error:
+            "Webhook endpoint registration changed since this delivery was created; not dispatched to the replacement destination. Create a new delivery explicitly.",
+          isPermanentFailure: true,
+        }
+      : await executeHttpDispatch(delivery, endpoint, DEFAULT_DELIVERY_TIMEOUT_MS, effectiveIsTest);
     const now = new Date().toISOString();
     const newAttemptNumber = delivery.attempts + 1;
 
@@ -567,8 +597,9 @@ export async function dispatchDelivery(
           });
         }
 
-        // Schedule automated background retry tracking current attempt number
-        const currentAttempt = newAttemptNumber;
+        // Schedule automated background retry tracking the updated attempt
+        // count (backend may report multiple attempts for one dispatch).
+        const currentAttempt = delivery.attempts;
         if (typeof window !== "undefined") {
           const timerId = setTimeout(() => {
             pendingRetryTimers.delete(deliveryId);
@@ -782,8 +813,8 @@ export async function dispatchTestDummyPayload(
           },
         };
 
-  const delivery = await createDeliveryRecord(endpoint, eventType, dummyPayload);
-  return await dispatchDelivery(delivery.id, undefined, true);
+  const delivery = await createDeliveryRecord(endpoint, eventType, dummyPayload, 4, true);
+  return await dispatchDelivery(delivery.id);
 }
 
 /**
@@ -804,3 +835,30 @@ export async function retryDeliveryNow(deliveryId: string): Promise<WebhookDeliv
 }
 
 export { generateWebhookSecret };
+
+/**
+ * Pause/resume with durable backend revocation: the backend registration is
+ * updated first; local state only changes once the backend confirms, so a
+ * paused endpoint cannot keep receiving server-side dispatches.
+ */
+export async function toggleWebhookEndpointSynced(
+  id: string,
+  isActive: boolean,
+): Promise<WebhookEndpoint[]> {
+  const endpoint = getRegisteredEndpoints().find((ep) => ep.id === id);
+  if (endpoint?.backendId) {
+    await updateWebhookRegistration(endpoint.backendId, { isActive });
+  }
+  return toggleWebhookEndpoint(id, isActive);
+}
+
+/**
+ * Delete with durable backend revocation (see toggleWebhookEndpointSynced).
+ */
+export async function deleteWebhookEndpointSynced(id: string): Promise<WebhookEndpoint[]> {
+  const endpoint = getRegisteredEndpoints().find((ep) => ep.id === id);
+  if (endpoint?.backendId) {
+    await deleteWebhookRegistration(endpoint.backendId);
+  }
+  return deleteWebhookEndpoint(id);
+}

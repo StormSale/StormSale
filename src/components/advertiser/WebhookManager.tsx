@@ -1,4 +1,4 @@
-import { useState, useEffect, useId } from "react";
+import { useState, useEffect, useId, useRef } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Card, CardContent } from "../ui/card";
@@ -6,8 +6,8 @@ import { useNotification } from "../../context/NotificationContext";
 import {
   getRegisteredEndpoints,
   registerWebhookEndpoint,
-  deleteWebhookEndpoint,
-  toggleWebhookEndpoint,
+  deleteWebhookEndpointSynced,
+  toggleWebhookEndpointSynced,
   getWebhookDeliveries,
   dispatchTestDummyPayload,
   retryDeliveryNow,
@@ -56,6 +56,9 @@ export const WebhookManager = () => {
 
   // In-flight state tracking to prevent duplicate actions
   const [testingEndpointId, setTestingEndpointId] = useState<string | null>(null);
+  const [isSavingEndpoint, setIsSavingEndpoint] = useState(false);
+  const savingEndpointRef = useRef(false);
+  const modalGenerationRef = useRef(0);
   const [isTesting, setIsTesting] = useState(false);
   const [testEventType, setTestEventType] = useState<WebhookEventType>("conversion.confirmed");
   const [retryingDeliveries, setRetryingDeliveries] = useState<Record<string, boolean>>({});
@@ -109,6 +112,7 @@ export const WebhookManager = () => {
   }, [isModalOpen, selectedDelivery]);
 
   const handleOpenCreateModal = () => {
+    modalGenerationRef.current += 1;
     setEditingEndpointId(null);
     setEndpointName("");
     setEndpointUrl("");
@@ -118,6 +122,7 @@ export const WebhookManager = () => {
   };
 
   const handleOpenEditModal = (ep: WebhookEndpoint) => {
+    modalGenerationRef.current += 1;
     setEditingEndpointId(ep.id);
     setEndpointName(ep.name);
     setEndpointUrl(ep.url);
@@ -128,6 +133,7 @@ export const WebhookManager = () => {
 
   const handleSaveEndpoint = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingEndpointRef.current) return;
     if (!endpointName.trim() || !endpointUrl.trim() || !endpointSecret.trim()) {
       showNotification({
         type: "warning",
@@ -167,12 +173,35 @@ export const WebhookManager = () => {
       lastDeliveryAt: existing?.lastDeliveryAt,
     };
 
+    const generation = modalGenerationRef.current;
+    savingEndpointRef.current = true;
+    setIsSavingEndpoint(true);
     try {
       // Register URL + secret hash with the live backend (#705); only save
       // locally once the backend confirms.
       const updated = await registerWebhookEndpoint(endpoint);
-      setEndpoints(updated);
-      setIsModalOpen(false);
+      // Reconcile against current store: if another tab/action paused or
+      // deleted this endpoint while registration was pending, do not
+      // resurrect/undo it with the captured record.
+      const current = getRegisteredEndpoints();
+      const stillPresent = current.find((ep) => ep.id === endpoint.id);
+      if (editingEndpointId && !stillPresent) {
+        setEndpoints(current);
+        showNotification({
+          type: "warning",
+          title: "Endpoint Changed Elsewhere",
+          message: "This endpoint was removed while saving; the local copy was not restored.",
+        });
+        return;
+      }
+      setEndpoints(
+        stillPresent && stillPresent.isActive !== endpoint.isActive
+          ? updated.map((ep) =>
+              ep.id === endpoint.id ? { ...ep, isActive: stillPresent.isActive } : ep,
+            )
+          : updated,
+      );
+      if (modalGenerationRef.current === generation) setIsModalOpen(false);
       showNotification({
         type: "success",
         title: editingEndpointId ? "Endpoint Updated" : "Webhook Endpoint Registered",
@@ -187,27 +216,52 @@ export const WebhookManager = () => {
             ? err.message
             : "The backend could not register this webhook. Check VITE_API_URL and retry.",
       });
+    } finally {
+      savingEndpointRef.current = false;
+      setIsSavingEndpoint(false);
     }
   };
 
-  const handleDeleteEndpoint = (id: string, name: string) => {
-    const updated = deleteWebhookEndpoint(id);
-    setEndpoints(updated);
-    showNotification({
-      type: "info",
-      title: "Endpoint Removed",
-      message: `Deleted webhook destination '${name}'.`,
-    });
+  const handleDeleteEndpoint = async (id: string, name: string) => {
+    try {
+      const updated = await deleteWebhookEndpointSynced(id);
+      setEndpoints(updated);
+      showNotification({
+        type: "info",
+        title: "Endpoint Removed",
+        message: `Deleted webhook destination '${name}' locally and on the backend.`,
+      });
+    } catch (err: unknown) {
+      showNotification({
+        type: "error",
+        title: "Endpoint Delete Failed",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Backend registration could not be deleted; endpoint kept.",
+      });
+    }
   };
 
-  const handleToggleActive = (id: string, currentStatus: boolean) => {
-    const updated = toggleWebhookEndpoint(id, !currentStatus);
-    setEndpoints(updated);
-    showNotification({
-      type: "info",
-      title: !currentStatus ? "Endpoint Activated" : "Endpoint Paused",
-      message: `Webhook endpoint status updated.`,
-    });
+  const handleToggleActive = async (id: string, currentStatus: boolean) => {
+    try {
+      const updated = await toggleWebhookEndpointSynced(id, !currentStatus);
+      setEndpoints(updated);
+      showNotification({
+        type: "info",
+        title: !currentStatus ? "Endpoint Activated" : "Endpoint Paused",
+        message: `Webhook endpoint status updated locally and on the backend.`,
+      });
+    } catch (err: unknown) {
+      showNotification({
+        type: "error",
+        title: "Endpoint Update Failed",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Backend registration could not be updated; status unchanged.",
+      });
+    }
   };
 
   const handleCopy = async (text: string, label: string) => {
@@ -1291,9 +1345,15 @@ function verifyStormSale(req, secret) {
                 </Button>
                 <Button
                   type="submit"
-                  className="flex-1 rounded-xl h-12 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold shadow-lg shadow-indigo-500/20"
+                  disabled={isSavingEndpoint}
+                  aria-busy={isSavingEndpoint}
+                  className="flex-1 rounded-xl h-12 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold shadow-lg shadow-indigo-500/20 disabled:opacity-60"
                 >
-                  {editingEndpointId ? "Save Changes" : "Register Endpoint"}
+                  {isSavingEndpoint
+                    ? "Registering…"
+                    : editingEndpointId
+                      ? "Save Changes"
+                      : "Register Endpoint"}
                 </Button>
               </div>
             </form>

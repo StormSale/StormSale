@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../ui/card";
@@ -21,7 +21,14 @@ import {
   ChevronDown,
   Info,
 } from "lucide-react";
-import { formatStellarAddress } from "../../lib/stellar";
+import {
+  decodeSorobanContractError,
+  formatStellarAddress,
+  isOperatorContractQuery,
+  setCampaignOperatorContractCall,
+} from "../../lib/stellar";
+import { STELLAR_CONFIG } from "../../config/stellar";
+import { useWeb3 } from "../../hooks/useWeb3";
 
 export const OrganizationManagement: React.FC = () => {
   const {
@@ -49,6 +56,63 @@ export const OrganizationManagement: React.FC = () => {
   const [inviteRole, setInviteRole] = useState<OrganizationRole>("CAMPAIGN_MANAGER");
   const [generatedInviteLink, setGeneratedInviteLink] = useState("");
   const [isInviting, setIsInviting] = useState(false);
+
+  const { userAddress, connectorType } = useWeb3();
+  const [operatorCampaignId] = useState<number>(1);
+  const [operatorStatus, setOperatorStatus] = useState<Record<string, boolean>>({});
+  const [operatorBusyId, setOperatorBusyId] = useState<string | null>(null);
+  const [operatorError, setOperatorError] = useState<string | null>(null);
+  const [lastOperatorTx, setLastOperatorTx] = useState<{
+    txHash: string;
+    memberName: string;
+    approved: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const addresses = members.map((m) => m.walletAddress).filter(Boolean);
+    Promise.all(
+      addresses.map(async (addr) => ({
+        addr,
+        approved: await isOperatorContractQuery(operatorCampaignId, addr),
+      })),
+    ).then((results) => {
+      if (!active) return;
+      const next: Record<string, boolean> = {};
+      for (const r of results) next[r.addr] = r.approved;
+      setOperatorStatus(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, [members, operatorCampaignId]);
+
+  const handleToggleOperator = async (
+    memberId: string,
+    memberName: string,
+    operatorAddress: string,
+    approved: boolean,
+  ) => {
+    const advertiser = userAddress || organization.ownerAddress;
+    if (!advertiser || !operatorAddress) return;
+    setOperatorBusyId(memberId);
+    setOperatorError(null);
+    try {
+      const res = await setCampaignOperatorContractCall(
+        advertiser,
+        operatorCampaignId,
+        operatorAddress,
+        approved,
+        connectorType || "freighter",
+      );
+      setOperatorStatus((prev) => ({ ...prev, [operatorAddress]: res.approved }));
+      setLastOperatorTx({ txHash: res.txHash, memberName, approved: res.approved });
+    } catch (err) {
+      setOperatorError(decodeSorobanContractError(err));
+    } finally {
+      setOperatorBusyId(null);
+    }
+  };
 
   const isAdmin = hasCapability("team:manage");
 
@@ -660,10 +724,43 @@ export const OrganizationManagement: React.FC = () => {
                             ACTIVE
                           </span>
                         )}
+                        {member.walletAddress && (
+                          <span
+                            data-testid={`operator-badge-${member.id}`}
+                            className={`ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                              operatorStatus[member.walletAddress]
+                                ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800"
+                                : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400 border-zinc-200 dark:border-zinc-700"
+                            }`}
+                          >
+                            {operatorStatus[member.walletAddress] ? "Operator" : "Non-Operator"}
+                          </span>
+                        )}
                       </td>
 
                       {/* Actions */}
                       <td className="py-4 px-6 text-right space-x-2">
+                        {member.walletAddress && !isOwner && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={!isAdmin || operatorBusyId === member.id}
+                            onClick={() =>
+                              handleToggleOperator(
+                                member.id,
+                                member.name,
+                                member.walletAddress,
+                                !operatorStatus[member.walletAddress],
+                              )
+                            }
+                            className="h-8 rounded-lg text-xs font-semibold"
+                            data-testid={`btn-operator-${member.id}`}
+                          >
+                            {operatorStatus[member.walletAddress]
+                              ? "Revoke Operator"
+                              : "Grant Operator"}
+                          </Button>
+                        )}
                         {!isVerified && member.id === currentMember?.id && (
                           <Button
                             size="sm"
@@ -695,6 +792,27 @@ export const OrganizationManagement: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {operatorError && (
+            <div className="p-4 text-xs text-rose-500 border-t border-slate-100 dark:border-zinc-800/60">
+              {operatorError}
+            </div>
+          )}
+          {lastOperatorTx && (
+            <div className="p-4 text-xs text-emerald-600 dark:text-emerald-400 border-t border-slate-100 dark:border-zinc-800/60 flex items-center justify-between gap-2">
+              <span>
+                {lastOperatorTx.approved ? "Granted" : "Revoked"} operator for{" "}
+                {lastOperatorTx.memberName} ({lastOperatorTx.txHash})
+              </span>
+              <a
+                href={`${STELLAR_CONFIG.explorerUrl}/tx/${lastOperatorTx.txHash}`}
+                target="_blank"
+                rel="noreferrer"
+                className="underline font-semibold"
+              >
+                View on Stellar Expert
+              </a>
+            </div>
+          )}
         </CardContent>
       </Card>
 
