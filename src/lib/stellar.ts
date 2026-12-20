@@ -168,6 +168,8 @@ export async function fetchAssetBalances(
 
 export const stellarOperations = {
   getSorobanRpcServer: (): rpc.Server => getSorobanRpcServer(),
+  signWalletTransaction: (preparedXdr: string, walletType: WalletType): Promise<string> =>
+    signWalletTransaction(preparedXdr, walletType),
   invokeSorobanMethod: (
     callerAddress: string,
     methodName: string,
@@ -700,14 +702,65 @@ export function getSorobanRpcServer(): rpc.Server {
   return rpcFallbackManager.getActiveRpcServer();
 }
 
+const TX_BAD_SEQ_PATTERN = /tx_bad_seq|txBadSeq/i;
+const CONTRACT_ERROR_PATTERN = /Error\(Contract,\s*#\d+\)/i;
+const USER_REJECTION_PATTERN =
+  /\b(user\s+(declined|rejected|denied|cancelled|canceled)|signature\s+(declined|rejected|cancelled|canceled)|request\s+cancelled|notallowederror|aborted)\b/i;
+
+function serializeSorobanErrorResult(errorResult: unknown): string {
+  if (errorResult === null || errorResult === undefined) return "";
+  if (typeof errorResult === "string") return errorResult;
+  try {
+    const maybeResult = errorResult as {
+      result?: () => { switch?: () => { name?: string } };
+    };
+    const switchName = maybeResult.result?.()?.switch?.()?.name;
+    if (typeof switchName === "string" && switchName.length > 0) {
+      return switchName;
+    }
+  } catch {
+    // Fall through to JSON serialization
+  }
+  try {
+    return JSON.stringify(errorResult);
+  } catch {
+    return String(errorResult);
+  }
+}
+
+/**
+ * Detects Horizon/Soroban `tx_bad_seq` (`txBadSeq`) sequence mismatch errors.
+ */
+export function isTxBadSeqError(error: unknown, errorResult?: unknown): boolean {
+  const resultText = serializeSorobanErrorResult(errorResult);
+  if (TX_BAD_SEQ_PATTERN.test(resultText)) return true;
+  const errText = error instanceof Error ? error.message : String(error ?? "");
+  return TX_BAD_SEQ_PATTERN.test(errText);
+}
+
+/**
+ * Returns true when an error must fail fast without retrying or re-prompting
+ * the user (user signature rejection or on-chain `Error(Contract, #N)`).
+ */
+export function isNonRetryableSorobanError(error: unknown): boolean {
+  if (error instanceof Error) {
+    if (error.name === "NotAllowedError" || error.name === "AbortError") {
+      return true;
+    }
+  }
+  const errText = error instanceof Error ? error.message : String(error ?? "");
+  return CONTRACT_ERROR_PATTERN.test(errText) || USER_REJECTION_PATTERN.test(errText);
+}
+
 /**
  * Core Soroban Contract Invocation Engine:
  * 1. Fetches caller account sequence from Soroban RPC.
  * 2. Builds preliminary transaction with contract call.
  * 3. Simulates transaction to resolve footprint, resource fees, and auth.
  * 4. Assembles transaction with simulation response.
- * 5. Signs transaction via active Stellar wallet (Freighter / Albedo / xBull).
- * 6. Submits to Soroban RPC and polls ledger until confirmed.
+ * 5. Signs transaction via active Stellar wallet (Passkey / Passphrase).
+ * 6. Submits to Soroban RPC; retries once with a fresh account sequence on `tx_bad_seq`.
+ * 7. Polls ledger until confirmed.
  */
 export async function invokeSorobanMethod(
   callerAddress: string,
@@ -735,53 +788,93 @@ export async function invokeSorobanMethod(
     walletType,
   });
 
-  // 1-5. Fetch account, simulate and assemble transaction with silent RPC failover
-  let preparedTx: any;
-  try {
-    const { preliminaryTx, simResponse } = await rpcFallbackManager.executeWithFallback(
-      async (activeServer) => {
-        const account = await activeServer.getAccount(callerAddress);
-        const contract = new Contract(targetContractId);
-        const callOp = contract.call(methodName, ...scValArgs);
-        const preliminaryTx = new TransactionBuilder(account, {
-          fee: BASE_FEE,
-          networkPassphrase: STELLAR_CONFIG.networkPassphrase,
-        })
-          .addOperation(callOp)
-          .setTimeout(60)
-          .build();
+  const maxBadSeqRetries = 1;
+  let sendResponse: rpc.Api.SendTransactionResponse | null = null;
 
-        const simResponse = await activeServer.simulateTransaction(preliminaryTx);
-        return { preliminaryTx, simResponse };
-      },
-    );
+  for (let attempt = 0; attempt <= maxBadSeqRetries; attempt++) {
+    // 1-5. Fetch fresh account sequence, simulate and assemble transaction with silent RPC failover
+    let preparedTx: any;
+    try {
+      const { preliminaryTx, simResponse } = await rpcFallbackManager.executeWithFallback(
+        async (activeServer) => {
+          const account = await activeServer.getAccount(callerAddress);
+          const contract = new Contract(targetContractId);
+          const callOp = contract.call(methodName, ...scValArgs);
+          const preliminaryTx = new TransactionBuilder(account, {
+            fee: BASE_FEE,
+            networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+          })
+            .addOperation(callOp)
+            .setTimeout(60)
+            .build();
 
-    if (rpc.Api.isSimulationError(simResponse)) {
-      throw new Error(`Soroban simulation failed: ${simResponse.error}`);
+          const simResponse = await activeServer.simulateTransaction(preliminaryTx);
+          return { preliminaryTx, simResponse };
+        },
+      );
+
+      if (rpc.Api.isSimulationError(simResponse)) {
+        throw new Error(`Soroban simulation failed: ${simResponse.error}`);
+      }
+
+      preparedTx = rpc.assembleTransaction(preliminaryTx, simResponse).build();
+    } catch (err: any) {
+      if (attempt < maxBadSeqRetries && !isNonRetryableSorobanError(err) && isTxBadSeqError(err)) {
+        addErrorBreadcrumb("contract.retry", `Retrying ${methodName} after tx_bad_seq`, {
+          method: methodName,
+          attempt: attempt + 1,
+        });
+        continue;
+      }
+      throw new Error(
+        `Soroban invocation preparation failed for ${callerAddress}: ${err?.message || err}`,
+        { cause: err },
+      );
     }
 
-    preparedTx = rpc.assembleTransaction(preliminaryTx, simResponse).build();
-  } catch (err: any) {
-    throw new Error(
-      `Soroban invocation preparation failed for ${callerAddress}: ${err?.message || err}`,
-      { cause: err },
-    );
-  }
+    // 6. Sign transaction via the unified cryptographic signer (Passkey / Passphrase)
+    // Never retry user signature rejections.
+    const signedXdr = await stellarOperations.signWalletTransaction(preparedTx.toXDR(), walletType);
+    const signedTx = TransactionBuilder.fromXDR(signedXdr, STELLAR_CONFIG.networkPassphrase);
 
-  // 6. Sign transaction via the unified cryptographic signer (Passkey / Passphrase)
-  const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType);
-  const signedTx = TransactionBuilder.fromXDR(signedXdr, STELLAR_CONFIG.networkPassphrase);
+    // 7. Submit transaction to Soroban RPC with silent fallback
+    try {
+      sendResponse = await rpcFallbackManager.executeWithFallback(async (activeServer) => {
+        return await activeServer.sendTransaction(signedTx);
+      });
+    } catch (err: unknown) {
+      if (attempt < maxBadSeqRetries && !isNonRetryableSorobanError(err) && isTxBadSeqError(err)) {
+        addErrorBreadcrumb("contract.retry", `Retrying ${methodName} after tx_bad_seq`, {
+          method: methodName,
+          attempt: attempt + 1,
+        });
+        continue;
+      }
+      throw err;
+    }
 
-  // 7. Submit transaction to Soroban RPC with silent fallback
-  const sendResponse = await rpcFallbackManager.executeWithFallback(async (activeServer) => {
-    return await activeServer.sendTransaction(signedTx);
-  });
-  if (sendResponse.status === "ERROR") {
-    throw new Error(`Failed to submit transaction: ${JSON.stringify(sendResponse.errorResult)}`);
+    if (sendResponse.status === "ERROR") {
+      const detail = serializeSorobanErrorResult(sendResponse.errorResult);
+      const submitErr = new Error(`Failed to submit transaction: ${detail}`);
+      if (
+        attempt < maxBadSeqRetries &&
+        !isNonRetryableSorobanError(submitErr) &&
+        isTxBadSeqError(submitErr, sendResponse.errorResult)
+      ) {
+        addErrorBreadcrumb("contract.retry", `Retrying ${methodName} after tx_bad_seq`, {
+          method: methodName,
+          attempt: attempt + 1,
+        });
+        continue;
+      }
+      throw submitErr;
+    }
+
+    break;
   }
 
   // 8. Poll for ledger confirmation with silent fallback
-  const txHash = sendResponse.hash;
+  const txHash = sendResponse?.hash;
   if (!txHash) {
     throw new Error("Soroban submission returned no transaction hash; not confirmed on-chain.");
   }
@@ -2072,7 +2165,6 @@ export async function isOperatorContractQuery(
     return false;
   }
 }
-
 
 /**
  * Queries an address's on-chain role (`get_role`).
