@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const web3 = vi.hoisted(() => ({ value: { userAddress: null as string | null } }));
@@ -62,8 +62,10 @@ describe("SalesList live clearing (#719)", () => {
     const loadLedgerOffset = vi.fn().mockResolvedValue(5);
     renderList({ sales: [sale()], clearingDeps: { getSale, getCampaign }, loadLedgerOffset });
 
-    expect((await screen.findByTestId("ledger-clock-status")).textContent).toBe(
-      "Countdown on ledger time",
+    await waitFor(() =>
+      expect(screen.getByTestId("ledger-clock-status").textContent).toBe(
+        "Countdown on ledger time",
+      ),
     );
     await act(async () => {
       fireEvent.click(screen.getByTestId("btn-refresh-onchain"));
