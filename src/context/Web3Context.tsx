@@ -12,6 +12,7 @@ import {
   fundTestnetAccount,
   getTokenAllowanceQuery,
   approveTokenContractCall,
+  isPausedContractQuery,
   type WalletType,
 } from "../lib/stellar";
 import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
@@ -75,6 +76,22 @@ export function Web3Provider({
   });
   const [tokenAllowance, setTokenAllowance] = useState<number>(0);
   const [connectorType, setConnectorType] = useState<WalletType | null>(null);
+  const [isContractPaused, setIsContractPaused] = useState<boolean>(false);
+
+  const refreshContractPaused = useCallback(async () => {
+    if (connectorType === "demo" || connectorType === "mock") return;
+    try {
+      const paused = await isPausedContractQuery();
+      setIsContractPaused(Boolean(paused));
+    } catch {
+      // Keep current paused state if RPC is unreachable
+    }
+  }, [connectorType]);
+
+  useEffect(() => {
+    void refreshContractPaused();
+  }, [refreshContractPaused]);
+
   const [ledgerBipPath, setLedgerBipPath] = useState<string>("44'/148'/0'");
   const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("unconfigured");
@@ -112,7 +129,7 @@ export function Web3Provider({
     async (roleOverride?: string): Promise<Sep10AuthResult> => {
       if (!userAddress) throw new Error("Wallet not connected");
       const targetRole = roleOverride || userRole || "affiliate";
-      const isMock = connectorType === "mock";
+      const isMock = connectorType === "demo" || connectorType === "mock";
       const result = await authenticateWithSep10(userAddress, targetRole, isMock);
       if (result.success && result.session) {
         setSep10Session(result.session);
@@ -132,6 +149,7 @@ export function Web3Provider({
     async (address: string, overrideConnector?: WalletType) => {
       const activeConnector = overrideConnector ?? connectorType;
       if (
+        activeConnector === "demo" ||
         activeConnector === "mock" ||
         address === "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777"
       ) {
@@ -165,7 +183,7 @@ export function Web3Provider({
         tokenAddress,
         spenderAddress,
         amount,
-        connectorType || "freighter",
+        connectorType || "passkey",
       );
     },
     [userAddress, connectorType],
@@ -204,9 +222,13 @@ export function Web3Provider({
     async (amount: number, spender?: string, assetCode: SupportedEscrowAssetCode = "XLM") => {
       if (!userAddress) throw new Error("Wallet not connected");
       const isSupportedConnector =
-        connectorType === "freighter" || connectorType === "albedo" || connectorType === "xbull";
+        connectorType === "freighter" ||
+        connectorType === "albedo" ||
+        connectorType === "xbull" ||
+        connectorType === "passkey" ||
+        connectorType === "passphrase";
       if (!isSupportedConnector) {
-        if (connectorType !== "mock") {
+        if (connectorType !== "demo" && connectorType !== "mock") {
           throw new Error(`Allowance approval is not supported for ${connectorType} wallets.`);
         }
         setTokenAllowance(amount);
@@ -240,7 +262,7 @@ export function Web3Provider({
 
   const connectWallet = async (
     type: WalletType = "freighter",
-    customAddress?: string,
+    customAddressOrPassphrase?: string,
     derivationPath?: string,
   ) => {
     try {
@@ -269,20 +291,53 @@ export function Web3Provider({
         address = info.address;
         setNetwork(STELLAR_CONFIG.network);
       } else if (type === "passkey") {
-        const { authenticateWithPasskey, loadEncryptedPasskeyVault, registerPasskey } =
-          await import("../lib/passkeySigner");
-        const vault = await loadEncryptedPasskeyVault();
-        if (vault.length === 0) {
-          const newRecord = await registerPasskey(customAddress || "Affiliate User");
-          address = newRecord.stellarAddress;
+        const {
+          authenticateWithPasskey,
+          bindPasskeyToAddress,
+          loadEncryptedPasskeyVault,
+        } = await import("../lib/passkeySigner");
+        const {
+          deriveKeypairFromPassphrase,
+          generatePassphrase,
+          savePassphraseToVault,
+        } = await import("../lib/passphraseVault");
+        const { StrKey } = await import("@stellar/stellar-sdk");
+
+        if (customAddressOrPassphrase && StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)) {
+          // Passphrase recovery or explicit restored G... address
+          address = customAddressOrPassphrase;
         } else {
-          const authResult = await authenticateWithPasskey();
-          address = authResult.record.stellarAddress;
+          const vault = await loadEncryptedPasskeyVault();
+          if (vault.length === 0) {
+            const passphrase = generatePassphrase();
+            const keypair = await deriveKeypairFromPassphrase(passphrase);
+            address = keypair.publicKey();
+            const userName = customAddressOrPassphrase || "StormSale User";
+            await bindPasskeyToAddress(address, userName, "Primary Device Passkey");
+            await savePassphraseToVault(passphrase, address, false);
+          } else {
+            const authResult = await authenticateWithPasskey();
+            address = authResult.record.stellarAddress;
+          }
+        }
+        setNetwork(STELLAR_CONFIG.network);
+      } else if (type === "passphrase") {
+        const { unlockPassphraseSession, loadPassphraseVaultRecord } =
+          await import("../lib/passphraseVault");
+        if (customAddressOrPassphrase && customAddressOrPassphrase.trim().length > 0) {
+          const unlocked = await unlockPassphraseSession(customAddressOrPassphrase);
+          address = unlocked.stellarAddress;
+        } else {
+          const existing = loadPassphraseVaultRecord();
+          if (!existing) {
+            throw new Error("Please enter your 12-word recovery passphrase to unlock.");
+          }
+          address = existing.stellarAddress;
         }
         setNetwork(STELLAR_CONFIG.network);
       } else if (type === "readonly") {
-        if (!customAddress) throw new Error("Please provide a valid Stellar address.");
-        address = customAddress;
+        if (!customAddressOrPassphrase) throw new Error("Please provide a valid Stellar address.");
+        address = customAddressOrPassphrase;
         setNetwork(STELLAR_CONFIG.network);
       } else {
         address = "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777";
@@ -298,10 +353,10 @@ export function Web3Provider({
 
       await multiSigState.refreshMultiSigInfo(address);
 
-      if (type !== "mock") {
+      if (type !== "demo" && type !== "mock") {
         const balance = await refreshBalance(address, type);
         if (
-          type === "passkey" &&
+          (type === "passkey" || type === "passphrase") &&
           STELLAR_CONFIG.network === "TESTNET" &&
           (!balance || balance === "0.00" || balance.includes("Unfunded"))
         ) {
@@ -340,6 +395,7 @@ export function Web3Provider({
     txQueueState.clearQueueState();
     setSep10Session(null);
     clearSep10Session();
+    void import("../lib/passphraseVault").then((m) => m.clearActivePassphraseSession());
     void purgeOnLogout();
   };
 
@@ -441,6 +497,8 @@ export function Web3Provider({
         backendStatus,
         sep10Session,
         authenticateSep10,
+        isContractPaused,
+        refreshContractPaused,
       }}
     >
       {children}

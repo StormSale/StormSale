@@ -569,10 +569,11 @@ export const CreateCampaignForm = () => {
   };
 
   const presetPeriods = [
+    { label: "Instant (0s — Testnet / Fast Payout)", value: "0" },
     { label: "1 Hour", value: "3600" },
     { label: "24 Hours", value: "86400" },
     { label: "7 Days", value: "604800" },
-    { label: "30 Days", value: "2592000" },
+    { label: "14 Days", value: "1209600" },
   ];
 
   return (
@@ -932,12 +933,12 @@ export const CreateCampaignForm = () => {
                     <TerminologyTooltip term="clearing_period" iconOnly />
                   </span>
                 }
-                description="Time before affiliates can claim commissions (min 1 hour)"
+                description="Time before affiliates can claim commissions (0s for instant payout)"
                 error={errors.clearingPeriod}
                 required
               >
                 <div className="space-y-4">
-                  <div className="flex gap-3">
+                  <div className="flex flex-wrap gap-3">
                     {presetPeriods.map((period) => (
                       <Button
                         key={period.value}

@@ -228,7 +228,7 @@ export const LogSaleForm = () => {
     }
   };
 
-  const { getCampaignContract, logSaleOnChain, userAddress, connectorType } = useWeb3();
+  const { logSaleOnChain, userAddress, connectorType } = useWeb3();
   const protocolPaused = useProtocolPaused();
   const isMockWallet = connectorType === "mock" || Boolean(userAddress?.startsWith("GASTORMSALE7"));
   const isLiveWallet = Boolean(connectorType && LIVE_WALLET_TYPES.includes(connectorType));

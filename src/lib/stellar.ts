@@ -30,7 +30,17 @@ import { isAffiliatePaused } from "./fraudRiskEngine";
 import type { TwoTierCommissionSplit } from "../types/referral";
 
 export type WalletType =
-  "freighter" | "albedo" | "xbull" | "ledger" | "passkey" | "mock" | "readonly";
+  | "freighter"
+  | "albedo"
+  | "xbull"
+  | "ledger"
+  | "passkey"
+  | "mock"
+  | "readonly"
+  | "demo"
+  | "passphrase"
+  | "walletconnect";
+export type AuthMode = WalletType;
 
 export interface StellarAccountInfo {
   address: string;
@@ -238,8 +248,11 @@ export async function signWalletTransaction(
   } else if (walletType === "passkey") {
     const { signXdrWithPasskey } = await import("./passkeySigner");
     return await signXdrWithPasskey(preparedXdr, STELLAR_CONFIG.networkPassphrase);
+  } else if (walletType === "passphrase") {
+    const { signXdrWithPassphrase } = await import("./passphraseVault");
+    return await signXdrWithPassphrase(preparedXdr, STELLAR_CONFIG.networkPassphrase);
   } else {
-    // Mock / Read-only fallback
+    // Demo / mock / read-only sandbox fallback
     return preparedXdr;
   }
 }
@@ -344,7 +357,7 @@ export const stellarOperations = {
     callerAddress: string,
     methodName: string,
     scValArgs: xdr.ScVal[],
-    walletType: WalletType = "freighter",
+    walletType: WalletType = "passkey",
     contractIdOverride?: string,
   ): Promise<SorobanInvokeResult> =>
     invokeSorobanMethod(callerAddress, methodName, scValArgs, walletType, contractIdOverride),
@@ -368,12 +381,12 @@ export async function approveTokenAllowance(
   tokenContractAddress: string,
   spenderAddress: string,
   amount: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   decimals: number = 7,
 ): Promise<{ success: boolean; txHash: string }> {
   const amountStroops = parseUnitsToBigInt(amount, decimals);
 
-  if (walletType === "mock" || walletType === "readonly") {
+  if (walletType === "demo" || walletType === "mock") {
     return {
       success: true,
       txHash: "SIM_ALLOWANCE_" + Math.random().toString(36).substring(2, 10).toUpperCase(),
@@ -885,11 +898,11 @@ export async function invokeSorobanMethod(
   callerAddress: string,
   methodName: string,
   scValArgs: xdr.ScVal[],
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   contractIdOverride?: string,
 ): Promise<SorobanInvokeResult> {
-  // If mock wallet is specified (e.g. automated tests or sandbox simulation), return simulated success
-  if (walletType === "mock") {
+  // If demo sandbox is active, return simulated success
+  if (walletType === "demo" || walletType === "mock") {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -940,7 +953,7 @@ export async function invokeSorobanMethod(
     );
   }
 
-  // 6. Sign transaction via the active wallet (Freighter, Albedo, xBull)
+  // 6. Sign transaction via the unified cryptographic signer (Passkey / Passphrase)
   const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType);
   const signedTx = TransactionBuilder.fromXDR(signedXdr, STELLAR_CONFIG.networkPassphrase);
 
@@ -1004,7 +1017,7 @@ export async function createCampaignContractCall(
   commissionRatePercent: number,
   clearingPeriodSecs: number,
   budgetAmount: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   assetCode: SupportedEscrowAssetCode = "XLM",
 ): Promise<{
   success: boolean;
@@ -1016,7 +1029,7 @@ export async function createCampaignContractCall(
   const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
   const budgetStroops = parseUnitsToBigInt(budgetAmount, assetConfig.decimals);
 
-  if (walletType === "mock" || advertiserAddress.startsWith("GASTORMSALE7")) {
+  if ((walletType === "demo" || walletType === "mock") || advertiserAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     const campaignId = Math.floor(Math.random() * 9000) + 1000;
@@ -1132,7 +1145,7 @@ export async function logSaleContractCall(
   campaignId: number,
   affiliateAddress: string,
   saleAmountXlm: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   recruiterAddress?: string,
   commissionRatePercent: number = 10.0,
 ): Promise<{ success: boolean; txHash: string; split?: TwoTierCommissionSplit }> {
@@ -1147,7 +1160,7 @@ export async function logSaleContractCall(
     affiliateAddress,
   );
 
-  if (walletType === "mock" || advertiserAddress.startsWith("GASTORMSALE7")) {
+  if ((walletType === "demo" || walletType === "mock") || advertiserAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1214,7 +1227,7 @@ export function decodeSorobanContractError(error: unknown): string {
 export async function claimPayoutContractCall(
   affiliateAddress: string,
   campaignId: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   assetCode?: SupportedEscrowAssetCode,
 ): Promise<{
   success: boolean;
@@ -1234,7 +1247,7 @@ export async function claimPayoutContractCall(
     : undefined;
 
   // When not explicitly provided by the caller, attempt to query the campaign's settlement asset from contract storage
-  if (!resolvedAssetCode && !affiliateAddress.startsWith("GASTORMSALE7") && walletType !== "mock") {
+  if (!resolvedAssetCode && !affiliateAddress.startsWith("GASTORMSALE7") && walletType !== "demo" && walletType !== "mock") {
     try {
       const campaign = await getCampaignContractQuery(campaignId);
       if (campaign && campaign.asset) {
@@ -1251,7 +1264,7 @@ export async function claimPayoutContractCall(
     }
   }
 
-  if (walletType === "mock" || affiliateAddress.startsWith("GASTORMSALE7")) {
+  if ((walletType === "demo" || walletType === "mock") || affiliateAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1841,7 +1854,7 @@ export async function approveTokenContractCall(
   ownerAddress: string,
   amount: number,
   spenderAddress: string = CONTRACT_ADDRESSES.CAMPAIGN_ESCROW,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   tokenContractId: string = CONTRACT_ADDRESSES.NATIVE_XLM_SAC,
   decimals: number = 7,
 ): Promise<{ success: boolean; txHash: string; allowance: number }> {
@@ -1849,7 +1862,7 @@ export async function approveTokenContractCall(
   if (amount <= 0) throw new Error("Approval amount must be greater than zero");
 
   if (
-    walletType === "mock" ||
+    (walletType === "demo" || walletType === "mock") ||
     ownerAddress.startsWith("GASTORMSALE7") ||
     (typeof (globalThis as any).process !== "undefined" &&
       (globalThis as any).process?.env?.NODE_ENV === "test")
@@ -1909,9 +1922,9 @@ export async function approveTokenContractCall(
 export async function refundCampaignEscrowContractCall(
   advertiserAddress: string,
   campaignId: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string; refundedAmount?: number }> {
-  if (walletType === "mock" || advertiserAddress.startsWith("GASTORMSALE7") || !advertiserAddress) {
+  if ((walletType === "demo" || walletType === "mock") || advertiserAddress.startsWith("GASTORMSALE7") || !advertiserAddress) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1936,16 +1949,97 @@ export async function refundCampaignEscrowContractCall(
  * Mints an on-chain non-transferable soulbound achievement badge on Soroban / Stellar.
  * Badges cannot be transferred and cryptographically verify affiliate milestone sales volume.
  */
+export async function auditSaleContractCall(
+  auditorAddress: string,
+  campaignId: number,
+  saleId: string,
+  approved: boolean,
+  walletType: WalletType = "passkey",
+): Promise<{ success: boolean; txHash: string }> {
+  if ((walletType === "demo" || walletType === "mock") || auditorAddress.startsWith("GASTORMSALE7")) {
+    const mockHash =
+      "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    return { success: true, txHash: mockHash };
+  }
+
+  const args: xdr.ScVal[] = [
+    new Address(auditorAddress).toScVal(),
+    nativeToScVal(campaignId, { type: "u32" }),
+    nativeToScVal(saleId, { type: "string" }),
+    nativeToScVal(approved, { type: "bool" }),
+  ];
+
+  const result = await invokeSorobanMethod(auditorAddress, "audit_sale", args, walletType);
+  return { success: true, txHash: result.txHash };
+}
+
+export function executeSplitContractCall(
+  senderAddress: string,
+  recipients: string[],
+  bpsShares: number[],
+  totalAmountXlm: number,
+  walletType?: WalletType,
+): Promise<{ success: boolean; txHash: string }>;
+export function executeSplitContractCall(
+  callerAddress: string,
+  campaignId: number,
+  amount: number,
+  walletType?: WalletType,
+  decimals?: number,
+): Promise<{ success: boolean; txHash: string }>;
+export async function executeSplitContractCall(
+  callerAddress: string,
+  recipientsOrCampaignId: string[] | number,
+  bpsSharesOrAmount: number[] | number,
+  totalAmountOrWalletType: number | WalletType = "freighter",
+  walletTypeOrDefault: WalletType | number = "freighter",
+  decimals: number = 7,
+): Promise<{ success: boolean; txHash: string }> {
+  if (Array.isArray(recipientsOrCampaignId)) {
+    const recipients = recipientsOrCampaignId;
+    const bpsShares = bpsSharesOrAmount as number[];
+    const totalAmountXlm = totalAmountOrWalletType as number;
+    const walletType = walletTypeOrDefault as WalletType;
+    const args = encodeExecuteSplitArgs(callerAddress, recipients, bpsShares, totalAmountXlm);
+    const result = await invokeSorobanMethod(callerAddress, "execute_split", args, walletType);
+    return { success: true, txHash: result.txHash };
+  }
+
+  const campaignId = recipientsOrCampaignId;
+  const amount = bpsSharesOrAmount as number;
+  const walletType = totalAmountOrWalletType as WalletType;
+  const resolvedDecimals = typeof walletTypeOrDefault === "number" ? walletTypeOrDefault : decimals;
+  if (
+    walletType === "demo" ||
+    walletType === "mock" ||
+    callerAddress.startsWith("GASTORMSALE7")
+  ) {
+    const mockHash =
+      "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    return { success: true, txHash: mockHash };
+  }
+
+  const amountStroops = parseUnitsToBigInt(amount, resolvedDecimals);
+  const args: xdr.ScVal[] = [
+    new Address(callerAddress).toScVal(),
+    nativeToScVal(campaignId, { type: "u32" }),
+    nativeToScVal(amountStroops, { type: "i128" }),
+  ];
+
+  const result = await invokeSorobanMethod(callerAddress, "execute_split", args, walletType);
+  return { success: true, txHash: result.txHash };
+}
+
 export async function mintMilestoneBadgeContractCall(
   affiliateAddress: string,
   milestoneTier: "1k" | "10k" | "100k",
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string; tokenId: string }> {
   const tierFormatted = milestoneTier.toUpperCase();
   const tokenId = `SBT-STORM-${tierFormatted}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
-  // If mock wallet or automated testing
-  if (walletType === "mock") {
+  // If demo sandbox or automated testing
+  if (walletType === "demo" || walletType === "mock") {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -2055,25 +2149,6 @@ export function encodeExecuteSplitArgs(
     xdr.ScVal.scvVec(bpsShares.map((bps) => nativeToScVal(bps, { type: "u32" }))),
     nativeToScVal(totalStroops, { type: "i128" }),
   ];
-}
-
-/**
- * Invokes `execute_split` on the Soroban contract to distribute funds across recipients.
- */
-export async function executeSplitContractCall(
-  senderAddress: string,
-  recipients: string[],
-  bpsShares: number[],
-  totalAmountXlm: number,
-  walletType: WalletType = "freighter",
-): Promise<{ success: boolean; txHash: string }> {
-  const args = encodeExecuteSplitArgs(senderAddress, recipients, bpsShares, totalAmountXlm);
-
-  const result = await invokeSorobanMethod(senderAddress, "execute_split", args, walletType);
-  return {
-    success: true,
-    txHash: result.txHash,
-  };
 }
 
 /**
@@ -2327,6 +2402,7 @@ export async function isAccountFundedOnHorizon(
   address: string,
   fetchFn: typeof fetch = (...args) => fetch(...args),
 ): Promise<boolean> {
+  if (!address || !/^G[A-Z0-9]{55}$/.test(address.trim())) return false;
   const res = await fetchFn(
     `${STELLAR_CONFIG.horizonUrl.replace(/\/$/, "")}/accounts/${encodeURIComponent(address)}`,
   );

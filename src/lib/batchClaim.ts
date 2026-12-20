@@ -8,7 +8,13 @@ import {
   BASE_FEE,
 } from "@stellar/stellar-sdk";
 import { STELLAR_CONFIG, type SupportedEscrowAssetCode } from "../config/stellar";
-import { signWalletTransaction, getSorobanRpcServer, type WalletType } from "./stellar";
+import {
+  signWalletTransaction,
+  getSorobanRpcServer,
+  getCampaignContractQuery,
+  getSaleContractQuery,
+  type WalletType,
+} from "./stellar";
 import {
   type SplitPlan,
   type SplitAllocationReceipt,
@@ -132,6 +138,8 @@ export interface MaturedClaimsOptions {
   connectorType?: string | null;
   /** Injectable on-chain reads, for tests. */
   deps?: LiveClaimDeps;
+  /** Explicit campaign ids to query directly on-chain. */
+  campaignIds?: number[];
 }
 
 /**
@@ -148,8 +156,61 @@ export async function fetchAffiliateMaturedClaims(
 ): Promise<ClaimableCampaignItem[]> {
   if (options.connectorType === "mock") return MOCK_MATURED_CLAIMS.map((c) => ({ ...c }));
   const address = affiliateAddress?.trim() ?? "";
-  if (!/^G[A-Z2-7]{55}$/.test(address)) return [];
-  return fetchLiveMaturedClaims(address, options.deps);
+  if (!/^G[A-Z0-9]{55}$/.test(address)) return [];
+  if (options.deps) return fetchLiveMaturedClaims(address, options.deps);
+  if (!options.campaignIds) return fetchLiveMaturedClaims(address);
+
+  const campaignIds = options.campaignIds;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const results: ClaimableCampaignItem[] = [];
+
+  await Promise.all(
+    campaignIds.map(async (campaignId) => {
+      try {
+        const [campaign, sale] = await Promise.all([
+          getCampaignContractQuery(campaignId),
+          getSaleContractQuery(campaignId, address),
+        ]);
+        if (!campaign || !sale) return;
+
+        const clearingPeriodSec = Number(campaign.clearing_period ?? 0);
+        const saleTimestamp = Number(sale.timestamp ?? 0);
+        const approvedByAuditor = Boolean(sale.approvedByAuditor);
+        const claimed = Boolean(sale.claimed);
+
+        let status: ClaimableCampaignItem["status"];
+        if (claimed) {
+          status = "claimed";
+        } else if (!approvedByAuditor) {
+          status = "pending_audit";
+        } else if (nowSec >= saleTimestamp + clearingPeriodSec) {
+          status = "matured";
+        } else {
+          status = "in_clearing";
+        }
+
+        const rawStroops = sale.commissionStroops ?? sale.amountStroops ?? 0n;
+        const claimableXlm = rawStroops > 0n ? Number(rawStroops) / 10_000_000 : 0;
+
+        results.push({
+          campaignId,
+          campaignName: String(campaign.raw?.name ?? `Campaign #${campaignId}`),
+          advertiserAddress: String(campaign.advertiser ?? campaign.raw?.advertiser ?? ""),
+          maturedSalesCount: Number(sale.raw?.sales_count ?? 1),
+          claimableXlm,
+          clearingPeriodDays: Math.max(0, Math.round(clearingPeriodSec / 86400)),
+          lastSaleDate: saleTimestamp
+            ? new Date(saleTimestamp * 1000).toISOString().slice(0, 10)
+            : new Date().toISOString().slice(0, 10),
+          status,
+        });
+      } catch {
+        // Ignore individual campaign query failures on live Testnet
+      }
+    }),
+  );
+
+  return results.sort((a, b) => a.campaignId - b.campaignId);
 }
 
 const MOCK_MATURED_CLAIMS: ClaimableCampaignItem[] = [
@@ -229,7 +290,7 @@ export function calculateTotalClaimableXlm(items: ClaimableCampaignItem[]): numb
 export async function executeBatchCommissionClaim(
   affiliateAddress: string,
   campaignsToClaim: ClaimableCampaignItem[],
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   splitPlan?: SplitPlan | null,
   autoSwap?: AutoSwapConfig | null,
 ): Promise<BatchClaimReceipt> {
@@ -289,7 +350,7 @@ export async function executeBatchCommissionClaim(
   if (walletType === "readonly") {
     throw new Error("Readonly wallet cannot sign a batch claim transaction.");
   }
-  if (walletType === "mock" || (typeof window !== "undefined" && window.__MOCK_BATCH__)) {
+  if (walletType === "demo" || walletType === "mock" || (typeof window !== "undefined" && window.__MOCK_BATCH__)) {
     const mockHash = "0x" + randomHex64();
 
     return {

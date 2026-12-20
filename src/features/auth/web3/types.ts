@@ -110,6 +110,17 @@ export interface Web3ContextType {
     autoSwap?: AutoSwapConfig | null,
   ) => Promise<BatchClaimReceipt>;
 
+  auditSaleOnChain: (
+    campaignId: number,
+    saleId: string,
+    approved: boolean,
+  ) => Promise<{ success: boolean; txHash?: string }>;
+
+  executeSplitOnChain: (
+    campaignId: number,
+    amount: number,
+  ) => Promise<{ success: boolean; txHash?: string }>;
+
   registerPasskeyAccount: (userName?: string) => Promise<PasskeyCredentialRecord>;
 
   // Token Allowance & Escrow Operations
@@ -179,4 +190,6 @@ export interface Web3ContextType {
   /** Why the on-chain pause flag could not be read, if it could not. */
   protocolPauseError?: string | null;
   refreshProtocolPaused?: () => Promise<void>;
+  isContractPaused: boolean;
+  refreshContractPaused: () => Promise<void>;
 }
