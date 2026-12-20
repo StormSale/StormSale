@@ -59,6 +59,8 @@ export interface Web3ContextType {
   setLedgerBipPath: (path: string) => void;
   updateUserRole: (role: string) => Promise<void>;
   requestFriendbotFunding: () => Promise<boolean>;
+  isFundingTestnet: boolean;
+  fundingError: string | null;
   refreshBalances: () => Promise<void>;
   approveAllowance: (
     tokenAddress: string,
@@ -180,7 +182,8 @@ export interface Web3ContextType {
   walletLabel: string;
   switchToStellarNetwork: () => Promise<boolean>;
 
-  // Stellar SEP-0010 Challenge-Response Authentication (#112)
+  // Stellar SEP-0010 Challenge-Response Authentication (#112, #649)
   sep10Session: Sep10AuthSession | null;
+  sep10AuthRequired: boolean;
   authenticateSep10: (role?: string) => Promise<Sep10AuthResult>;
 }
