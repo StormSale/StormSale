@@ -211,7 +211,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                 </div>
               </div>
               <Button
-                onClick={() => onNavigate("split-pay")}
+                onClick={() => onNavigate("split")}
                 className="bg-indigo-600 hover:bg-indigo-700 text-white gap-2 shrink-0"
               >
                 Open Split Pay
