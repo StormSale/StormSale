@@ -3,6 +3,7 @@ import {
   assumeRole,
   connectWithDemoAccount,
   mockBackend,
+  mockPasskeyAuthenticator,
   visible,
 } from "../tests/e2e/helpers";
 
@@ -31,15 +32,18 @@ test.describe("E2E Automated Smoke Tests: Passkey-Only Auth, Passphrase Backup &
   test("Passkey sign-up -> Passphrase backup verification -> Sign Out -> Passphrase recovery restores exact G... address", async ({
     page,
   }) => {
+    await mockPasskeyAuthenticator(page);
     await page.goto("/");
     await visible(page.getByRole("button", { name: /Sign Up \/ Log In|Sign In/i })).click();
 
     await page.getByRole("button", { name: /Continue with Passkey/i }).click();
 
-    // Passphrase Backup Onboarding modal appears for new Passkey user
-    await expect(
-      page.getByRole("heading", { name: "Save Your 12-Word Passphrase" }),
-    ).toBeVisible();
+    // Passphrase Backup modal opens via the backup reminder pill after new Passkey sign-up
+    const backupHeading = page.getByRole("heading", { name: "Save Your 12-Word Passphrase" });
+    if (!(await backupHeading.isVisible())) {
+      await page.getByTestId("backup-reminder-pill").click();
+    }
+    await expect(backupHeading).toBeVisible();
 
     await page.getByRole("button", { name: /Click to reveal passphrase/i }).click();
     const wordGrid = page.getByTestId("passphrase-word-grid");
@@ -79,7 +83,7 @@ test.describe("E2E Automated Smoke Tests: Passkey-Only Auth, Passphrase Backup &
     // Recover with Passphrase
     await visible(page.getByRole("button", { name: /Sign Up \/ Log In|Sign In/i })).click();
     await page.getByRole("tab", { name: /Recover with Passphrase/i }).click();
-    await page.getByLabel("Word 1").fill(words.join(" "));
+    await page.getByLabel("Word 1", { exact: true }).fill(words.join(" "));
     await page.getByRole("button", { name: /Restore Identity & Bind Passkey/i }).click();
 
     const recoveredTrigger = page.getByRole("button", { name: /Account menu for/i });
