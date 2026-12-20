@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { connectWithDemoAccount, mockBackend } from "../tests/e2e/helpers";
+import { mockBackend, visible } from "../tests/e2e/helpers";
 
 const TEAMMATES = [
   "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
@@ -13,10 +13,10 @@ test.describe("Team Split Pay creation and receipt (#756)", () => {
   });
 
   test("creates an equal team split from CSV and shows the receipt", async ({ page }) => {
-    await connectWithDemoAccount(page);
     await page.goto("/?view=split");
+    await visible(page.getByRole("button", { name: /Try Instant Demo/i })).click();
 
-    await expect(page.getByRole("heading", { name: "Split Pay" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Split Pay", exact: true })).toBeVisible();
 
     await page.getByLabel("Import CSV").fill(
       ["address,share", `${TEAMMATES[0]},33.34`, `${TEAMMATES[1]},33.33`, `${TEAMMATES[2]},33.33`].join(
