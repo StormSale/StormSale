@@ -82,7 +82,12 @@ export function useOptimisticTxQueue({
         rollbackSnapshot: previousSnapshot,
       };
       setOptimisticActions((prev) => [action, ...prev.slice(0, 19)]);
-      announceTransaction({ status: "submitting", amount: announcementAmount(), description });
+      announceTransaction({
+        status: "submitting",
+        stage: "simulating",
+        amount: announcementAmount(),
+        description,
+      });
       console.log(
         `[Optimistic UI] Applied optimistic update for "${description}" in ${(
           performance.now() - snapshotStartTime
@@ -92,6 +97,12 @@ export function useOptimisticTxQueue({
       return (async () => {
         try {
           const result = await txQueueManager.enqueue(actionType, description, async (seq) => {
+            announceTransaction({
+              status: "submitting",
+              stage: "signing",
+              amount: announcementAmount(),
+              description,
+            });
             return await operation(seq);
           });
           const transactionHash = extractTransactionHash(result);
@@ -103,6 +114,7 @@ export function useOptimisticTxQueue({
           if (transactionHash) {
             announceTransaction({
               status: "queued",
+              stage: "confirming",
               amount: resolvedAmount,
               description,
               transactionHash,
@@ -112,6 +124,7 @@ export function useOptimisticTxQueue({
           if (wasUnsuccessful) {
             announceTransaction({
               status: "failed",
+              stage: "failed",
               amount: resolvedAmount,
               description,
               transactionHash,
@@ -120,6 +133,7 @@ export function useOptimisticTxQueue({
           } else {
             announceTransaction({
               status: "confirmed",
+              stage: "settled",
               amount: resolvedAmount,
               description,
               transactionHash,
@@ -133,6 +147,7 @@ export function useOptimisticTxQueue({
         } catch (err: unknown) {
           announceTransaction({
             status: "failed",
+            stage: "failed",
             amount: announcementAmount(),
             description,
             error: extractTransactionError(err),
