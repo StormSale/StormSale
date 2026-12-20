@@ -133,7 +133,7 @@ export const ConnectWalletModal: React.FC = () => {
         }
         await connectWallet("readonly", resolution.address);
       } else if (type === "ledger") {
-        await connectWallet("ledger", undefined);
+        await connectWallet("ledger", undefined, getActiveBipPath());
       } else {
         await connectWallet(type);
       }
