@@ -8,18 +8,42 @@ import {
   isPausedContractQuery,
 } from "../lib/stellar";
 
-interface SplitRecipient {
+// Split Pay helpers (presets, bps math, federation, encrypted rosters)
+// live in ../lib/splitPay; re-exported here for existing imports/tests.
+export {
+  ROSTERS_STORAGE_KEY,
+  SPLIT_PRESETS,
+  TOTAL_BPS,
+  applyEqualSplit,
+  applySplitPreset,
+  buildExecuteSplitPayload,
+  calculateTokenPayouts,
+  computeEqualSplitBps,
+  loadTeamRosters,
+  resolveSplitRecipientInput,
+  saveTeamRosters,
+  validateRosterRecipients,
+} from "../lib/splitPay";
+export type {
+  SplitPreset,
+  SplitRecipient,
+  TeamRoster,
+  TeamRosterRecipient,
+} from "../lib/splitPay";
+
+/** Editable form row (percent-based); converted to bps on submit. */
+interface SplitPayRow {
   address: string;
   sharePercent: string;
 }
 
-const DEFAULT_TEAMMATES: SplitRecipient[] = [
+export const DEFAULT_TEAMMATES: SplitPayRow[] = [
   { address: "", sharePercent: "33.34" },
   { address: "", sharePercent: "33.33" },
   { address: "", sharePercent: "33.33" },
 ];
 
-function equalShares(count: number): string[] {
+export function equalShares(count: number): string[] {
   if (count <= 0) return [];
   const base = Math.floor(10000 / count);
   const remainder = 10000 - base * count;
@@ -28,12 +52,15 @@ function equalShares(count: number): string[] {
   );
 }
 
+// Named export for upstream tests/imports; default export below for
+// App.tsx's lazy route (m.default). Keep both.
 export function SplitPay() {
-  const { userAddress: publicKey, connectorType: walletType, isConnected } = useWeb3();
+  const { userAddress: publicKey, connectorType, isConnected } = useWeb3();
+  const walletType = connectorType ?? "freighter";
   const [isPaused, setIsPaused] = useState(false);
   const [checkingPause, setCheckingPause] = useState(true);
   const [totalAmount, setTotalAmount] = useState("100");
-  const [recipients, setRecipients] = useState<SplitRecipient[]>(DEFAULT_TEAMMATES);
+  const [recipients, setRecipients] = useState<SplitPayRow[]>(DEFAULT_TEAMMATES);
   const [csvText, setCsvText] = useState("");
   const [reviewing, setReviewing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -60,13 +87,13 @@ export function SplitPay() {
     [recipients],
   );
 
-  const handleRecipientChange = (index: number, field: keyof SplitRecipient, value: string) => {
+  const handleRecipientChange = (index: number, field: keyof SplitPayRow, value: string) => {
     setRecipients((prev) =>
       prev.map((item, idx) => (idx === index ? { ...item, [field]: value } : item)),
     );
   };
 
-  const applyEqualSplit = () => {
+  const handleEqualSplit = () => {
     const shares = equalShares(recipients.length);
     setRecipients((prev) => prev.map((item, index) => ({ ...item, sharePercent: shares[index] })));
   };
@@ -246,7 +273,7 @@ export function SplitPay() {
           <div className="flex gap-3">
             <button
               type="button"
-              onClick={applyEqualSplit}
+              onClick={handleEqualSplit}
               className="px-3 py-2 rounded-lg border border-slate-700"
             >
               Equal Split
@@ -320,3 +347,5 @@ export function SplitPay() {
     </div>
   );
 }
+
+export default SplitPay;

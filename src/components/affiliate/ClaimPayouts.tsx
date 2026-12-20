@@ -76,7 +76,8 @@ export interface ClaimPayoutsProps {
 }
 
 export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
-  const { userAddress, batchClaimPayoutsOnChain, claimPayoutOnChain, refreshBalances } = useWeb3();
+  const { userAddress, connectorType, batchClaimPayoutsOnChain, claimPayoutOnChain, refreshBalances } =
+    useWeb3();
   const { showNotification } = useNotification();
 
   // Affiliate tax compliance (Issue #457)

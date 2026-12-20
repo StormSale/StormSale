@@ -577,13 +577,29 @@ describe("Mock Web3 Connection & Chain-Switch Logic Suite (#89)", () => {
     });
 
     it("performs RPC health checks across endpoints", async () => {
-      const { result } = renderHook(() => useWeb3(), { wrapper });
+      // Stub the JSON-RPC getHealth probe: unit tests must not depend on
+      // live RPC endpoints being reachable.
+      const fetchStub = vi.fn(
+        async () =>
+          new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { status: "healthy" } }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+      );
+      vi.stubGlobal("fetch", fetchStub);
+      try {
+        const { result } = renderHook(() => useWeb3(), { wrapper });
 
-      await act(async () => {
-        await result.current.checkRpcHealth();
-      });
+        await act(async () => {
+          await result.current.checkRpcHealth();
+        });
 
-      expect(result.current.rpcEndpoints.length).toBeGreaterThan(0);
+        expect(fetchStub).toHaveBeenCalled();
+        expect(result.current.rpcEndpoints.length).toBeGreaterThan(0);
+        expect(result.current.rpcEndpoints.some((ep) => ep.status === "healthy")).toBe(true);
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
   });
 

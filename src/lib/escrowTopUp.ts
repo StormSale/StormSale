@@ -292,7 +292,7 @@ export async function topUpCampaignEscrowContractCall(
 
   const result = await stellarOperations.invokeSorobanMethod(
     advertiserAddress,
-    "top_up_budget",
+    "top_up_escrow",
     args,
     walletType,
   );

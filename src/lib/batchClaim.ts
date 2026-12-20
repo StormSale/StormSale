@@ -190,7 +190,7 @@ export async function fetchAffiliateMaturedClaims(
 
         const clearingPeriodSec = Number(campaign.clearing_period ?? 0);
         const saleTimestamp = Number(sale.timestamp ?? 0);
-        const approvedByAuditor = Boolean(sale.approved_by_auditor);
+        const approvedByAuditor = sale.approvedByAuditor;
         const claimed = Boolean(sale.claimed);
 
         let status: ClaimableCampaignItem["status"];
@@ -204,14 +204,17 @@ export async function fetchAffiliateMaturedClaims(
           status = "in_clearing";
         }
 
-        const rawAmount = Number(sale.commission_amount ?? sale.amount ?? 0);
+        const rawAmount = Number(sale.commissionStroops ?? sale.amountStroops ?? 0n);
         const claimableXlm = rawAmount > 0 ? rawAmount / 10_000_000 : 0;
 
         results.push({
           campaignId,
-          campaignName: String(campaign.name ?? `Campaign #${campaignId}`),
+          campaignName:
+            typeof campaign.raw.name === "string" && campaign.raw.name
+              ? campaign.raw.name
+              : `Campaign #${campaignId}`,
           advertiserAddress: String(campaign.advertiser ?? ""),
-          maturedSalesCount: Number(sale.sales_count ?? 1),
+          maturedSalesCount: Number(sale.raw.sales_count ?? sale.raw.salesCount ?? 1),
           claimableXlm,
           clearingPeriodDays: Math.max(0, Math.round(clearingPeriodSec / 86400)),
           lastSaleDate: saleTimestamp
@@ -327,7 +330,11 @@ export async function executeBatchCommissionClaim(
   if (walletType === "readonly") {
     throw new Error("Readonly wallet cannot sign a batch claim transaction.");
   }
-  if (walletType === "demo" || (typeof window !== "undefined" && window.__MOCK_BATCH__)) {
+  if (
+    walletType === "demo" ||
+    walletType === "mock" ||
+    (typeof window !== "undefined" && window.__MOCK_BATCH__)
+  ) {
     const mockHash = "0x" + randomHex64();
 
     return {
