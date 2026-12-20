@@ -58,7 +58,7 @@ import {
   getSaleContractQuery,
   type SaleContractData,
 } from "../../lib/stellar";
-import { useSafeWeb3 } from "../../context/Web3Context";
+import { useSafeWeb3 } from "../../hooks/useWeb3";
 import { useSorobanEventsActions } from "../../context/SorobanEventsContext";
 import type { SorobanStreamEvent } from "../../lib/sorobanEvents";
 
