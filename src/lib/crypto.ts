@@ -93,6 +93,13 @@ export async function encryptPayload(payload: object, aesKey: CryptoKey): Promis
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     throw new Error("Encryption failed: payload must be a JSON object.");
   }
+  try {
+    const { encryptPayloadInWorker } = await import("./cryptoWorkerBridge");
+    const workerResult = await encryptPayloadInWorker(payload, aesKey);
+    if (workerResult) return workerResult;
+  } catch {
+    // Fall back to the main-thread WebCrypto path when workers are unavailable.
+  }
   const plaintext = TEXT_ENCODER.encode(JSON.stringify(payload));
   if (plaintext.byteLength === 0 || plaintext.byteLength > MAX_PLAINTEXT_BYTES) {
     throw new Error("Encryption failed: payload size out of bounds.");
@@ -187,6 +194,13 @@ export async function decryptPayload(
 ): Promise<object> {
   assertAesGcmKey(aesKey);
   const FAIL = new Error("Decryption failed: invalid payload or key.");
+  try {
+    const { decryptPayloadInWorker } = await import("./cryptoWorkerBridge");
+    const workerResult = await decryptPayloadInWorker(encryptedPayload, aesKey);
+    if (workerResult) return workerResult;
+  } catch {
+    // Fall back to the main-thread WebCrypto path when workers are unavailable.
+  }
   if (!encryptedPayload || typeof encryptedPayload !== "string") throw FAIL;
   if (encryptedPayload.length > MAX_ENVELOPE_CHARS) throw FAIL;
   let env: SecureEnvelope;
