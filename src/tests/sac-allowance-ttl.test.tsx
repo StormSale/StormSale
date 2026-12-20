@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { Account } from "@stellar/stellar-sdk";
+import { Account, SorobanDataBuilder } from "@stellar/stellar-sdk";
 import {
   calculateTTLHealth,
   formatLedgerDuration,
@@ -177,9 +177,7 @@ describe("Automated SAC Token Allowance Delegation & TTL Extension (#119)", () =
     });
 
     it("queries allowance on-chain when currentAllowance is omitted", async () => {
-      const spy = vi
-        .spyOn(stellarModule, "getTokenAllowanceQuery")
-        .mockResolvedValueOnce(5000);
+      const spy = vi.spyOn(stellarModule, "getTokenAllowanceQuery").mockResolvedValueOnce(5000);
       const res = await executeEscrowTopUpWithAllowanceCheck({
         advertiserAddress: testAdvertiser,
         campaignId: 45,
@@ -193,13 +191,11 @@ describe("Automated SAC Token Allowance Delegation & TTL Extension (#119)", () =
     });
 
     it("throws error when approveTokenContractCall returns success false", async () => {
-      const spy = vi
-        .spyOn(stellarModule, "approveTokenContractCall")
-        .mockResolvedValueOnce({
-          success: false,
-          txHash: "",
-          allowance: 0,
-        });
+      const spy = vi.spyOn(stellarModule, "approveTokenContractCall").mockResolvedValueOnce({
+        success: false,
+        txHash: "",
+        allowance: 0,
+      });
       await expect(
         executeEscrowTopUpWithAllowanceCheck({
           advertiserAddress: testAdvertiser,
@@ -220,8 +216,28 @@ describe("Automated SAC Token Allowance Delegation & TTL Extension (#119)", () =
      ========================================================================= */
 
   describe("Soroban State TTL Health & Automated Extension", () => {
-    const testContractId = "C_TEST_STABLECOIN_ESCROW_CONTRACT_99999";
-    const testCaller = "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777";
+    const testContractId = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+    const testCaller = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+    const ttlState = { latest: 1_250_000, liveUntil: 1_258_500 as number | null };
+    const fakeTtlServer = () => ({
+      getLatestLedger: vi.fn(async () => ({ sequence: ttlState.latest })),
+      getLedgerEntries: vi.fn(async () => ({
+        latestLedger: ttlState.latest,
+        entries: ttlState.liveUntil === null ? [] : [{ liveUntilLedgerSeq: ttlState.liveUntil }],
+      })),
+      getAccount: vi.fn(async () => new Account(testCaller, "100")),
+      simulateTransaction: vi.fn(async () => ({
+        minResourceFee: "1000",
+        latestLedger: ttlState.latest,
+        transactionData: new SorobanDataBuilder().build(),
+        result: { auth: [] },
+      })),
+      sendTransaction: vi.fn(async () => {
+        ttlState.liveUntil = ttlState.latest + DEFAULT_EXTEND_LEDGERS;
+        return { status: "PENDING", hash: "ttl-hash" };
+      }),
+      getTransaction: vi.fn(async () => ({ status: "SUCCESS" })),
+    });
 
     it("classifies TTL health based on 50,000 and 10,000 ledger thresholds", () => {
       expect(calculateTTLHealth(60_000)).toBe("healthy");
@@ -242,39 +258,46 @@ describe("Automated SAC Token Allowance Delegation & TTL Extension (#119)", () =
         testContractId,
         testCaller,
         DEFAULT_EXTEND_LEDGERS,
+        fakeTtlServer() as never,
       );
       expect(sim.canExtend).toBe(true);
       expect(sim.minResourceFeeStroops).toBe("1000");
-      expect(sim.estimatedFeeXlm).toBe("0.0001");
+      expect(sim.estimatedFeeXlm).toBe("0.0001000");
       expect(sim.costLedgers).toBe(DEFAULT_EXTEND_LEDGERS);
       expect(sim.simulatedLiveUntil).toBeGreaterThan(0);
     });
 
     it("triggers automated extension when remaining ledgers dip below warning threshold (50,000)", async () => {
-      // Default mock TTL has ~8,500 ledgers remaining (< 50,000 warning threshold)
+      ttlState.liveUntil = ttlState.latest + 8_500;
       const res = await checkAndAutoExtendTTL({
         contractId: testContractId,
         callerAddress: testCaller,
         thresholdLedgers: WARNING_TTL_THRESHOLD_LEDGERS,
         extendToLedgers: DEFAULT_EXTEND_LEDGERS,
-        walletType: "mock",
+        walletType: "freighter",
+        server: fakeTtlServer() as never,
+        signTransaction: async (xdr) => xdr,
+        pollIntervalMs: 0,
       });
 
       expect(res.triggered).toBe(true);
       expect(res.result).toBeDefined();
       expect(res.result?.success).toBe(true);
-      expect(res.result?.extendedByLedgers).toBe(DEFAULT_EXTEND_LEDGERS);
+      expect(res.result?.extendedByLedgers).toBe(DEFAULT_EXTEND_LEDGERS - 8_500);
       expect(res.reason).toContain("Auto-extended");
     });
 
     it("skips automated extension when contract TTL is healthy (> 50,000 ledgers)", async () => {
-      // After extension, contract has 500,000 ledgers remaining
+      // After extension above, contract has 500,000 ledgers remaining
       const res = await checkAndAutoExtendTTL({
         contractId: testContractId,
         callerAddress: testCaller,
         thresholdLedgers: WARNING_TTL_THRESHOLD_LEDGERS,
         extendToLedgers: DEFAULT_EXTEND_LEDGERS,
-        walletType: "mock",
+        walletType: "freighter",
+        server: fakeTtlServer() as never,
+        signTransaction: async (xdr) => xdr,
+        pollIntervalMs: 0,
       });
 
       expect(res.triggered).toBe(false);
@@ -283,9 +306,16 @@ describe("Automated SAC Token Allowance Delegation & TTL Extension (#119)", () =
 
     it("simulates extendFootprintTtl via Soroban RPC server when non-mock caller is provided", async () => {
       const mockServer = {
-        getAccount: vi.fn().mockResolvedValue(
-          new Account("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5", "100"),
-        ),
+        getLatestLedger: vi.fn(async () => ({ sequence: 1250000 })),
+        getLedgerEntries: vi.fn(async () => ({
+          latestLedger: 1250000,
+          entries: [{ liveUntilLedgerSeq: 1258500 }],
+        })),
+        getAccount: vi
+          .fn()
+          .mockResolvedValue(
+            new Account("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5", "100"),
+          ),
         simulateTransaction: vi.fn().mockResolvedValue({
           minResourceFee: "2500",
           latestLedger: 1250000,
@@ -305,9 +335,16 @@ describe("Automated SAC Token Allowance Delegation & TTL Extension (#119)", () =
 
     it("returns canExtend false when Soroban simulation encounters an error", async () => {
       const mockServer = {
-        getAccount: vi.fn().mockResolvedValue(
-          new Account("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5", "100"),
-        ),
+        getLatestLedger: vi.fn(async () => ({ sequence: 1250000 })),
+        getLedgerEntries: vi.fn(async () => ({
+          latestLedger: 1250000,
+          entries: [{ liveUntilLedgerSeq: 1258500 }],
+        })),
+        getAccount: vi
+          .fn()
+          .mockResolvedValue(
+            new Account("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5", "100"),
+          ),
         simulateTransaction: vi.fn().mockResolvedValue({
           error: "Footprint exceeds live window",
         }),
@@ -324,6 +361,11 @@ describe("Automated SAC Token Allowance Delegation & TTL Extension (#119)", () =
 
     it("handles RPC exception during simulateExtendContractTTL", async () => {
       const mockServer = {
+        getLatestLedger: vi.fn(async () => ({ sequence: 1250000 })),
+        getLedgerEntries: vi.fn(async () => ({
+          latestLedger: 1250000,
+          entries: [{ liveUntilLedgerSeq: 1258500 }],
+        })),
         getAccount: vi.fn().mockRejectedValue(new Error("RPC node timeout")),
       };
       const spy = vi.spyOn(stellarModule, "getSorobanRpcServer").mockReturnValue(mockServer as any);
@@ -399,16 +441,14 @@ describe("Automated SAC Token Allowance Delegation & TTL Extension (#119)", () =
     });
 
     it("handles simulation error failure during extend in ContractTTLRestorer", async () => {
-      const spy = vi
-        .spyOn(contractTTLModule, "simulateExtendContractTTL")
-        .mockResolvedValueOnce({
-          canExtend: false,
-          minResourceFeeStroops: "0",
-          estimatedFeeXlm: "0",
-          costLedgers: 500000,
-          simulatedLiveUntil: 0,
-          error: "Insufficient reserve for footprint",
-        });
+      const spy = vi.spyOn(contractTTLModule, "simulateExtendContractTTL").mockResolvedValueOnce({
+        canExtend: false,
+        minResourceFeeStroops: "0",
+        estimatedFeeXlm: "0",
+        costLedgers: 500000,
+        simulatedLiveUntil: 0,
+        error: "Insufficient reserve for footprint",
+      });
 
       render(
         <ContractTTLRestorer

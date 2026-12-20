@@ -21,7 +21,20 @@ import { isAffiliatePaused } from "./fraudRiskEngine";
 import type { TwoTierCommissionSplit } from "../types/referral";
 
 export type AuthMode = "passkey" | "passphrase" | "demo";
-export type WalletType = AuthMode;
+/**
+ * Legacy connector identifiers still passed by older components/tests.
+ * They are accepted at API boundaries for compatibility, but only
+ * passkey/passphrase can actually sign; see signWalletTransaction.
+ */
+export type LegacyWalletType =
+  | "freighter"
+  | "albedo"
+  | "xbull"
+  | "ledger"
+  | "mock"
+  | "readonly"
+  | "walletconnect";
+export type WalletType = AuthMode | LegacyWalletType;
 
 export interface StellarAccountInfo {
   address: string;
@@ -47,11 +60,29 @@ export async function signWalletTransaction(
     return await signXdrWithPasskey(preparedXdr, STELLAR_CONFIG.networkPassphrase);
   }
   if (walletType === "passphrase") {
-    const { signXdrWithPassphrase } = await import("./passphraseVault");
-    return await signXdrWithPassphrase(preparedXdr, STELLAR_CONFIG.networkPassphrase);
+    const { loadPassphraseFromVault, deriveKeypairFromPassphrase } =
+      await import("./passphraseVault");
+    const entry = await loadPassphraseFromVault();
+    if (!entry) {
+      throw new Error(
+        "No passphrase vault entry found. Unlock or restore your passphrase account and retry.",
+      );
+    }
+    const keypair = await deriveKeypairFromPassphrase(entry.passphrase);
+    if (keypair.publicKey() !== entry.stellarAddress) {
+      throw new Error("Passphrase vault entry does not match its Stellar address.");
+    }
+    const tx = TransactionBuilder.fromXDR(preparedXdr, STELLAR_CONFIG.networkPassphrase);
+    tx.sign(keypair);
+    return tx.toXDR();
   }
-  // Demo sandbox fallback
-  return preparedXdr;
+  if (walletType === "demo" || walletType === "mock") {
+    // Demo sandbox fallback: never submitted as a real signature.
+    return preparedXdr;
+  }
+  throw new Error(
+    `Wallet type "${walletType}" cannot sign in this build. Connect with Passkey or Passphrase and retry.`,
+  );
 }
 
 /**
@@ -813,17 +844,17 @@ export async function createCampaignContractCall(
   const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
   const budgetStroops = parseUnitsToBigInt(budgetAmount, assetConfig.decimals);
 
-  if (walletType === "demo" || advertiserAddress.startsWith("GASTORMSALE7")) {
-    const mockHash =
-      "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-    const campaignId = Math.floor(Math.random() * 9000) + 1000;
-    return {
-      success: true,
-      campaignId,
-      txHash: mockHash,
-      asset: assetConfig.code,
-      assetAddress: assetConfig.contractAddress,
-    };
+  if (
+    walletType === "demo" ||
+    (walletType as string) === "mock" ||
+    (walletType as string) === "readonly" ||
+    advertiserAddress.startsWith("GASTORMSALE7")
+  ) {
+    // Simulated creation must never mint a campaign id/tx hash that live
+    // metadata or visibility could bind to.
+    throw new Error(
+      "Campaign creation requires a connected Stellar signing wallet; simulated/demo creation does not create an on-chain campaign.",
+    );
   }
   // The deployed Soroban contract's create_campaign entrypoint accepts exactly 4 arguments:
   // (advertiser: Address, commission_rate: u32, clearing_period: u32, budget: i128).
@@ -866,7 +897,7 @@ export async function createTargetedCampaignContractCall(
   clearingPeriodSecs: number,
   budgetAmount: number,
   audience: AudienceType = "B2C",
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   assetCode: SupportedEscrowAssetCode = "XLM",
 ): Promise<{
   success: boolean;
@@ -879,18 +910,17 @@ export async function createTargetedCampaignContractCall(
   const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
   const budgetStroops = parseUnitsToBigInt(budgetAmount, assetConfig.decimals);
 
-  if (walletType === "mock" || advertiserAddress.startsWith("GASTORMSALE7")) {
-    const mockHash =
-      "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-    const campaignId = Math.floor(Math.random() * 9000) + 1000;
-    return {
-      success: true,
-      campaignId,
-      txHash: mockHash,
-      audience,
-      asset: assetConfig.code,
-      assetAddress: assetConfig.contractAddress,
-    };
+  if (
+    walletType === "demo" ||
+    (walletType as string) === "mock" ||
+    (walletType as string) === "readonly" ||
+    advertiserAddress.startsWith("GASTORMSALE7")
+  ) {
+    // Simulated creation must never mint a campaign id/tx hash that live
+    // metadata or visibility could bind to.
+    throw new Error(
+      "Campaign creation requires a connected Stellar signing wallet; simulated/demo creation does not create an on-chain campaign.",
+    );
   }
 
   // The pre-flight fee simulation builds the same arguments.
@@ -974,33 +1004,42 @@ export async function logSaleContractCall(
 }
 
 const SOROBAN_CONTRACT_ERRORS: Record<number, string> = {
-  1: "Contract is already initialized.",
-  2: "Escrow contract is not initialized yet.",
-  3: "Unauthorized: this wallet does not have the required on-chain role (Advertiser or Auditor).",
-  4: "Invalid amount: value must be greater than zero.",
-  5: "Campaign not found on-chain.",
-  6: "No recorded sale found for this campaign and affiliate.",
-  7: "This sale's commission has already been claimed.",
-  8: "Clearing period has not elapsed yet — payout is still maturing.",
-  9: "Sale has not been approved by an Auditor yet.",
-  10: "Campaign escrow has insufficient remaining budget.",
-  11: "Campaign is no longer active.",
-  12: "Contract is currently paused for maintenance.",
-  14: "Invalid split shares: total recipient shares must equal 100% (10,000 bps).",
-  15: "Split recipient list is empty or exceeds the maximum allowed recipients.",
+  1: "Contract is already initialized. No action is needed — refresh and continue with the existing contract.",
+  2: "Escrow contract is not initialized yet. Ask the contract admin to initialize it before retrying.",
+  3: "Unauthorized: this wallet does not have the required on-chain role. Use Request Role to ask for the Advertiser or Auditor role, then retry.",
+  4: "Invalid amount: the value must be greater than zero. Check the amount and try again.",
+  5: "Campaign not found on-chain. Verify the campaign ID and try again.",
+  6: "No recorded sale found for this campaign and affiliate. Log the sale first, then retry.",
+  7: "This sale's commission has already been claimed. No further action is needed.",
+  8: "Clearing period has not elapsed yet — the payout is still maturing. Wait for the clearing window to end, then retry.",
+  9: "Sale has not been approved by an Auditor yet. Ask an Auditor to approve it, then retry.",
+  10: "Campaign escrow has insufficient remaining budget. Use Top Up Budget to add funds, then retry.",
+  11: "Campaign is no longer active. Create a new campaign or reactivate this one before retrying.",
+  12: "Contract is currently paused for maintenance. Wait for maintenance to finish, then retry.",
+  13: "The contract rejected this operation because the campaign state does not allow it right now. Refresh the campaign status, then retry.",
+  14: "Invalid split shares: total recipient shares must equal 100% (10,000 bps). Adjust the shares so they total 100%, then retry.",
+  15: "Split recipient list is empty or exceeds the maximum allowed recipients. Fix the recipient list, then retry.",
+  16: "The contract rejected this operation due to an internal escrow condition. Refresh, verify balances and roles, then retry; contact support if it persists.",
 };
 
 /**
- * Decodes Soroban `Error(Contract, #N)` messages into clear user-facing text.
+ * Decodes Soroban `Error(Contract, #N)` messages into clear user-facing text
+ * with an actionable recovery hint. Raw `HostError` strings are never
+ * returned: unknown contract codes get a generic explanation, and other
+ * errors pass through unchanged so validation messages stay intact.
  */
 export function decodeSorobanContractError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? "Transaction failed.");
   const match = raw.match(/Error\(Contract,\s*#(\d+)\)/i);
   if (match) {
     const code = Number(match[1]);
-    if (SOROBAN_CONTRACT_ERRORS[code]) {
-      return SOROBAN_CONTRACT_ERRORS[code];
-    }
+    return (
+      SOROBAN_CONTRACT_ERRORS[code] ??
+      `The contract rejected this transaction (error #${code}). Refresh, verify balances, roles and campaign status, then retry.`
+    );
+  }
+  if (/hosterror/i.test(raw)) {
+    return "The Soroban contract rejected this transaction. Refresh, verify balances, roles and campaign status, then retry.";
   }
   return raw;
 }
@@ -1486,6 +1525,9 @@ export async function getSaleContractQuery(
   affiliateAddress: string,
   campaignClearingPeriodSecs?: number,
 ): Promise<SaleContractData | null> {
+  if (!affiliateAddress || !/^G[A-Z0-9]{55}$/.test(affiliateAddress.trim())) {
+    return null;
+  }
   return rpcFallbackManager.executeWithFallback(async (server) => {
     const contract = new Contract(STELLAR_CONFIG.contractId);
     const dummyAccount = new Account(
@@ -1761,9 +1803,49 @@ export async function executeSplitContractCall(
   callerAddress: string,
   campaignId: number,
   amount: number,
-  walletType: WalletType = "passkey",
-  decimals: number = 7,
+  walletType?: WalletType,
+  decimals?: number,
+): Promise<{ success: boolean; txHash: string }>;
+export async function executeSplitContractCall(
+  senderAddress: string,
+  recipients: string[],
+  bpsShares: number[],
+  totalAmountXlm: number,
+  walletType?: WalletType,
+): Promise<{ success: boolean; txHash: string }>;
+export async function executeSplitContractCall(
+  callerAddress: string,
+  campaignIdOrRecipients: number | string[],
+  amountOrBpsShares: number | number[],
+  walletTypeOrTotalAmount: WalletType | number = "passkey",
+  decimalsOrWalletType: number | WalletType = 7,
 ): Promise<{ success: boolean; txHash: string }> {
+  if (Array.isArray(campaignIdOrRecipients)) {
+    const recipients = campaignIdOrRecipients;
+    const bpsShares = amountOrBpsShares as number[];
+    const totalAmountXlm = walletTypeOrTotalAmount as number;
+    const walletType = (typeof decimalsOrWalletType === "string"
+      ? decimalsOrWalletType
+      : "passkey") as WalletType;
+    // Validation first: invalid configs reject before any signing/sandbox.
+    validateSplitConfig(recipients, bpsShares);
+    if (walletType === "demo" || walletType === "mock" || callerAddress.startsWith("GASTORMSALE7")) {
+      const mockHash =
+        "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+      return { success: true, txHash: mockHash };
+    }
+    return executeBatchSplitContractCall(
+      callerAddress,
+      recipients,
+      bpsShares,
+      totalAmountXlm,
+      walletType,
+    );
+  }
+  const campaignId = campaignIdOrRecipients;
+  const amount = amountOrBpsShares as number;
+  const walletType = walletTypeOrTotalAmount as WalletType;
+  const decimals = decimalsOrWalletType as number;
   if (walletType === "demo" || callerAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
@@ -1905,12 +1987,12 @@ export function encodeExecuteSplitArgs(
 /**
  * Invokes `execute_split` on the Soroban contract to distribute funds across recipients.
  */
-async function executeBatchSplitContractCall(
+export async function executeBatchSplitContractCall(
   senderAddress: string,
   recipients: string[],
   bpsShares: number[],
   totalAmountXlm: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string }> {
   const args = encodeExecuteSplitArgs(senderAddress, recipients, bpsShares, totalAmountXlm);
 
@@ -1929,7 +2011,7 @@ export async function setCampaignOperatorContractCall(
   campaignId: number,
   operatorAddress: string,
   approved: boolean,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string; approved: boolean }> {
   const args: xdr.ScVal[] = [
     new Address(advertiserAddress).toScVal(),
@@ -1991,44 +2073,6 @@ export async function isOperatorContractQuery(
   }
 }
 
-/**
- * Queries an affiliate's on-chain sale record for a given campaign (`get_sale`).
- */
-export async function getSaleContractQuery(
-  campaignId: number,
-  affiliateAddress: string,
-): Promise<any> {
-  if (!affiliateAddress || !/^G[A-Z0-9]{55}$/.test(affiliateAddress.trim())) {
-    return null;
-  }
-  return rpcFallbackManager.executeWithFallback(async (server) => {
-    const contract = new Contract(STELLAR_CONFIG.contractId);
-    const dummyAccount = new Account(
-      "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
-      "0",
-    );
-
-    const tx = new TransactionBuilder(dummyAccount, {
-      fee: BASE_FEE,
-      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
-    })
-      .addOperation(
-        contract.call(
-          "get_sale",
-          nativeToScVal(campaignId, { type: "u32" }),
-          new Address(affiliateAddress.trim()).toScVal(),
-        ),
-      )
-      .setTimeout(30)
-      .build();
-
-    const sim = await server.simulateTransaction(tx);
-    if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
-      return scValToNative(sim.result.retval);
-    }
-    return null;
-  });
-}
 
 /**
  * Queries an address's on-chain role (`get_role`).

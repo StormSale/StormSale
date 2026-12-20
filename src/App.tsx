@@ -58,7 +58,7 @@ export const SplitReceiptView = lazy(() =>
   })),
 );
 export const SplitPay = lazy(() =>
-  import("./pages/SplitPay").then((m) => ({ default: m.SplitPay })),
+  import("./pages/SplitPay").then((m) => ({ default: m.default })),
 );
 
 export function IndigoBootLoader({
@@ -349,7 +349,7 @@ function Router() {
                 <ThemeToggle />
                 {!isConnected ? (
                   <Button
-                    onClick={() => setIsAuthModalOpen(true)}
+                    onClick={() => { openWalletModal(); setIsAuthModalOpen(true); }}
                     className="rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-bold text-xs h-9 px-4 shadow-sm"
                   >
                     <Zap className="w-3.5 h-3.5 mr-1.5" />
@@ -373,6 +373,7 @@ function Router() {
             <AffiliateLeaderboard
               onSelectMilestones={() => {
                 if (!isConnected) {
+                  openWalletModal();
                   setIsAuthModalOpen(true);
                 } else {
                   setIsPublicLeaderboardOpen(false);

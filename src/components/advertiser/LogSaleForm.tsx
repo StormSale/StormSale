@@ -23,6 +23,7 @@ import { dispatchWebhookEvent, triggerConversionPostback } from "../../lib/webho
 import { getAffiliateAccess } from "../../lib/campaignAccess";
 import { notifyTelegramConversion } from "../../lib/telegramClient";
 import {
+  decodeSorobanContractError,
   resolveRecipient,
   listCampaignsForAdvertiser,
   getSaleContractQuery,
@@ -493,7 +494,7 @@ export const LogSaleForm = () => {
     } catch (error: unknown) {
       setIsLoading(false);
       setErrors({
-        affiliateAddress: error instanceof Error ? error.message : "Federation lookup failed.",
+        affiliateAddress: decodeSorobanContractError(error) || "Federation lookup failed.",
       });
       return;
     }
@@ -711,7 +712,7 @@ export const LogSaleForm = () => {
       showNotification({
         type: "error",
         title: "Logging Failed",
-        message: error instanceof Error ? error.message : "Failed to log sale.",
+        message: decodeSorobanContractError(error) || "Failed to log sale.",
       });
     } finally {
       setIsLoading(false);

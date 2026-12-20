@@ -51,6 +51,9 @@ function makeWeb3(overrides: Record<string, unknown> = {}) {
   return {
     createCampaignOnChain: vi.fn().mockResolvedValue({ campaignId: 7, txHash: HASH }),
     isConnected: true,
+    // Live creation requires a signing wallet; read-only/demo connectors
+    // must never create a campaign or POST metadata for one (#702).
+    connectorType: "freighter",
     userAddress: ADDRESS,
     xlmBalance: "100",
     tokenAllowance: 0,
@@ -122,8 +125,27 @@ async function submit() {
 
 const titles = () => notification.showNotification.mock.calls.map(([n]) => n.title);
 
+const fetchMock = vi.fn(async (url: string, init?: RequestInit) =>
+  String(url).includes("/applications/policies/")
+    ? new Response(
+        JSON.stringify({
+          campaignId: "7",
+          advertiser: ADDRESS,
+          visibility: JSON.parse(String(init?.body ?? "{}")).visibility ?? "public",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )
+    : new Response(JSON.stringify({ campaignId: 7 }), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      }),
+);
+
 beforeEach(() => {
   vi.clearAllMocks();
+  // Campaign metadata POST (#702) goes to the live backend; stub it here.
+  fetchMock.mockClear();
+  vi.stubGlobal("fetch", fetchMock);
   web3.current = makeWeb3();
   reserve.current = makeReserve();
   live.role.mockResolvedValue("Advertiser");
@@ -244,6 +266,8 @@ describe("CreateCampaignForm live pre-flight", () => {
     expect(titles()).toContain("Campaign Escrow Live on Stellar!");
     expect(byTestId("campaign-receipt-no-id")).not.toBeNull();
     expect(byTestId("campaign-receipt-link")).toBeNull();
+    // No confirmed live id, so no metadata may be POSTed for it (#702).
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
@@ -310,6 +334,7 @@ describe("CreateCampaignWizard live flow", () => {
     expect((byTestId("shareable-affiliate-link") as HTMLInputElement).value).toBe("");
     expect((byTestId("copy-affiliate-link") as HTMLButtonElement).disabled).toBe(true);
     expect(container.textContent).toContain("did not report this campaign's id");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("refuses to sign without a wallet or with invalid inputs", async () => {

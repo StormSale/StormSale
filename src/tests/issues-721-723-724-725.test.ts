@@ -16,44 +16,36 @@ describe("Issues #721, #723, #724, #725", () => {
 
     it("derives status strictly from on-chain get_campaign + get_sale fields for live connectors", async () => {
       const nowSec = Math.floor(Date.now() / 1000);
-      vi.spyOn(stellar, "getCampaignContractQuery").mockImplementation(async (id: number) => ({
-        name: `Campaign ${id}`,
-        advertiser: "GA7QW5KXGPTR4N2K9J2M3N4P5Q6R7S8T9U0V1W2X3Y4Z5A6B7C8D",
-        clearing_period: 86400,
-      }));
+      // Mocks return the normalized typed shapes the live queries produce:
+      // raw snake_case contract structs run through the real normalizers.
+      vi.spyOn(stellar, "getCampaignContractQuery").mockImplementation(async (id: number) =>
+        stellar.normalizeCampaignContractData(
+          {
+            name: `Campaign ${id}`,
+            advertiser: "GA7QW5KXGPTR4N2K9J2M3N4P5Q6R7S8T9U0V1W2X3Y4Z5A6B7C8D",
+            commission_rate: 2500,
+            clearing_period: 86400,
+            remaining_budget: 100_000_000,
+            active: true,
+          },
+          id,
+        ),
+      );
       vi.spyOn(stellar, "getSaleContractQuery").mockImplementation(async (id: number) => {
-        if (id === 1) {
-          return {
-            claimed: true,
-            approved_by_auditor: true,
-            timestamp: nowSec - 100000,
-            commission_amount: 10_000_000,
-          };
-        }
-        if (id === 2) {
-          return {
-            claimed: false,
-            approved_by_auditor: false,
-            timestamp: nowSec - 100000,
-            commission_amount: 20_000_000,
-          };
-        }
-        if (id === 3) {
-          return {
-            claimed: false,
-            approved_by_auditor: true,
-            timestamp: nowSec - 100000,
-            commission_amount: 30_000_000,
-          };
-        }
-        if (id === 4) {
-          return {
-            claimed: false,
-            approved_by_auditor: true,
-            timestamp: nowSec - 100,
-            commission_amount: 40_000_000,
-          };
-        }
+        const sale = (claimed: boolean, approved: boolean, ageSecs: number, commission: number) =>
+          stellar.normalizeSaleContractData(
+            {
+              claimed,
+              approved_by_auditor: approved,
+              timestamp: nowSec - ageSecs,
+              commission_amount: commission,
+            },
+            id,
+          );
+        if (id === 1) return sale(true, true, 100000, 10_000_000);
+        if (id === 2) return sale(false, false, 100000, 20_000_000);
+        if (id === 3) return sale(false, true, 100000, 30_000_000);
+        if (id === 4) return sale(false, true, 100, 40_000_000);
         return null;
       });
 
@@ -70,6 +62,7 @@ describe("Issues #721, #723, #724, #725", () => {
         [4, "in_clearing"],
       ]);
       expect(claims[2].claimableXlm).toBe(3);
+      expect(claims[2].campaignName).toBe("Campaign 3");
     });
   });
 

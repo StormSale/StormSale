@@ -123,7 +123,7 @@ export function Web3Provider({
     async (roleOverride?: string): Promise<Sep10AuthResult> => {
       if (!userAddress) throw new Error("Wallet not connected");
       const targetRole = roleOverride || userRole || "affiliate";
-      const isMock = connectorType === "demo";
+      const isMock = connectorType === "demo" || connectorType === "mock";
       const result = await authenticateWithSep10(userAddress, targetRole, isMock);
       if (result.success && result.session) {
         setSep10Session(result.session);
@@ -141,6 +141,7 @@ export function Web3Provider({
       const activeConnector = overrideConnector ?? connectorType;
       if (
         activeConnector === "demo" ||
+        activeConnector === "mock" ||
         address === "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777"
       ) {
         return;
@@ -211,14 +212,18 @@ export function Web3Provider({
   const approveTokenAllowance = useCallback(
     async (amount: number, spender?: string, assetCode: SupportedEscrowAssetCode = "XLM") => {
       if (!userAddress) throw new Error("Wallet not connected");
-      const isCryptographicSigner =
-        connectorType === "passkey" || connectorType === "passphrase";
-      if (!isCryptographicSigner) {
-        if (connectorType !== "demo") {
-          throw new Error(`Allowance approval is not supported for ${connectorType} mode.`);
-        }
+      if (connectorType === "demo" || connectorType === "mock") {
         setTokenAllowance(amount);
         return { success: true, txHash: "sim_allowance", allowance: amount };
+      }
+      if (!connectorType || connectorType === "readonly") {
+        throw new Error(`Allowance approval is not supported for ${connectorType} mode.`);
+      }
+      // Passkey/passphrase sign for real; legacy connectors reach the signing
+      // dispatcher, which throws honestly if they cannot sign in this build.
+      if (isContractPaused) {
+        await refreshContractPaused();
+        throw new Error("Contract is paused. Allowance approval is temporarily unavailable.");
       }
       const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
       const res = await approveTokenContractCall(
@@ -226,15 +231,13 @@ export function Web3Provider({
         amount,
         spender,
         connectorType,
-        isContractPaused,
-        refreshContractPaused,
         assetConfig.contractAddress,
         assetConfig.decimals,
       );
       setTokenAllowance(res.allowance);
       return res;
     },
-    [userAddress, connectorType],
+    [userAddress, connectorType, isContractPaused, refreshContractPaused],
   );
 
   const syncUserWithBackend = useCallback(async (address: string) => {
@@ -254,26 +257,47 @@ export function Web3Provider({
   ) => {
     try {
       let address = "";
-      if (type === "freighter") {
-        const isInstalled = await checkFreighterInstalled();
-        if (!isInstalled) {
-          throw new Error(
-            "Freighter extension is not installed. If you are on a mobile device, please select Albedo (Web Wallet) or Demo Account.",
-          );
+      if (type === "freighter" || type === "albedo" || type === "xbull") {
+        // Legacy extension/web-wallet connectors are no longer exported by
+        // lib/stellar in the passkey/passphrase build; use them only if a
+        // build still provides them, otherwise fail honestly (no fake connect).
+        const stellar = (await import("../lib/stellar")) as unknown as {
+          checkFreighterInstalled?: () => Promise<boolean>;
+          connectFreighterWallet?: () => Promise<string>;
+          connectAlbedoWallet?: () => Promise<string>;
+          connectXbullWallet?: () => Promise<string>;
+          getCurrentNetwork?: () => Promise<string>;
+        };
+        if (type === "freighter") {
+          if (!stellar.checkFreighterInstalled || !stellar.connectFreighterWallet) {
+            throw new Error(
+              "Freighter connect is not available in this build. Please sign in with Passkey or your Recovery Passphrase.",
+            );
+          }
+          const isInstalled = await stellar.checkFreighterInstalled();
+          if (!isInstalled) {
+            throw new Error(
+              "Freighter extension is not installed. If you are on a mobile device, please select Albedo (Web Wallet) or Demo Account.",
+            );
+          }
+          address = await stellar.connectFreighterWallet();
+          setNetwork((await stellar.getCurrentNetwork?.()) ?? STELLAR_CONFIG.network);
+        } else {
+          const connectLegacy =
+            type === "albedo" ? stellar.connectAlbedoWallet : stellar.connectXbullWallet;
+          if (!connectLegacy) {
+            throw new Error(
+              `${type === "albedo" ? "Albedo" : "xBull"} connect is not available in this build. Please sign in with Passkey or your Recovery Passphrase.`,
+            );
+          }
+          address = await connectLegacy();
+          setNetwork(STELLAR_CONFIG.network);
         }
-        address = await connectFreighterWallet();
-        const currentNet = await getCurrentNetwork();
-        setNetwork(currentNet);
-      } else if (type === "albedo") {
-        address = await connectAlbedoWallet();
-        setNetwork(STELLAR_CONFIG.network);
-      } else if (type === "xbull") {
-        address = await connectXbullWallet();
-        setNetwork(STELLAR_CONFIG.network);
       } else if (type === "ledger") {
         const { connectLedgerDevice, DEFAULT_STELLAR_BIP_PATH } =
           await import("../lib/ledgerBridge");
-        const path = derivationPath || ledgerBipPath || DEFAULT_STELLAR_BIP_PATH;
+        const path = customAddressOrPassphrase || ledgerBipPath || DEFAULT_STELLAR_BIP_PATH;
+        setLedgerBipPath(path);
         const info = await connectLedgerDevice(path);
         address = info.address;
         setNetwork(STELLAR_CONFIG.network);
@@ -286,20 +310,25 @@ export function Web3Provider({
         const {
           deriveKeypairFromPassphrase,
           generatePassphrase,
+          loadPassphraseFromVault,
           savePassphraseToVault,
+          unlockPassphraseSession,
         } = await import("../lib/passphraseVault");
         const { StrKey } = await import("@stellar/stellar-sdk");
 
-        if (customAddress && StrKey.isValidEd25519PublicKey(customAddress)) {
+        if (
+          customAddressOrPassphrase &&
+          StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)
+        ) {
           // Passphrase recovery or explicit restored G... address
-          address = customAddress;
+          address = customAddressOrPassphrase;
         } else {
           const vault = await loadEncryptedPasskeyVault();
           if (vault.length === 0) {
             const passphrase = generatePassphrase();
             const keypair = await deriveKeypairFromPassphrase(passphrase);
             address = keypair.publicKey();
-            const userName = customAddress || "StormSale User";
+            const userName = customAddressOrPassphrase || "StormSale User";
             await bindPasskeyToAddress(address, userName, "Primary Device Passkey");
             await savePassphraseToVault(passphrase, address, false);
           } else {
@@ -307,25 +336,50 @@ export function Web3Provider({
             address = authResult.record.stellarAddress;
           }
         }
+        // Unlock the passphrase signing session when a matching vault entry
+        // exists so passkey-bound accounts can actually sign.
+        try {
+          const entry = await loadPassphraseFromVault(address);
+          if (entry) await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
+        } catch {
+          // Non-blocking: passkey encrypted-seed signing may still work.
+        }
         setNetwork(STELLAR_CONFIG.network);
       } else if (type === "passphrase") {
-        const { unlockPassphraseSession, loadPassphraseVaultRecord } =
+        const { loadPassphraseFromVault, unlockPassphraseSession, loadPassphraseVaultRecord } =
           await import("../lib/passphraseVault");
         if (customAddressOrPassphrase && customAddressOrPassphrase.trim().length > 0) {
           const unlocked = await unlockPassphraseSession(customAddressOrPassphrase);
           address = unlocked.stellarAddress;
         } else {
           const existing = loadPassphraseVaultRecord();
-          if (!existing) {
+          const entry = existing ? await loadPassphraseFromVault(existing.stellarAddress) : null;
+          if (!existing || !entry) {
             throw new Error("Please enter your 12-word recovery passphrase to unlock.");
           }
-          address = existing.stellarAddress;
+          const unlocked = await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
+          address = unlocked.stellarAddress;
         }
         setNetwork(STELLAR_CONFIG.network);
-      } else {
-        address = "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777";
+      } else if (type === "readonly") {
+        const { StrKey } = await import("@stellar/stellar-sdk");
+        if (!customAddressOrPassphrase || !StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)) {
+          throw new Error("A valid Stellar G... address is required for read-only mode.");
+        }
+        address = customAddressOrPassphrase;
+        setNetwork(STELLAR_CONFIG.network);
+      } else if (type === "demo" || type === "mock") {
+        const { StrKey } = await import("@stellar/stellar-sdk");
+        address =
+          customAddressOrPassphrase && StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)
+            ? customAddressOrPassphrase
+            : "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777";
         setNetwork("TESTNET");
         setXlmBalance("10000.00");
+      } else {
+        throw new Error(
+          `Wallet type "${type}" cannot connect in this build. Connect with Passkey or Passphrase and retry.`,
+        );
       }
 
       await assertNotSanctioned(address, `wallet-connect:${type}`);
@@ -336,7 +390,7 @@ export function Web3Provider({
 
       await multiSigState.refreshMultiSigInfo(address);
 
-      if (type !== "demo") {
+      if (type !== "demo" && type !== "mock") {
         const balance = await refreshBalance(address, type);
         if (
           (type === "passkey" || type === "passphrase") &&
@@ -451,6 +505,13 @@ export function Web3Provider({
         connectorType,
         connectWallet,
         disconnectWallet,
+        isWalletModalOpen,
+        openWalletModal: () => setIsWalletModalOpen(true),
+        closeWalletModal: () => setIsWalletModalOpen(false),
+        isContractPaused,
+        refreshContractPaused,
+        ledgerBipPath,
+        setLedgerBipPath,
         updateUserRole,
         requestFriendbotFunding,
         refreshBalances,
