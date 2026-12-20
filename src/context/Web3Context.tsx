@@ -449,8 +449,6 @@ export function Web3Provider({
         xlmBalance,
         assetBalances,
         connectorType,
-        isContractPaused,
-        refreshContractPaused,
         connectWallet,
         disconnectWallet,
         updateUserRole,

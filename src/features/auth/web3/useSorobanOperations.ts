@@ -210,7 +210,7 @@ export function useSorobanOperations({
           `[Soroban] Logging sale for Campaign #${campaignId}: Affiliate=${affiliateAddress}, Amount=${amountXlm} XLM`,
         );
 
-        if (!isWalletExtensionConnector(connectorType)) {
+        if (!isCryptographicSigner(connectorType)) {
           // #713: never fabricate a sale confirmation. log_sale requires a
           // real Stellar wallet that can sign the Soroban invocation.
           throw new Error(
