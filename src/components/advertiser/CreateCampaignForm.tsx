@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { InputField } from "../../components/ui/input-group";
@@ -23,8 +23,20 @@ import { CONTRACT_ADDRESSES } from "../../config/contracts";
 import {
   createTargetedCampaignContractCall,
   formatStellarAddress,
+  parseUnitsToBigInt,
   type AudienceType,
 } from "../../lib/stellar";
+import {
+  announceCampaignsChanged,
+  canCreateCampaigns,
+  fundingBreakdown,
+} from "../../lib/advertiserLive";
+import { useCreateCampaignFee, useOnChainRole } from "../../hooks/useAdvertiserLive";
+import {
+  AdvertiserRoleBanner,
+  CampaignReceiptCard,
+  FundingBreakdownPanel,
+} from "./AdvertiserLivePanels";
 import {
   Zap,
   Target,
@@ -107,8 +119,9 @@ export const CreateCampaignForm = () => {
     { id: "var_b", name: "Variant B (Promo)", url: "https://", weight: 50 },
   ]);
   const [lastCreatedCampaign, setLastCreatedCampaign] = useState<{
-    campaignId: number;
+    campaignId: number | null;
     txHash?: string;
+    asset: SupportedEscrowAssetCode;
   } | null>(null);
 
   const [assetAllowances, setAssetAllowances] = useState<Record<SupportedEscrowAssetCode, number>>({
@@ -186,6 +199,60 @@ export const CreateCampaignForm = () => {
     isValidBudget &&
     toStroops(budget) > toStroops(spendableXlm);
   const isReserveBlocked = isReservePending || exceedsSpendable;
+
+  // #694: create_campaign rejects wallets without the on-chain Advertiser
+  // (or Admin) role, so check it before the user signs anything.
+  const onChainRole = useOnChainRole(userAddress);
+  const isRoleBlocked =
+    onChainRole.status === "ready" && !!onChainRole.role && !canCreateCampaigns(onChainRole.role);
+
+  // #697: dry-run create_campaign for the network fee and check that
+  // spendable XLM covers budget + fee, not the budget alone.
+  const commissionNum = Number(commissionRate);
+  const clearingNum = Number(clearingPeriod);
+  const feeArgs = useMemo(
+    () =>
+      isConnected &&
+      userAddress &&
+      isValidBudget &&
+      commissionNum > 0 &&
+      commissionNum <= 100 &&
+      Number.isInteger(clearingNum) &&
+      clearingNum > 0
+        ? {
+            advertiser: userAddress,
+            commissionRatePercent: commissionNum,
+            clearingPeriodSecs: clearingNum,
+            budgetStroops: parseUnitsToBigInt(
+              budget,
+              SUPPORTED_ESCROW_ASSETS[selectedAsset].decimals,
+            ),
+            audience: audienceType,
+          }
+        : null,
+    [
+      isConnected,
+      userAddress,
+      isValidBudget,
+      commissionNum,
+      clearingNum,
+      budget,
+      selectedAsset,
+      audienceType,
+    ],
+  );
+  const feeEstimate = useCreateCampaignFee(isRoleBlocked ? null : feeArgs);
+  const breakdown =
+    feeArgs && feeEstimate.status === "ready" && feeEstimate.feeStroops !== null && isReserveReady
+      ? fundingBreakdown({
+          budgetStroops: feeArgs.budgetStroops,
+          feeStroops: feeEstimate.feeStroops,
+          spendableXlm,
+          budgetIsXlm: isXlmBudget,
+        })
+      : null;
+  const isFeeBlocked = !!breakdown && !breakdown.sufficient;
+  const isLiveBlocked = isRoleBlocked || isFeeBlocked;
 
   // Max must never offer an amount that could break the real reserve, so it is
   // unavailable while live Horizon data is missing (subentries unknown).
@@ -352,6 +419,24 @@ export const CreateCampaignForm = () => {
       return;
     }
 
+    if (isRoleBlocked) {
+      showNotification({
+        type: "error",
+        title: "Advertiser Role Required",
+        message: `This wallet's on-chain role is ${onChainRole.role}. Ask a StormSale admin to grant the Advertiser role before creating a campaign.`,
+      });
+      return;
+    }
+
+    if (isFeeBlocked && breakdown) {
+      showNotification({
+        type: "error",
+        title: "Insufficient XLM for Budget + Fee",
+        message: `You need ${formatXlm(breakdown.shortfallXlm)} more spendable XLM to cover the budget and the estimated network fee.`,
+      });
+      return;
+    }
+
     // Step 1: If allowance is insufficient, execute approval first
     if (!isAllowanceSufficient) {
       setFlowStep("approving");
@@ -416,6 +501,9 @@ export const CreateCampaignForm = () => {
       // creation: the campaign exists, and retrying would lock a second escrow.
       let visibilitySaved = true;
       try {
+        if (campaignResult.campaignId === null) {
+          throw new Error("the contract did not report the new campaign id");
+        }
         setCampaignVisibility(
           campaignResult.campaignId,
           userAddress ?? "",
@@ -435,7 +523,7 @@ export const CreateCampaignForm = () => {
         showNotification({
           type: "warning",
           title: "Campaign Created — Access Setting Not Saved",
-          message: `Campaign #${campaignResult.campaignId} is live on-chain, but its ${
+          message: `Campaign ${campaignResult.campaignId === null ? "" : `#${campaignResult.campaignId} `}is live on-chain, but its ${
             isPrivate ? "private" : "public"
           } setting could not be saved: ${visibilityError?.message ?? "unknown error"}. Do not create it again.`,
         });
@@ -447,7 +535,7 @@ export const CreateCampaignForm = () => {
           isPrivate && visibilitySaved
             ? "Private Campaign Live on Stellar!"
             : "Campaign Escrow Live on Stellar!",
-        message: `Campaign #${campaignResult.campaignId} deployed with ${selectedAsset} escrow. Tx: ${
+        message: `Campaign ${campaignResult.campaignId === null ? "" : `#${campaignResult.campaignId} `}deployed with ${selectedAsset} escrow. Tx: ${
           campaignResult.txHash ? campaignResult.txHash.slice(0, 10) + "..." : "Confirmed"
         }`,
       });
@@ -455,7 +543,9 @@ export const CreateCampaignForm = () => {
       setLastCreatedCampaign({
         campaignId: campaignResult.campaignId,
         txHash: campaignResult.txHash,
+        asset: selectedAsset,
       });
+      announceCampaignsChanged();
 
       setFlowStep("success");
       // The escrow deposit just reduced the on-chain XLM balance; reload the
@@ -487,35 +577,15 @@ export const CreateCampaignForm = () => {
 
   return (
     <div className="max-w-4xl mx-auto space-y-8">
-      {/* Success Notification Banner for Newly Created Campaign */}
-      {lastCreatedCampaign && flowStep === "success" && (
-        <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 flex items-start justify-between">
-          <div className="flex items-start space-x-3">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-            <div>
-              <h5 className="font-bold text-sm text-emerald-950 dark:text-emerald-200">
-                Campaign #{lastCreatedCampaign.campaignId} Successfully Initialized
-              </h5>
-              <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-0.5">
-                On-chain escrow is funded and ready to record affiliate conversions in{" "}
-                {selectedAsset}.
-              </p>
-              {lastCreatedCampaign.txHash && (
-                <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400 block mt-1">
-                  Tx Hash: {lastCreatedCampaign.txHash}
-                </span>
-              )}
-            </div>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setLastCreatedCampaign(null)}
-            className="text-xs text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40"
-          >
-            Dismiss
-          </Button>
-        </div>
+      {/* #698: the receipt stays until dismissed, even after the form is reused. */}
+      {lastCreatedCampaign && (
+        <CampaignReceiptCard
+          campaignId={lastCreatedCampaign.campaignId}
+          txHash={lastCreatedCampaign.txHash}
+          advertiser={userAddress}
+          asset={lastCreatedCampaign.asset}
+          onDismiss={() => setLastCreatedCampaign(null)}
+        />
       )}
 
       <Card className="border-0 shadow-xl bg-white/80 dark:bg-zinc-900/80 backdrop-blur-md rounded-3xl overflow-hidden">
@@ -1288,6 +1358,21 @@ export const CreateCampaignForm = () => {
 
               {/* ACTION BUTTONS: Sequential 1-Click vs Step-by-Step */}
               <div className="space-y-3 pt-2">
+                {userAddress && (
+                  <AdvertiserRoleBanner
+                    address={userAddress}
+                    status={onChainRole.status}
+                    role={onChainRole.role}
+                    error={onChainRole.error}
+                    onRetry={onChainRole.retry}
+                  />
+                )}
+                <FundingBreakdownPanel
+                  asset={selectedAsset}
+                  status={feeEstimate.status}
+                  breakdown={breakdown}
+                  error={feeEstimate.error}
+                />
                 {isMultiSigAccount && (
                   <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-between text-xs text-amber-800 dark:text-amber-300">
                     <div className="flex items-center space-x-2">
@@ -1313,7 +1398,11 @@ export const CreateCampaignForm = () => {
                       loading={isExecuting}
                       cooldown
                       disabled={
-                        isExecuting || !canCreateCampaign || isReserveBlocked || protocolPaused
+                        isExecuting ||
+                        !canCreateCampaign ||
+                        isReserveBlocked ||
+                        isLiveBlocked ||
+                        protocolPaused
                       }
                       title={
                         exceedsSpendable
@@ -1370,7 +1459,11 @@ export const CreateCampaignForm = () => {
                     loading={isExecuting}
                     cooldown
                     disabled={
-                      isExecuting || !canCreateCampaign || isReserveBlocked || protocolPaused
+                      isExecuting ||
+                      !canCreateCampaign ||
+                      isReserveBlocked ||
+                      isLiveBlocked ||
+                      protocolPaused
                     }
                     title={
                       exceedsSpendable

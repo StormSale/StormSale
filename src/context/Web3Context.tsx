@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback } from "react";
+import { createContext, useContext, useState, useCallback, useEffect } from "react";
 import type { ReactNode } from "react";
 import {
   connectFreighterWallet,
@@ -17,6 +17,7 @@ import {
 import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
 import type { SupportedEscrowAssetCode } from "../config/stellar";
 import { registerUser } from "../utils/api";
+import { pingBackendHealth, type BackendStatus } from "../lib/api";
 import { assertNotSanctioned } from "../lib/sanctions";
 import { purgeOnLogout } from "../lib/storage";
 import {
@@ -30,9 +31,12 @@ import type { OptimisticAction, Web3ContextType } from "../features/auth/web3/ty
 import { useRpcFallbackState } from "../features/auth/web3/useRpcFallbackState";
 import { useMultiSigState } from "../features/auth/web3/useMultiSigState";
 import { useOptimisticTxQueue } from "../features/auth/web3/useOptimisticTxQueue";
+import { useTransactionAnnouncer } from "./TransactionAnnouncementContext";
+import { TransactionStatusDrawer } from "../components/shared/TransactionStatusAnnouncer";
 import { useEvmProvider } from "../features/auth/web3/useEvmProvider";
 import { useSorobanOperations } from "../features/auth/web3/useSorobanOperations";
 import { useProtocolPauseState } from "../features/auth/web3/useProtocolPauseState";
+import { setWeb3SentryContext } from "../lib/sentry";
 
 export type { OptimisticAction, Web3ContextType };
 
@@ -73,6 +77,21 @@ export function Web3Provider({
   const [connectorType, setConnectorType] = useState<WalletType | null>(null);
   const [ledgerBipPath, setLedgerBipPath] = useState<string>("44'/148'/0'");
   const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<BackendStatus>("unconfigured");
+
+  useEffect(() => {
+    let cancelled = false;
+    pingBackendHealth()
+      .then((status) => {
+        if (!cancelled) setBackendStatus(status);
+      })
+      .catch(() => {
+        if (!cancelled) setBackendStatus("offline");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const [sep10Session, setSep10Session] = useState<Sep10AuthSession | null>(() =>
     getActiveSep10Session(),
@@ -87,6 +106,7 @@ export function Web3Provider({
     setAssetBalances,
     setTokenAllowance,
   });
+  const { announcement, clearAnnouncement } = useTransactionAnnouncer();
 
   const authenticateSep10 = useCallback(
     async (roleOverride?: string): Promise<Sep10AuthResult> => {
@@ -358,6 +378,14 @@ export function Web3Provider({
     return true;
   };
 
+  useEffect(() => {
+    setWeb3SentryContext({
+      stellarNetwork: network,
+      connectorType: connectorType ?? "disconnected",
+      contractId: STELLAR_CONFIG.contractId || "unset",
+    });
+  }, [network, connectorType]);
+
   const sorobanOps = useSorobanOperations({
     userAddress,
     connectorType,
@@ -410,11 +438,19 @@ export function Web3Provider({
         ...evmState,
         switchToStellarNetwork,
         ...rpcState,
+        backendStatus,
         sep10Session,
         authenticateSep10,
       }}
     >
       {children}
+      <TransactionStatusDrawer
+        announcement={announcement}
+        pendingCount={txQueueState.txQueueStatus.pendingCount}
+        isProcessing={txQueueState.txQueueStatus.isProcessing}
+        network={network}
+        onDismiss={clearAnnouncement}
+      />
     </Web3Context.Provider>
   );
 }

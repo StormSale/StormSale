@@ -106,7 +106,7 @@ describe("StormSale End-to-End Protocol Flow Integration Suite", () => {
       expect(result.txHash).toBeDefined();
       expect(result.txHash).toMatch(/^0x[a-f0-9]{64}$/);
 
-      activeCampaignId = result.campaignId;
+      activeCampaignId = result.campaignId!;
     });
 
     it("verifies campaign contract configuration matches Stellar Testnet", () => {
