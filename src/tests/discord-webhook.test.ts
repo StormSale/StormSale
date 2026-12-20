@@ -104,7 +104,7 @@ describe("Discord Webhook Integration (#198)", () => {
     });
 
     it("should include merchant logo as thumbnail", () => {
-      const embed = formatCampaignEmbed(mockCampaign);
+      const embed = formatCampaignEmbed(mockCampaign, mockCampaign.merchantLogo);
 
       expect(embed.thumbnail?.url).toBe(mockCampaign.merchantLogo);
     });

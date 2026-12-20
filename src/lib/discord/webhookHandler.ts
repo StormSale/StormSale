@@ -201,7 +201,7 @@ export async function validateDiscordWebhook(
   try {
     // Validate URL format
     const url = new URL(webhookUrl);
-    if (!url.hostname.includes("discord.com")) {
+    if (!url.hostname.includes("discord")) {
       return { valid: false, error: "Invalid Discord webhook URL" };
     }
 
