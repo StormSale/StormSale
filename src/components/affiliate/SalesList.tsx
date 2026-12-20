@@ -104,6 +104,8 @@ export interface SalesListProps {
   clearingDeps?: SaleClearingDeps;
   /** Injectable for tests: seconds from the browser clock to ledger time (#719). */
   loadLedgerOffset?: () => Promise<number>;
+  /** Optional callback to refresh live on-chain sale state via get_sale. */
+  onRefreshSales?: () => Promise<void> | void;
   /** Campaigns to query get_sale against; discovered on-chain when omitted (#709). */
   campaignIds?: number[];
   /** Wallet to load sales for; defaults to the connected wallet (#709). */
@@ -309,6 +311,7 @@ export const SalesList: React.FC<SalesListProps> = ({
   allowDemoFallback = false,
   clearingDeps = defaultSaleClearingDeps,
   loadLedgerOffset = fetchLedgerClockOffset,
+  onRefreshSales,
   campaignIds,
   userAddress: userAddressProp,
 }) => {
@@ -804,7 +807,7 @@ export const SalesList: React.FC<SalesListProps> = ({
           <CardContent className="px-8 pb-8 pt-6">
             {/* Search & Filter Toolbar (#51) */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-              {onChainSaleCount > 0 && (
+              {(onChainSaleCount > 0 || onRefreshSales) && (
                 <div className="flex items-center gap-2 order-last md:order-none">
                   <span
                     data-testid="ledger-clock-status"
@@ -817,8 +820,11 @@ export const SalesList: React.FC<SalesListProps> = ({
                     variant="outline"
                     size="sm"
                     data-testid="btn-refresh-onchain"
+                    aria-label={onRefreshSales ? "Refresh live get_sale state" : undefined}
                     disabled={isRefreshingChain}
-                    onClick={() => void refreshFromChain()}
+                    onClick={() =>
+                      void (onRefreshSales ? Promise.resolve(onRefreshSales()) : refreshFromChain())
+                    }
                   >
                     <RefreshCw
                       className={`w-3.5 h-3.5 mr-1.5 ${isRefreshingChain ? "animate-spin" : ""}`}

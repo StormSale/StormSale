@@ -45,9 +45,15 @@ export interface Web3ContextType {
   xlmBalance: string;
   assetBalances: Record<SupportedEscrowAssetCode, string>;
   connectorType: WalletType | null;
+  isWalletModalOpen: boolean;
+  ledgerBipPath: string;
+  setLedgerBipPath: (path: string) => void;
+  openWalletModal: () => void;
+  closeWalletModal: () => void;
   connectWallet: (
     connectorType?: WalletType,
     customAddress?: string,
+    derivationPath?: string,
   ) => Promise<void>;
   disconnectWallet: () => void;
   updateUserRole: (role: string) => Promise<void>;
@@ -116,9 +122,6 @@ export interface Web3ContextType {
   ) => Promise<{ success: boolean; txHash?: string }>;
 
   registerPasskeyAccount: (userName?: string) => Promise<PasskeyCredentialRecord>;
-  isWalletModalOpen: boolean;
-  openWalletModal: () => void;
-  closeWalletModal: () => void;
   publicKey?: string | null;
 
   // Token Allowance & Escrow Operations
