@@ -220,6 +220,10 @@ function Router() {
     if (invite.recruiterAddress) {
       setCurrentPage("affiliate");
     }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("view") === "split") {
+      setCurrentPage("split");
+    }
   }, [setCurrentPage]);
   const [activeBrandSubdomain, setActiveBrandSubdomain] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
