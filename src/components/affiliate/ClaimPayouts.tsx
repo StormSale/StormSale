@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { fetchCampaignOnChain, fetchSaleOnChain, isContractPaused } from "../../lib/stellar";
 import { Button } from "../ui/button";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { decodeSorobanContractError } from "../../lib/stellar";
@@ -86,6 +87,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
   const taxStatus = submittedTaxStatus ?? loadTaxStatus(userAddress || "");
 
   const [campaigns, setCampaigns] = useState<ClaimableCampaignItem[]>([]);
+  const [campaignPreflights, setCampaignPreflights] = useState<Record<number, { blocker: string | null; canClaim: boolean }>>({});
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [isBatchClaiming, setIsBatchClaiming] = useState(false);
   const [claimingId, setClaimingId] = useState<number | null>(null);
@@ -146,6 +148,46 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
       // Select all matured campaigns by default
       const matured = data.filter((c) => c.status === "matured").map((c) => c.campaignId);
       setSelectedIds(matured);
+
+      const preflightMap: Record<number, { blocker: string | null; canClaim: boolean }> = {};
+      const paused = await isContractPaused();
+      const now = Math.floor(Date.now() / 1000);
+
+      for (const camp of data) {
+        if (camp.status === "claimed") {
+          preflightMap[camp.campaignId] = { blocker: null, canClaim: false };
+          continue;
+    }
+        try {
+          const sale = await fetchSaleOnChain(camp.campaignId);
+          const campaignData = await fetchCampaignOnChain(camp.campaignId);
+
+          if (paused) {
+            preflightMap[camp.campaignId] = { blocker: "Protocol Paused", canClaim: false };
+          } else if (sale && sale.claimed) {
+            preflightMap[camp.campaignId] = { blocker: "Already Claimed", canClaim: false };
+          } else if (sale && !sale.approved_by_auditor) {
+            preflightMap[camp.campaignId] = { blocker: "Waiting for Auditor", canClaim: false };
+          } else if (campaignData && sale) {
+            const clearingPeriod = campaignData.clearing_period || (camp.clearingPeriodDays * 86400);
+            const maturityTime = sale.timestamp + clearing_period;
+            if (now < maturityTime) {
+              const diffSec = maturityTime - now;
+              const hours = Math.floor(diffSec / 3600);
+              const mins = Math.floor((diffSec % 3600) / 60);
+              const timeStr = hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
+              preflightMap[camp.campaignId] = { blocker: `Clears in ${timeStr}`, canClaim: false };
+            } else {
+              preflightMap[camp.campaignId] = { blocker: null, canClaim: true };
+            }
+          } else {
+            preflightMap[camp.campaignId] = { blocker: null, canClaim: camp.status === "matured" };
+          }
+        } catch {
+          preflightMap[camp.campaignId] = { blocker: null, canClaim: camp.status === "matured" };
+        }
+      }
+      setCampaignPreflights(preflightMap);
     }
     loadClaims();
   }, [userAddress]);
@@ -273,17 +315,21 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
       );
       setReceipt(resultReceipt);
 
-      // Record claims to enforce 24-hour rolling cap
-      selectedCampaigns.forEach((c) => {
-        recordAffiliateClaim(userAddress || "", c.campaignId, c.claimableXlm);
+      const successfulCampaignIds = resultReceipt.itemizedClaims.map((item) => item.campaignId);
+
+      if (successfulCampaignIds.length > 0) {
+        successfulCampaignIds.forEach((id) => {
+          const camp = selectedCampaigns.find((c) => c.campaignId === id);
+          if (camp) {
+            recordAffiliateClaim(userAddress || "", camp.campaignId, camp.claimableXlm);
+          }
       });
       refreshQuota();
 
-      // Mark claimed campaigns
-      setCampaigns((prev) =>
-        prev.map((c) => (selectedIds.includes(c.campaignId) ? { ...c, status: "claimed" } : c)),
+        setCampaigns((prev)
+          => prev.map((c) => (successfulCampaignIds.includes(c.campaignId) ? { ...c, status: "claimed" } : c))
       );
-      setSelectedIds([]);
+        setSelectedIds((prev) => prev.filter((id) => !successfulCampaignIds.includes(id)));
       dispatchClaimPayoutEvent({ txHash: resultReceipt.txHash });
 
       if (shouldDeliverAffiliateNotification("payout")) {
@@ -293,8 +339,17 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
         showNotification({
           type: "success",
           title: "Batch Commission Claim Settled!",
-          message: `Claimed ${resultReceipt.totalClaimedXlm} XLM across ${resultReceipt.itemizedClaims.length} campaigns in 1 transaction.${swapNote}`,
+            message: `Claimed ${resultReceipt.totalClaimedXlm} XLM across ${resultReceipt.itemizedClaims.length} campaigns in live Soroban batches.${swapNote}`,
           confetti: true,
+          });
+        }
+      }
+
+      if (resultReceipt.failedClaims && resultReceipt.failedClaims.length > 0) {
+        showNotification({
+          type: "error",
+          title: "Partial Batch Failure",
+          message: `${resultReceipt.failedClaims.length} campaign(s) failed settlement and remain claimable for retry.`,
         });
       }
     } catch (err: any) {
@@ -815,7 +870,9 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
               </TableHeader>
               <TableBody>
                 {campaigns.map((camp) => {
-                  const isMatured = camp.status === "matured";
+                  const preflight = campaignPreflights[camp.campaignId];
+                  const blocker = preflight?.blocker ?? null;
+                  const isMatured = preflight ? preflight.canClaim : camp.status === "matured";
                   const isClaimed = camp.status === "claimed";
                   const isSelected = selectedIds.includes(camp.campaignId);
 
@@ -832,6 +889,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                         <button
                           type="button"
                           disabled={!isMatured}
+                          title={blocker || undefined}
                           onClick={() => toggleSelectCampaign(camp.campaignId)}
                           className={`p-1 rounded-md transition-colors ${
                             !isMatured
@@ -902,6 +960,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                             <ExternalLink className="w-3.5 h-3.5" />
                           </a>
                         ) : (
+                          <div title={blocker || undefined} className="inline-block">
                           <Button
                             size="sm"
                             loading={claimingId === camp.campaignId}
@@ -927,6 +986,11 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                               <>
                                 <Lock className="w-3 h-3 mr-1 text-rose-400" />
                                 <span>Frozen</span>
+                                </>)
+                              : blocker ? (
+                                <>
+                                  <Clock className="w-3 h-3 mr-1 text-amber-400" />
+                                  <span>{blocker}</span>
                               </>
                             ) : (
                               <>
@@ -937,6 +1001,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                               </>
                             )}
                           </Button>
+                          </div>
                         )}
                       </TableCell>
                     </TableRow>

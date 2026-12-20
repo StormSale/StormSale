@@ -53,6 +53,12 @@ interface AuditRecord {
   steps?: AuditLifecycleStep[];
 }
 
+export const addAuditedSaleRecord = (record: AuditRecord) => {
+  if (!ALL_AUDIT_RECORDS.some((r) => r.saleId === record.saleId)) {
+    ALL_AUDIT_RECORDS.unshift(record);
+  }
+};
+
 const ALL_AUDIT_RECORDS: AuditRecord[] = [
   {
     saleId: "1042",
