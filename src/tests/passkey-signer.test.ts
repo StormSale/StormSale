@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import {
   Account,
   Asset,
@@ -24,6 +24,9 @@ import {
   deriveStellarKeypairFromPasskey,
   buildSponsoredFeeBumpTransaction,
   verifyWebAuthnP256Signature,
+  bindPasskeyToAddress,
+  getPasskeysForAddress,
+  verifyPasskeyBiometric,
   saveEncryptedPasskeyVault,
   signXdrWithPasskey,
 } from "../lib/passkeySigner";
@@ -223,6 +226,26 @@ describe("Passkey & WebAuthn Smart Signer (#128, #771, #774, #775)", () => {
     });
   });
 
+  describe("Multi-Device Passkey Binding & Biometric Re-Verification (#771, #774)", () => {
+    it("binds multiple device passkeys to the same Stellar G... address", async () => {
+      const targetAddress = Keypair.random().publicKey();
+      const first = await bindPasskeyToAddress(targetAddress, "Alice", "Laptop Touch ID");
+      const second = await bindPasskeyToAddress(targetAddress, "Alice", "YubiKey 5C");
+
+      expect(first.stellarAddress).toBe(targetAddress);
+      expect(second.stellarAddress).toBe(targetAddress);
+      expect(first.credentialId).not.toBe(second.credentialId);
+
+      const list = await getPasskeysForAddress(targetAddress);
+      expect(list.length).toBe(2);
+      expect(list.map((c) => c.deviceLabel)).toEqual(["Laptop Touch ID", "YubiKey 5C"]);
+    });
+
+    it("verifies biometric passkey presence for sensitive security actions", async () => {
+      const targetAddress = Keypair.random().publicKey();
+      await bindPasskeyToAddress(targetAddress, "Alice", "Primary Device");
+      const ok = await verifyPasskeyBiometric(targetAddress);
+      expect(ok).toBe(true);
   describe("signXdrWithPasskey Ed25519 signatures (#752)", () => {
     it("signs a prepared transaction with a verifiable Passkey-derived key", async () => {
       const publicKeySpki = bufferToBase64Url(new Uint8Array(32).fill(9).buffer);

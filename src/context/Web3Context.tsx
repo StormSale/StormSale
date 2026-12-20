@@ -7,6 +7,7 @@ import {
   fundTestnetAccount,
   getTokenAllowanceQuery,
   approveTokenContractCall,
+  isPausedContractQuery,
   type WalletType,
 } from "../lib/stellar";
 import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
@@ -69,6 +70,22 @@ export function Web3Provider({
   });
   const [tokenAllowance, setTokenAllowance] = useState<number>(0);
   const [connectorType, setConnectorType] = useState<WalletType | null>(null);
+  const [isContractPaused, setIsContractPaused] = useState<boolean>(false);
+
+  const refreshContractPaused = useCallback(async () => {
+    if (connectorType === "demo") return;
+    try {
+      const paused = await isPausedContractQuery();
+      setIsContractPaused(Boolean(paused));
+    } catch {
+      // Keep current paused state if RPC is unreachable
+    }
+  }, [connectorType]);
+
+  useEffect(() => {
+    void refreshContractPaused();
+  }, [refreshContractPaused]);
+
   const [ledgerBipPath, setLedgerBipPath] = useState<string>("44'/148'/0'");
   const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("unconfigured");
@@ -209,6 +226,8 @@ export function Web3Provider({
         amount,
         spender,
         connectorType,
+        isContractPaused,
+        refreshContractPaused,
         assetConfig.contractAddress,
         assetConfig.decimals,
       );

@@ -102,6 +102,8 @@ export const MyCampaignsList = () => {
   const setStatusFilter = (value: CampaignFilters["statusFilter"]) =>
     setFilters((previous) => ({ ...previous, statusFilter: value }));
   const [refundingCampaignId, setRefundingCampaignId] = useState<string | null>(null);
+  const [refundConfirmCampaign, setRefundConfirmCampaign] = useState<Campaign | null>(null);
+  const [refundConfirmBudget, setRefundConfirmBudget] = useState<number | null>(null);
   const [activeMultiSigProposal, setActiveMultiSigProposal] =
     useState<MultiSigRefundProposal | null>(null);
   const [isMultiSigModalOpen, setIsMultiSigModalOpen] = useState(false);
@@ -152,26 +154,95 @@ export const MyCampaignsList = () => {
   });
 
   useEffect(() => {
-    if (indexerData?.campaigns && indexerData.campaigns.length > 0) {
-      setCampaigns((prev) => {
-        const indexerMap = new Map(indexerData.campaigns.map((c) => [c.id, c]));
-        return prev.map((local) => {
-          const remote = indexerMap.get(local.id);
-          if (remote) {
-            return {
-              ...local,
-              totalSales: remote.totalSalesCount || local.totalSales,
-              totalRevenue: remote.totalVolumeXlm
-                ? `${remote.totalVolumeXlm} XLM`
-                : local.totalRevenue,
-              escrowBalance: remote.remainingEscrowBalance ?? local.escrowBalance,
-            };
-          }
-          return local;
+    let cancelled = false;
+
+    const hydrateLiveCampaigns = async () => {
+      if (isConnected && userAddress && indexerData?.campaigns && indexerData.campaigns.length > 0) {
+        const indexed = indexerData.campaigns.filter((c) => {
+          const adv = (c as unknown as { advertiser?: string }).advertiser;
+          return !adv || adv === userAddress;
         });
-      });
-    }
-  }, [indexerData]);
+        if (indexed.length === 0) {
+          if (!cancelled) setCampaigns([]);
+          return;
+        }
+
+        const hydrated = await Promise.all(
+          indexed.map(async (remote) => {
+            let onChain: Record<string, unknown> | null = null;
+            try {
+              const numericId = Number(remote.id);
+              if (Number.isFinite(numericId) && numericId > 0) {
+                onChain = await getCampaignContractQuery(numericId);
+              }
+            } catch {
+              // Fallback to indexer data if RPC query fails
+            }
+            const rawBudget =
+              onChain && typeof onChain.budget !== "undefined"
+                ? Number(onChain.budget) / 1e7
+                : (remote.remainingEscrowBalance ?? 0);
+            const isActive =
+              onChain && typeof onChain.active === "boolean"
+                ? onChain.active
+                : rawBudget > 0;
+            const commissionRate =
+              onChain && typeof onChain.commission_rate !== "undefined"
+                ? `${Number(onChain.commission_rate) / 100}%`
+                : "10%";
+
+            const extra = remote as unknown as {
+              initialEscrowBalance?: number;
+              contractAddress?: string;
+            };
+            return {
+              id: remote.id,
+              name: remote.name || `Campaign #${remote.id}`,
+              status: isActive ? ("Active" as const) : ("Completed" as const),
+              escrowBalance: rawBudget,
+              escrowInitial: extra.initialEscrowBalance || rawBudget || 1,
+              commission: commissionRate,
+              totalSales: remote.totalSalesCount || 0,
+              totalRevenue: remote.totalVolumeXlm ? `${remote.totalVolumeXlm} XLM` : "0 XLM",
+              contractAddress: extra.contractAddress || "",
+              assetCode: "XLM",
+              isRefunded: !isActive && rawBudget <= 0,
+            };
+          }),
+        );
+
+        if (!cancelled) {
+          setCampaigns(hydrated as unknown as Campaign[]);
+        }
+        return;
+      }
+
+      if (indexerData?.campaigns && indexerData.campaigns.length > 0) {
+        setCampaigns((prev) => {
+          const indexerMap = new Map(indexerData.campaigns.map((c) => [c.id, c]));
+          return prev.map((local) => {
+            const remote = indexerMap.get(local.id);
+            if (remote) {
+              return {
+                ...local,
+                totalSales: remote.totalSalesCount || local.totalSales,
+                totalRevenue: remote.totalVolumeXlm
+                  ? `${remote.totalVolumeXlm} XLM`
+                  : local.totalRevenue,
+                escrowBalance: remote.remainingEscrowBalance ?? local.escrowBalance,
+              };
+            }
+            return local;
+          });
+        });
+      }
+    };
+
+    void hydrateLiveCampaigns();
+    return () => {
+      cancelled = true;
+    };
+  }, [indexerData, isConnected, userAddress]);
   const { showNotification } = useNotification();
   const { hasCapability, currentRole } = useOrganization();
   const canRefillEscrow = hasCapability("escrow:refill");
@@ -738,15 +809,23 @@ export const MyCampaignsList = () => {
       const result = await refundCampaignEscrow(parseInt(campaign.id) || 1);
 
       setCampaigns((prev) =>
-        prev.map((c) => (c.id === campaign.id ? { ...c, escrowBalance: 0, isRefunded: true } : c)),
+        prev.map((c) =>
+          c.id === campaign.id
+            ? { ...c, status: "Completed", escrowBalance: 0, isRefunded: true }
+            : c,
+        ),
       );
+
+      const expertUrl = result.txHash
+        ? `https://stellar.expert/explorer/testnet/tx/${result.txHash}`
+        : null;
 
       showNotification({
         type: "success",
         title: "Escrow Refund Confirmed!",
         message: `Successfully refunded ${refundAmount.toLocaleString()} XLM to ${
           userAddress ? formatStellarAddress(userAddress) : "your wallet"
-        }. Tx: ${result.txHash ? result.txHash.slice(0, 10) + "..." : "Confirmed"}`,
+        }.${expertUrl ? ` View on Stellar Expert: ${expertUrl}` : ""}`,
       });
     } catch (error: unknown) {
       console.error("Error refunding escrow:", error);
@@ -1094,10 +1173,14 @@ export const MyCampaignsList = () => {
               <Users className="w-10 h-10 text-zinc-400 dark:text-zinc-500" />
             </div>
             <h3 className="text-xl font-bold text-zinc-900 dark:text-white mb-2">
-              No campaigns found
+              {isConnected && campaigns.length === 0
+                ? "Create your first live campaign"
+                : "No campaigns found"}
             </h3>
             <p className="text-zinc-500 dark:text-zinc-400 mb-8">
-              Try adjusting your search query or filter settings.
+              {isConnected && campaigns.length === 0
+                ? "No on-chain campaigns were found for your connected wallet."
+                : "Try adjusting your search query or filter settings."}
             </p>
           </CardContent>
         </Card>
@@ -1748,6 +1831,50 @@ export const MyCampaignsList = () => {
           setMultiSigVersion((v) => v + 1);
         }}
       />
+      {/* Issue #693: Live Escrow Refund Confirmation Dialog */}
+      {refundConfirmCampaign && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm Escrow Refund"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 p-6 shadow-xl space-y-4">
+            <h4 className="text-lg font-bold text-zinc-900 dark:text-white">
+              Confirm Escrow Refund
+            </h4>
+            <p className="text-sm text-zinc-600 dark:text-zinc-300">
+              Closing <strong>{refundConfirmCampaign.name}</strong> will mark it as Closed and
+              refund{" "}
+              <strong>
+                {(refundConfirmBudget ?? refundConfirmCampaign.escrowBalance).toLocaleString()} XLM
+              </strong>{" "}
+              from Soroban escrow to your wallet.
+            </p>
+            <div className="flex justify-end gap-3 pt-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setRefundConfirmCampaign(null);
+                  setRefundConfirmBudget(null);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={() => {
+                  const target = refundConfirmCampaign;
+                  setRefundConfirmCampaign(null);
+                  setRefundConfirmBudget(null);
+                  void handleRefund(target);
+                }}
+              >
+                Confirm Refund
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

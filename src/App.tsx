@@ -185,6 +185,7 @@ type Page = (typeof VALID_PAGES)[number];
 
 function Router() {
   const { isConnected, openWalletModal, userAddress } = useWeb3();
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   // Capture `?ref=G...&c=...` referral touches on landing (#707); the hook
   // persists them so they survive refresh and wallet sign-in.
   const { attribution: checkoutAttribution, selfReferralBlocked } =
