@@ -44,10 +44,10 @@ export function createDisputeTicket(input: {
   const newTicket: DisputeTicket = {
     id: `disp-${now}-${Math.random().toString(36).substring(2, 6)}`,
     txHash: input.txHash.trim(),
-    orderId: input.orderId?.trim() || "101",
+    orderId: input.orderId?.trim() || undefined,
     reason: input.reason || "unpaid_commission",
     description: input.description.trim(),
-    amount: input.amount || "120 XLM",
+    amount: input.amount?.trim() || "",
     status: "OPEN",
     createdAt: now,
     slaDeadline: now + 48 * 60 * 60 * 1000,

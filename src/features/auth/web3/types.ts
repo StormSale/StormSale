@@ -68,7 +68,8 @@ export interface Web3ContextType {
     assetCode?: SupportedEscrowAssetCode,
   ) => Promise<{
     success: boolean;
-    campaignId: number;
+    /** Null when the contract result could not be read (see createCampaignContractCall). */
+    campaignId: number | null;
     txHash?: string;
     asset?: SupportedEscrowAssetCode;
   }>;
@@ -159,6 +160,7 @@ export interface Web3ContextType {
   simulateRpcFailover: (reason?: string) => void;
   checkRpcHealth: () => Promise<void>;
   addCustomRpcEndpoint: (name: string, url: string, isLocal?: boolean) => void;
+  backendStatus: "online" | "offline" | "unconfigured";
 
   // Compatibility helpers for legacy form callers
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

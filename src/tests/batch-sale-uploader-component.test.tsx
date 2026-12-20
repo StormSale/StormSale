@@ -28,6 +28,14 @@ vi.mock("../lib/webhookEngine", () => ({
 
 const KEY_A = SAMPLE_STELLAR_KEYS[0];
 const KEY_B = SAMPLE_STELLAR_KEYS[1];
+const KEY_C = SAMPLE_STELLAR_KEYS[2];
+
+const THREE_CSV = [
+  "Order ID,Affiliate Address,Sale Amount,Timestamp",
+  `ORD-1,${KEY_A},10.00,2026-10-17T10:00:00.000Z`,
+  `ORD-2,${KEY_B},20.00,2026-10-17T11:00:00.000Z`,
+  `ORD-3,${KEY_C},30.00,2026-10-17T12:00:00.000Z`,
+].join("\n");
 
 const SMALL_CSV = [
   "Order ID,Affiliate Address,Sale Amount,Timestamp",
@@ -311,28 +319,163 @@ describe("BatchSaleUploader component", () => {
     expect(downloads.at(-1)).toMatch(/^settlement_report_\d+\.csv$/);
     const settlementCsv = await readBlob(downloadedBlobs.at(-1)!);
     expect(settlementCsv).toContain(
-      "Row #,Order ID,Affiliate Address,Sale Amount XLM,Timestamp,Status,On-Chain Tx Hash",
+      "Row #,Order ID,Affiliate Address,Sale Amount XLM,Timestamp,Status,On-Chain Tx Hash,Error",
     );
     expect(settlementCsv).toContain(`1,"ORD-A","${KEY_A}",100,`);
-    expect(settlementCsv).toContain('"success","abc123"');
-    expect(settlementCsv).toContain('"error",""');
+    expect(settlementCsv).toContain('"success","abc123",""');
+    expect(settlementCsv).toContain('"error","","ledger rejected"');
   });
 
-  it("pauses, resumes and cancels an in-flight batch", async () => {
-    web3.logSaleOnChain.mockResolvedValue({ success: true, txHash: "tx" });
+  it("pauses and cancels an in-flight batch without submitting further rows", async () => {
+    let resolveFirst!: (v: { success: boolean; txHash: string }) => void;
+    web3.logSaleOnChain
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValue({ success: true, txHash: "tx2" });
     const { container } = renderUploader();
     await uploadFile(container, "orders.csv", SMALL_CSV);
 
     fireEvent.click(screen.getByText("Log Batch On-Chain (2)"));
     expect(await screen.findByText("Sequential On-Chain Logging in Progress")).toBeDefined();
+    await waitFor(() => expect(web3.logSaleOnChain).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByText("Pause"));
     expect(screen.getByText("Resume")).toBeDefined();
-    fireEvent.click(screen.getByText("Resume"));
-    fireEvent.click(screen.getByText("Cancel"));
+    resolveFirst({ success: true, txHash: "tx1" });
+    // Paused: second row must not be submitted yet
+    await new Promise((r) => setTimeout(r, 50));
+    expect(web3.logSaleOnChain).toHaveBeenCalledTimes(1);
 
+    fireEvent.click(screen.getByText("Cancel"));
     expect(await screen.findByText("Batch Logging Cancelled", {}, { timeout: 3000 })).toBeDefined();
     await waitFor(() => expect(screen.getByText("On-Chain Batch Logging Complete")).toBeDefined());
     expect(web3.logSaleOnChain).toHaveBeenCalledTimes(1);
+    expect(within(rowFor("ORD-A")).getByText("Confirmed")).toBeDefined();
+  });
+
+  it("submits 3 rows strictly sequentially in order, each awaited before the next (#713)", async () => {
+    const resolvers: Array<(v: { success: boolean; txHash: string }) => void> = [];
+    web3.logSaleOnChain.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const { container } = renderUploader();
+    await uploadFile(container, "orders.csv", THREE_CSV);
+
+    fireEvent.click(screen.getByText("Log Batch On-Chain (3)"));
+    await waitFor(() => expect(web3.logSaleOnChain).toHaveBeenCalledTimes(1));
+    expect(web3.logSaleOnChain).toHaveBeenNthCalledWith(1, 1, KEY_A, 10);
+    // No concurrency: rows 2 and 3 not started while row 1 is in flight
+    await new Promise((r) => setTimeout(r, 30));
+    expect(web3.logSaleOnChain).toHaveBeenCalledTimes(1);
+
+    resolvers[0]({ success: true, txHash: "hash-1" });
+    await waitFor(() => expect(web3.logSaleOnChain).toHaveBeenCalledTimes(2));
+    expect(web3.logSaleOnChain).toHaveBeenNthCalledWith(2, 1, KEY_B, 20);
+
+    resolvers[1]({ success: true, txHash: "hash-2" });
+    await waitFor(() => expect(web3.logSaleOnChain).toHaveBeenCalledTimes(3));
+    expect(web3.logSaleOnChain).toHaveBeenNthCalledWith(3, 1, KEY_C, 30);
+
+    resolvers[2]({ success: true, txHash: "hash-3" });
+    expect(
+      await screen.findByText("On-Chain Batch Logging Complete", {}, { timeout: 3000 }),
+    ).toBeDefined();
+    for (const [order, hash] of [
+      ["ORD-1", "hash-1"],
+      ["ORD-2", "hash-2"],
+      ["ORD-3", "hash-3"],
+    ] as const) {
+      expect(within(rowFor(order)).getByText("Confirmed")).toBeDefined();
+      expect(
+        within(rowFor(order)).getByTitle("View on Stellar Expert").getAttribute("href"),
+      ).toContain(hash);
+    }
+    // All confirmed: nothing left to (re)submit
+    expect(screen.getByText("Log Batch On-Chain (0)")).toBeDefined();
+  });
+
+  it("treats missing txHash and success:false as failures, never fabricating a hash (#713)", async () => {
+    web3.logSaleOnChain
+      .mockResolvedValueOnce({ success: true })
+      .mockResolvedValueOnce({ success: false, error: "Error(Contract, #10)" });
+    const { container } = renderUploader();
+    await uploadFile(container, "orders.csv", SMALL_CSV);
+
+    fireEvent.click(screen.getByText("Log Batch On-Chain (2)"));
+    expect(
+      await screen.findByText("On-Chain Batch Logging Complete", {}, { timeout: 3000 }),
+    ).toBeDefined();
+
+    expect(within(rowFor("ORD-A")).getByText("Failed")).toBeDefined();
+    expect(within(rowFor("ORD-A")).getByText(/returned no transaction hash/)).toBeDefined();
+    expect(within(rowFor("ORD-A")).queryByTitle("View on Stellar Expert")).toBeNull();
+    // Decoded Soroban contract error surfaced per row
+    expect(
+      within(rowFor("ORD-B")).getByText("Campaign escrow has insufficient remaining budget."),
+    ).toBeDefined();
+    expect(screen.getByText("Retry Failed Rows (2)")).toBeDefined();
+  });
+
+  it("decodes Soroban contract errors thrown per row (#713)", async () => {
+    web3.logSaleOnChain
+      .mockRejectedValueOnce(new Error("Soroban simulation failed: HostError: Error(Contract, #5)"))
+      .mockResolvedValueOnce({ success: true, txHash: "hash-b" });
+    const { container } = renderUploader();
+    await uploadFile(container, "orders.csv", SMALL_CSV);
+
+    fireEvent.click(screen.getByText("Log Batch On-Chain (2)"));
+    expect(
+      await screen.findByText("On-Chain Batch Logging Complete", {}, { timeout: 3000 }),
+    ).toBeDefined();
+    expect(within(rowFor("ORD-A")).getByText("Campaign not found on-chain.")).toBeDefined();
+    expect(within(rowFor("ORD-B")).getByText("Confirmed")).toBeDefined();
+  });
+
+  it("retries only failed rows and receipts carry per-row hash/error after partial failure (#713)", async () => {
+    web3.logSaleOnChain
+      .mockResolvedValueOnce({ success: true, txHash: "hash-a" })
+      .mockRejectedValueOnce(new Error("ledger rejected"))
+      .mockResolvedValueOnce({ success: true, txHash: "hash-b-retry" });
+    const { container } = renderUploader();
+    await uploadFile(container, "orders.csv", SMALL_CSV);
+
+    fireEvent.click(screen.getByText("Log Batch On-Chain (2)"));
+    expect(await screen.findByText("Retry Failed Rows (1)", {}, { timeout: 3000 })).toBeDefined();
+    // Confirmed row excluded from any further batch submission
+    expect(screen.getByText("Log Batch On-Chain (1)")).toBeDefined();
+
+    // Receipts after partial failure: settlement CSV + audit manifest
+    fireEvent.click(screen.getByText("Download Settlement CSV"));
+    const settlementCsv = await readBlob(downloadedBlobs.at(-1)!);
+    expect(settlementCsv).toContain('"success","hash-a",""');
+    expect(settlementCsv).toContain('"error","","ledger rejected"');
+
+    fireEvent.click(screen.getByText("Audit Manifest (.json)"));
+    const manifest = JSON.parse(await readBlob(downloadedBlobs.at(-1)!));
+    expect(manifest.sales[0]).toMatchObject({ orderId: "ORD-A", txHash: "hash-a" });
+    expect(manifest.sales[1]).toMatchObject({
+      orderId: "ORD-B",
+      onChainStatus: "error",
+      errorMessage: "ledger rejected",
+    });
+    expect(manifest.sales[1].txHash).toBeUndefined();
+
+    fireEvent.click(screen.getByText("Retry Failed Rows (1)"));
+    await waitFor(() => expect(web3.logSaleOnChain).toHaveBeenCalledTimes(3));
+    // Only the failed row was resubmitted, with its own arguments
+    expect(web3.logSaleOnChain).toHaveBeenNthCalledWith(3, 1, KEY_B, 50.5);
+    expect(await screen.findByText("Batch Logging Complete!", {}, { timeout: 3000 })).toBeDefined();
+    expect(within(rowFor("ORD-B")).getByText("Confirmed")).toBeDefined();
+    expect(
+      within(rowFor("ORD-B")).getByTitle("View on Stellar Expert").getAttribute("href"),
+    ).toContain("hash-b-retry");
+    expect(screen.queryByText(/Retry Failed Rows/)).toBeNull();
   });
 });

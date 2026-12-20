@@ -5,12 +5,7 @@ import { Card, CardContent } from "../ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { useNotification } from "../../context/NotificationContext";
 import { useWeb3 } from "../../hooks/useWeb3";
-import {
-  getAllCustomLinks,
-  fetchAllCustomLinks,
-  deleteCustomShortLink,
-  getShortLinkUrl,
-} from "../../lib/customLinks";
+import { fetchAllCustomLinks, deleteCustomShortLink, getShortLinkUrl } from "../../lib/customLinks";
 import type { CustomShortLink } from "../../types/affiliateLink";
 import type { CustomerConversion } from "../../lib/cohortAnalysis";
 import {
@@ -36,13 +31,16 @@ import {
   DollarSign,
   Activity,
   Award,
+  AlertTriangle,
 } from "lucide-react";
 
 export const CustomLinksManager = () => {
-  const [links, setLinks] = useState<CustomShortLink[]>(() => getAllCustomLinks());
+  // Links come only from the live /api/custom-links/list response — never
+  // from the session cache — so a deleted/empty live list is shown as-is.
+  const [links, setLinks] = useState<CustomShortLink[]>([]);
+  const [linksError, setLinksError] = useState<string | null>(null);
   const [conversions, setConversions] = useState<CustomerConversion[]>([]);
   const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "synced" | "error">("idle");
-  const [syncSource, setSyncSource] = useState<"backend" | "mock">("mock");
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
@@ -58,15 +56,12 @@ export const CustomLinksManager = () => {
       const result = await syncBackendConversions();
       setConversions(result.conversions);
       setSyncStatus("synced");
-      setSyncSource(result.source);
       setLastSyncedAt(result.syncedAt);
 
       showNotification({
         type: "success",
         title: "Conversion Data Synced",
-        message: `Synced ${result.conversions.length} conversion(s) from ${
-          result.source === "backend" ? "backend API" : "real-time analytics engine"
-        }.`,
+        message: `Synced ${result.conversions.length} conversion(s) from the backend API.`,
       });
     } catch (err: unknown) {
       setSyncStatus("error");
@@ -85,7 +80,6 @@ export const CustomLinksManager = () => {
         if (isMounted) {
           setConversions(result.conversions);
           setSyncStatus("synced");
-          setSyncSource(result.source);
           setLastSyncedAt(result.syncedAt);
         }
       })
@@ -98,15 +92,30 @@ export const CustomLinksManager = () => {
   }, []);
 
   useEffect(() => {
-    if (userAddress && typeof fetchAllCustomLinks === "function") {
-      fetchAllCustomLinks(userAddress)
-        .then((fetched) => {
-          if (Array.isArray(fetched) && fetched.length > 0) {
-            setLinks(fetched);
-          }
-        })
-        .catch(() => {});
-    }
+    if (!userAddress) return;
+    let isCurrent = true;
+    fetchAllCustomLinks(userAddress)
+      .then((fetched) => {
+        if (!isCurrent) return;
+        // Always replace with the live list — including an empty one — so
+        // stale cached links never linger after server-side deletion.
+        setLinks(fetched);
+        setLinksError(null);
+      })
+      .catch((err: unknown) => {
+        if (!isCurrent) return;
+        // No cache/mock fallback: clear the list and surface the failure
+        // (a 503 REDIS_NOT_CONFIGURED message includes setup guidance).
+        setLinks([]);
+        setLinksError(
+          err instanceof Error
+            ? err.message
+            : "Could not load custom links from the live short-link service.",
+        );
+      });
+    return () => {
+      isCurrent = false;
+    };
   }, [userAddress]);
 
   // Reload links whenever modal adds one
@@ -154,19 +163,23 @@ export const CustomLinksManager = () => {
     }
   };
 
+  // Without a connected wallet there is no live list to show.
+  const visibleLinks = useMemo(() => (userAddress ? links : []), [userAddress, links]);
+  const visibleLinksError = userAddress ? linksError : null;
+
   // Comprehensive analytics calculation
   const analytics = useMemo(() => {
-    return computeAggregateConversionAnalytics(links, conversions);
-  }, [links, conversions]);
+    return computeAggregateConversionAnalytics(visibleLinks, conversions);
+  }, [visibleLinks, conversions]);
 
-  const totalLinks = links.length;
+  const totalLinks = visibleLinks.length;
   const totalClicks = analytics.totalClicks;
   const topLink =
-    links.length > 0
-      ? [...links].sort((a, b) => (b.clickCount || 0) - (a.clickCount || 0))[0]
+    visibleLinks.length > 0
+      ? [...visibleLinks].sort((a, b) => (b.clickCount || 0) - (a.clickCount || 0))[0]
       : null;
 
-  const filteredLinks = links.filter((link) => {
+  const filteredLinks = visibleLinks.filter((link) => {
     const q = search.toLowerCase();
     return (
       link.slug.toLowerCase().includes(q) ||
@@ -215,7 +228,7 @@ export const CustomLinksManager = () => {
             <span>
               {syncStatus === "syncing"
                 ? "Syncing Data..."
-                : syncSource === "backend"
+                : syncStatus === "synced"
                   ? "Backend Synced"
                   : "Sync Conversions"}
             </span>
@@ -230,6 +243,19 @@ export const CustomLinksManager = () => {
           </Button>
         </div>
       </div>
+
+      {visibleLinksError && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-2xl border border-rose-200 dark:border-rose-800/40 bg-rose-50 dark:bg-rose-950/30 p-4 text-sm text-rose-700 dark:text-rose-300"
+        >
+          <AlertTriangle className="w-5 h-5 mt-0.5 shrink-0 text-rose-500" />
+          <div>
+            <span className="font-bold">Could not load custom links from the live store.</span>{" "}
+            {visibleLinksError}
+          </div>
+        </div>
+      )}
 
       {/* Metrics Row (Bento Cards with CVR and Trend Indicators) */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">

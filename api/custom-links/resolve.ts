@@ -14,9 +14,10 @@
  *   200 OK     — { ...CustomShortLink, clickCount: number }
  *   400        — { error: "Missing slug" }
  *   404        — { error: "Slug not found" }
+ *   503        — { error, code: "REDIS_NOT_CONFIGURED", missingEnvVars, guidance }
  */
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { getRedisClient, slugKey, clickKey } from "../_lib/redis";
+import { getRedisClient, redisErrorResponse, slugKey, clickKey } from "../_lib/redis";
 import { countryFromHeaders, recordClickStreamEvent } from "../_lib/clickStream";
 import type { CustomShortLink } from "../../src/types/affiliateLink";
 
@@ -42,6 +43,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(400).json({ error: "Missing required query parameter: slug." });
   }
 
+  try {
+    return await resolveSlug(req, res, rawSlug);
+  } catch (err: unknown) {
+    const { status, body } = redisErrorResponse(err);
+    return res.status(status).json(body);
+  }
+}
+
+async function resolveSlug(req: VercelRequest, res: VercelResponse, rawSlug: string) {
   const redis = getRedisClient();
   const link = await redis.get<CustomShortLink>(slugKey(rawSlug));
 
@@ -74,10 +84,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
-  // Best-effort update of the record — non-blocking
-  redis.set(slugKey(rawSlug), updatedLink).catch(() => {
-    /* intentionally non-blocking */
-  });
+  // Best-effort update of the record. Awaited (with failures swallowed) so
+  // the serverless runtime cannot freeze before the write lands; the atomic
+  // counter key above remains the authoritative click count either way.
+  try {
+    await redis.set(slugKey(rawSlug), updatedLink);
+  } catch {
+    /* record rewrite is best-effort; the counter already incremented */
+  }
 
   return res.status(200).json(updatedLink);
 }

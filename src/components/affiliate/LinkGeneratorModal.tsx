@@ -1,4 +1,4 @@
-import { useState, useMemo, useId, useEffect } from "react";
+import { useState, useId, useEffect } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -6,10 +6,12 @@ import { Label } from "../ui/label";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { useNotification } from "../../context/NotificationContext";
 import {
-  checkSlugAvailability,
+  checkSlugAvailabilityRemote,
   createCustomShortLink,
   getShortLinkUrl,
   computeWalletFingerprint,
+  normalizeSlug,
+  validateSlugFormat,
 } from "../../lib/customLinks";
 import { isValidStellarAddress } from "../../lib/stellar";
 import type { CustomShortLink } from "../../types/affiliateLink";
@@ -82,24 +84,79 @@ export const LinkGeneratorModal: React.FC<LinkGeneratorModalProps> = ({
   const affiliateWallet = userAddress || "";
   const [walletFingerprint, setWalletFingerprint] = useState("pending");
 
-  // Real-time slug availability & collision detection derived via useMemo
-  const slugStatus = useMemo<{
-    checked: boolean;
+  // Real-time slug availability: format is validated locally, then the
+  // authoritative availability check runs against the live shared store
+  // (GET /api/custom-links/availability), debounced. A failed check (e.g.
+  // 503 REDIS_NOT_CONFIGURED) is surfaced as an error with the server's
+  // guidance — never guessed from the local session cache.
+  const [remoteSlugStatus, setRemoteSlugStatus] = useState<{
+    slug: string;
     available: boolean;
     reason?: string;
-    normalized?: string;
-  }>(() => {
-    if (!customSlug.trim()) {
-      return { checked: false, available: false };
-    }
-    const result = checkSlugAvailability(customSlug);
-    return {
-      checked: true,
-      available: result.isAvailable,
-      reason: result.reason,
-      normalized: result.normalizedSlug,
+    error?: string;
+    normalized: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!customSlug.trim() || !validateSlugFormat(customSlug).valid) return;
+    const normalized = normalizeSlug(customSlug);
+    let isCurrent = true;
+    const timer = setTimeout(() => {
+      checkSlugAvailabilityRemote(customSlug)
+        .then((result) => {
+          if (!isCurrent) return;
+          setRemoteSlugStatus({
+            slug: customSlug,
+            available: result.isAvailable,
+            reason: result.reason,
+            normalized: result.normalizedSlug,
+          });
+        })
+        .catch((err: unknown) => {
+          if (!isCurrent) return;
+          setRemoteSlugStatus({
+            slug: customSlug,
+            available: false,
+            error:
+              err instanceof Error
+                ? err.message
+                : "Could not verify slug availability. Please try again.",
+            normalized,
+          });
+        });
+    }, 300);
+    return () => {
+      isCurrent = false;
+      clearTimeout(timer);
     };
   }, [customSlug]);
+
+  const slugFormat = customSlug.trim() ? validateSlugFormat(customSlug) : null;
+  const slugStatus: {
+    checked: boolean;
+    checking: boolean;
+    available: boolean;
+    reason?: string;
+    error?: string;
+    normalized?: string;
+  } = !customSlug.trim()
+    ? { checked: false, checking: false, available: false }
+    : slugFormat && !slugFormat.valid
+      ? {
+          checked: true,
+          checking: false,
+          available: false,
+          reason: slugFormat.reason,
+          normalized: normalizeSlug(customSlug),
+        }
+      : remoteSlugStatus?.slug === customSlug
+        ? { checked: true, checking: false, ...remoteSlugStatus }
+        : {
+            checked: false,
+            checking: true,
+            available: false,
+            normalized: normalizeSlug(customSlug),
+          };
 
   // Advanced tracking params
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -144,8 +201,13 @@ export const LinkGeneratorModal: React.FC<LinkGeneratorModalProps> = ({
     if (!slugStatus.available) {
       showNotification({
         type: "error",
-        title: "Slug Unavailable",
-        message: slugStatus.reason || "Please select an available slug.",
+        title: slugStatus.error ? "Availability Check Failed" : "Slug Unavailable",
+        message:
+          slugStatus.error ||
+          slugStatus.reason ||
+          (slugStatus.checking
+            ? "Still checking slug availability against the live store…"
+            : "Please select an available slug."),
       });
       return;
     }
@@ -317,7 +379,9 @@ export const LinkGeneratorModal: React.FC<LinkGeneratorModalProps> = ({
                     className="flex-1 px-3 py-2.5 bg-transparent text-zinc-900 dark:text-white font-mono text-sm focus:outline-none"
                   />
                   <div className="flex items-center pr-3">
-                    {customSlug.trim() && slugStatus.checked ? (
+                    {customSlug.trim() && slugStatus.checking ? (
+                      <RefreshCw className="w-4 h-4 text-zinc-400 motion-safe:animate-spin" />
+                    ) : customSlug.trim() && slugStatus.checked ? (
                       slugStatus.available ? (
                         <Check className="w-4 h-4 text-emerald-500" />
                       ) : (
@@ -329,6 +393,12 @@ export const LinkGeneratorModal: React.FC<LinkGeneratorModalProps> = ({
               </div>
 
               {/* Real-time Status Badge & Collision Alert */}
+              {customSlug.trim() && slugStatus.checking && (
+                <div className="p-3 rounded-xl border text-xs flex items-start gap-2.5 bg-slate-50 dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300">
+                  <RefreshCw className="w-4 h-4 mt-0.5 shrink-0 motion-safe:animate-spin" />
+                  <div>Checking availability against the live short-link store…</div>
+                </div>
+              )}
               {customSlug.trim() && slugStatus.checked && (
                 <div
                   className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 transition-all ${
@@ -346,6 +416,14 @@ export const LinkGeneratorModal: React.FC<LinkGeneratorModalProps> = ({
                           /c/{slugStatus.normalized}
                         </code>{" "}
                         is unique and ready to route.
+                      </div>
+                    </>
+                  ) : slugStatus.error ? (
+                    <>
+                      <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-rose-500" />
+                      <div>
+                        <span className="font-bold">Availability check failed:</span>{" "}
+                        {slugStatus.error}
                       </div>
                     </>
                   ) : (
