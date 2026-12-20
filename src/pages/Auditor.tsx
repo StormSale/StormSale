@@ -14,6 +14,9 @@ import { ClearingComplianceLog } from "../components/auditor/ClearingComplianceL
 import { Sidebar } from "../components/shared/Sidebar";
 import { NotificationProvider } from "../context/NotificationContext";
 import { usePreference } from "../hooks/usePreference";
+import { useSafeWeb3 } from "../hooks/useWeb3";
+import { useOnChainRole } from "../hooks/useAdvertiserLive";
+import { canAuditSales } from "../lib/advertiserLive";
 import {
   AuditorTenancyProvider,
   useAuditorTenancy,
@@ -25,6 +28,7 @@ import {
   ClipboardCheck,
   FileCheck,
   GitFork,
+  ShieldAlert,
   ShieldCheck,
   Network,
   Building2,
@@ -125,6 +129,14 @@ const TenantSelector = () => {
 
 const AuditorContent: React.FC<AuditorProps> = ({ onBack }) => {
   const { org } = useAuditorTenancy();
+  const web3 = useSafeWeb3();
+  const onChainRole = useOnChainRole(web3?.userAddress);
+  const isAuthorizedAuditor =
+    onChainRole.status === "ready" && canAuditSales(onChainRole.role);
+  const showUnauthorizedBanner =
+    Boolean(web3?.userAddress) &&
+    onChainRole.status === "ready" &&
+    !canAuditSales(onChainRole.role);
 
   const [activeTab, setActiveTab] = usePreference<AuditorTab>(
     "stormsale.auditor.tab",
@@ -239,6 +251,46 @@ const AuditorContent: React.FC<AuditorProps> = ({ onBack }) => {
       <div className="flex-1 p-4 lg:p-8 lg:overflow-y-auto">
         <div className="max-w-6xl mx-auto">
           <TenantSelector />
+
+          {showUnauthorizedBanner && (
+            <div
+              role="alert"
+              data-testid="auditor-dashboard-role-banner"
+              className="mb-6 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 flex items-start gap-3"
+            >
+              <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5" />
+              <div className="text-xs space-y-1">
+                <div className="font-bold">Auditor role required</div>
+                <p>
+                  This wallet&apos;s on-chain role is <strong>{onChainRole.role}</strong>. On-chain{" "}
+                  <code>audit_sale</code> approvals require <strong>Auditor</strong> or{" "}
+                  <strong>Admin</strong> role.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {isAuthorizedAuditor && (
+            <div
+              data-testid="auditor-dashboard-approve-bar"
+              className="mb-6 p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-200">
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>
+                  On-chain <strong>{onChainRole.role}</strong> verified — ready to approve Testnet
+                  sales.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleTabChange("verify")}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors shrink-0"
+              >
+                Approve Sale On-Chain
+              </button>
+            </div>
+          )}
 
           <AnimatePresence mode="wait">
             <motion.div

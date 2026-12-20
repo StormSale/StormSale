@@ -1003,6 +1003,64 @@ export async function logSaleContractCall(
   };
 }
 
+export interface AuditSaleResult {
+  success: boolean;
+  txHash: string;
+  explorerUrl: string;
+}
+
+/**
+ * Invokes `audit_sale(auditor, campaign_id, affiliate)` on the live Soroban
+ * escrow contract to mark a sale as `approved_by_auditor = true`.
+ *
+ * Performs strict input validation and never falls back to mock hashes on live
+ * Testnet execution.
+ */
+export async function auditSaleContractCall(
+  auditorAddress: string,
+  campaignId: number,
+  affiliateAddress: string,
+  walletType: WalletType = "passkey",
+): Promise<AuditSaleResult> {
+  if (!StrKey.isValidEd25519PublicKey(auditorAddress)) {
+    throw new Error("Invalid auditor Stellar public key.");
+  }
+  if (!StrKey.isValidEd25519PublicKey(affiliateAddress)) {
+    throw new Error("Invalid affiliate Stellar public key.");
+  }
+  if (!Number.isInteger(campaignId) || campaignId < 0 || campaignId > 0xffffffff) {
+    throw new Error("Invalid campaign ID: must be an integer between 0 and 4294967295.");
+  }
+  if (walletType === "demo") {
+    throw new Error(
+      "A live signing wallet (Passkey or Passphrase) is required to approve sales on-chain.",
+    );
+  }
+
+  const args: xdr.ScVal[] = [
+    new Address(auditorAddress).toScVal(),
+    nativeToScVal(campaignId, { type: "u32" }),
+    new Address(affiliateAddress).toScVal(),
+  ];
+
+  try {
+    const result = await stellarOperations.invokeSorobanMethod(
+      auditorAddress,
+      "audit_sale",
+      args,
+      walletType,
+    );
+    return {
+      success: true,
+      txHash: result.txHash,
+      explorerUrl: `${STELLAR_CONFIG.explorerUrl}/tx/${result.txHash}`,
+    };
+  } catch (err: unknown) {
+    const decoded = decodeSorobanContractError(err);
+    throw new Error(decoded, { cause: err });
+  }
+}
+
 const SOROBAN_CONTRACT_ERRORS: Record<number, string> = {
   1: "Contract is already initialized. No action is needed — refresh and continue with the existing contract.",
   2: "Escrow contract is not initialized yet. Ask the contract admin to initialize it before retrying.",
@@ -1411,6 +1469,11 @@ export interface SaleContractData {
   approvedByAuditor: boolean;
   /** Alias of approvedByAuditor when the struct uses `approved`. */
   approved?: boolean;
+  /** Snake-case aliases preserved for callers reading raw contract field names. */
+  approved_by_auditor?: boolean;
+  commission_amount?: bigint | number;
+  amount?: bigint | number;
+  sales_count?: number;
   raw: Record<string, unknown>;
 }
 
@@ -1509,7 +1572,10 @@ export function normalizeSaleContractData(
     ...(clearingPeriodSecs !== undefined ? { clearingPeriodSecs } : {}),
     claimed: claimedValue === true,
     approvedByAuditor: approvedValue === true,
+    approved_by_auditor: approvedValue === true,
     ...(typeof approvedValue === "boolean" ? { approved: approvedValue } : {}),
+    ...(commissionStroops !== null ? { commission_amount: commissionStroops } : {}),
+    ...(amountStroops !== null ? { amount: amountStroops } : {}),
     raw,
   };
 }
@@ -1769,34 +1835,6 @@ export async function refundCampaignEscrowContractCall(
     success: true,
     txHash: result.txHash,
   };
-}
-
-/**
- * Mints an on-chain non-transferable soulbound achievement badge on Soroban / Stellar.
- * Badges cannot be transferred and cryptographically verify affiliate milestone sales volume.
- */
-export async function auditSaleContractCall(
-  auditorAddress: string,
-  campaignId: number,
-  saleId: string,
-  approved: boolean,
-  walletType: WalletType = "passkey",
-): Promise<{ success: boolean; txHash: string }> {
-  if (walletType === "demo" || auditorAddress.startsWith("GASTORMSALE7")) {
-    const mockHash =
-      "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-    return { success: true, txHash: mockHash };
-  }
-
-  const args: xdr.ScVal[] = [
-    new Address(auditorAddress).toScVal(),
-    nativeToScVal(campaignId, { type: "u32" }),
-    nativeToScVal(saleId, { type: "string" }),
-    nativeToScVal(approved, { type: "bool" }),
-  ];
-
-  const result = await invokeSorobanMethod(auditorAddress, "audit_sale", args, walletType);
-  return { success: true, txHash: result.txHash };
 }
 
 export async function executeSplitContractCall(
@@ -2072,7 +2110,6 @@ export async function isOperatorContractQuery(
     return false;
   }
 }
-
 
 /**
  * Queries an address's on-chain role (`get_role`).

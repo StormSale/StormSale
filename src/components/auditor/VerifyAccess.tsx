@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { StrKey } from "@stellar/stellar-sdk";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { InputGroup, InputField } from "../../components/ui/input-group";
@@ -18,6 +19,10 @@ import {
 } from "../../components/ui/dialog";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { useNotification } from "../../context/NotificationContext";
+import { useOnChainRole } from "../../hooks/useAdvertiserLive";
+import { canAuditSales, explorerTxUrl, isStellarTxHash } from "../../lib/advertiserLive";
+import { CONTRACT_ADDRESSES } from "../../config/contracts";
+import { auditSaleContractCall, decodeSorobanContractError } from "../../lib/stellar";
 import { verifyAccessSchema, getFieldErrors } from "../../lib/validation";
 import {
   appendAuditAccessEvent,
@@ -28,6 +33,8 @@ import {
 import {
   Eye,
   Shield,
+  ShieldAlert,
+  ShieldCheck,
   FileSearch,
   CheckCircle2,
   XCircle,
@@ -37,6 +44,7 @@ import {
   Sparkles,
   Layers,
   ArrowRight,
+  ExternalLink,
 } from "lucide-react";
 
 interface PendingAuditItem {
@@ -50,7 +58,85 @@ interface PendingAuditItem {
 /** Fallback identity so the console stays usable (read-only demo) without a connected key. */
 const DEMO_AUDITOR_KEY = "GDEMOAUDITOR7KEY7FOR7LOCAL7LEDGER7DEMO7SESSION7XLM77";
 
-export const VerifyAccess: React.FC = () => {
+interface AuditedSaleReceipt {
+  campaignId: number;
+  affiliateAddress: string;
+  txHash: string;
+  explorerUrl: string;
+  status: "Audited";
+}
+
+const AUDITED_SALES_STORAGE_PREFIX = "stormsale:audited-sales:";
+
+function getAuditedSalesStorageKey(network?: string): string {
+  return `${AUDITED_SALES_STORAGE_PREFIX}${(network || "testnet").toLowerCase()}`;
+}
+
+function normalizeCampaignIdInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const parsed = Number(trimmed);
+    if (Number.isSafeInteger(parsed) && parsed <= 0xffffffff) {
+      return String(parsed);
+    }
+  }
+  return trimmed;
+}
+
+function buildAuditedSaleKey(campaignId: string | number, affiliateAddress: string): string {
+  const normalizedId = normalizeCampaignIdInput(String(campaignId));
+  const trimmedAffiliate = affiliateAddress.trim();
+  return normalizedId && trimmedAffiliate ? `${normalizedId}:${trimmedAffiliate}` : "";
+}
+
+function readPersistedAuditedSales(network?: string): Record<string, AuditedSaleReceipt> {
+  if (typeof window === "undefined" || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(getAuditedSalesStorageKey(network));
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const result: Record<string, AuditedSaleReceipt> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (
+        val &&
+        typeof val === "object" &&
+        typeof (val as AuditedSaleReceipt).campaignId === "number" &&
+        typeof (val as AuditedSaleReceipt).affiliateAddress === "string" &&
+        typeof (val as AuditedSaleReceipt).txHash === "string" &&
+        typeof (val as AuditedSaleReceipt).explorerUrl === "string" &&
+        (val as AuditedSaleReceipt).status === "Audited"
+      ) {
+        result[key] = val as AuditedSaleReceipt;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function writePersistedAuditedSales(
+  network: string | undefined,
+  sales: Record<string, AuditedSaleReceipt>,
+): void {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(getAuditedSalesStorageKey(network), JSON.stringify(sales));
+  } catch {
+    // Storage quota or restricted storage must not fail a confirmed on-chain approval.
+  }
+}
+
+export interface VerifyAccessProps {
+  initialCampaignId?: string;
+  initialAffiliateAddress?: string;
+}
+
+export const VerifyAccess: React.FC<VerifyAccessProps> = ({
+  initialCampaignId = "",
+  initialAffiliateAddress = "",
+}) => {
   const [saleId, setSaleId] = useState("");
   const [campaignAddress, setCampaignAddress] = useState("");
   const [hasAccess, setHasAccess] = useState<boolean | null>(null);
@@ -60,10 +146,148 @@ export const VerifyAccess: React.FC = () => {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [lastLedgerEntry, setLastLedgerEntry] = useState<AuditAccessEvent | null>(null);
-  const { userAddress, network } = useWeb3();
+  const [approvalCampaignId, setApprovalCampaignId] = useState(initialCampaignId);
+  const [approvalAffiliateAddress, setApprovalAffiliateAddress] = useState(initialAffiliateAddress);
+  const [isApprovingSale, setIsApprovingSale] = useState(false);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+  const [ledgerWriteError, setLedgerWriteError] = useState<string | null>(null);
+  const [pendingLedgerReceipt, setPendingLedgerReceipt] = useState<AuditedSaleReceipt | null>(null);
+  const { userAddress, network, connectorType } = useWeb3();
+  const [auditedSales, setAuditedSales] = useState<Record<string, AuditedSaleReceipt>>(() =>
+    readPersistedAuditedSales(network),
+  );
   const { showNotification } = useNotification();
+  const onChainRole = useOnChainRole(userAddress);
+
+  useEffect(() => {
+    setAuditedSales(readPersistedAuditedSales(network));
+  }, [network]);
 
   const auditorKey = userAddress || DEMO_AUDITOR_KEY;
+  const isLiveSigningWallet = Boolean(userAddress && connectorType !== "demo");
+  const hasAuthorizedAuditorRole =
+    onChainRole.status === "ready" && canAuditSales(onChainRole.role);
+  const canApproveOnChain = hasAuthorizedAuditorRole && isLiveSigningWallet;
+  const showRoleRequiredBanner =
+    !isLiveSigningWallet ||
+    onChainRole.status === "idle" ||
+    (onChainRole.status === "ready" && !canAuditSales(onChainRole.role));
+
+  const saleKey = buildAuditedSaleKey(approvalCampaignId, approvalAffiliateAddress);
+  const activeAuditReceipt = saleKey ? auditedSales[saleKey] : undefined;
+
+  const recordApprovalInAuditLedger = async (
+    receipt: AuditedSaleReceipt,
+    auditorPublicKey: string,
+  ): Promise<void> => {
+    setLedgerWriteError(null);
+    try {
+      const ledgerEntry = await appendAuditAccessEvent({
+        action: "access_granted",
+        auditorPublicKey,
+        saleId: String(receipt.campaignId),
+        campaignAddress: CONTRACT_ADDRESSES.CAMPAIGN_ESCROW,
+        detail: `On-chain audit_sale approved for affiliate ${receipt.affiliateAddress} (tx ${receipt.txHash})`,
+      });
+      setLastLedgerEntry(ledgerEntry);
+      setPendingLedgerReceipt(null);
+    } catch (ledgerErr: unknown) {
+      const msg =
+        ledgerErr instanceof Error && ledgerErr.message
+          ? ledgerErr.message
+          : "Unable to record approval in local audit ledger.";
+      setLedgerWriteError(msg);
+      setPendingLedgerReceipt(receipt);
+      showNotification({
+        type: "warning",
+        title: "Audit Ledger Write Failed",
+        message:
+          "Sale is approved on-chain, but saving to the local tamper-evident ledger failed. Retry recording without resubmitting.",
+      });
+    }
+  };
+
+  const handleApproveSaleOnChain = async () => {
+    setApprovalError(null);
+    setLedgerWriteError(null);
+
+    if (!canApproveOnChain || !userAddress) {
+      const msg = "Auditor role required to approve sales on-chain.";
+      setApprovalError(msg);
+      showNotification({
+        type: "error",
+        title: "Auditor role required",
+        message: msg,
+      });
+      return;
+    }
+
+    const trimmedCampaignId = approvalCampaignId.trim();
+    const trimmedAffiliate = approvalAffiliateAddress.trim();
+    if (!/^\d+$/.test(trimmedCampaignId) || Number(trimmedCampaignId) > 0xffffffff) {
+      setApprovalError("Campaign ID must be a valid whole number (u32).");
+      return;
+    }
+    if (!StrKey.isValidEd25519PublicKey(trimmedAffiliate)) {
+      setApprovalError("Affiliate address must be a valid Stellar public key (G...).");
+      return;
+    }
+
+    const parsedCampaignId = Number(trimmedCampaignId);
+    const canonicalKey = buildAuditedSaleKey(parsedCampaignId, trimmedAffiliate);
+    if (auditedSales[canonicalKey]) {
+      return;
+    }
+
+    setIsApprovingSale(true);
+    let confirmedReceipt: AuditedSaleReceipt | null = null;
+    try {
+      const result = await auditSaleContractCall(
+        userAddress,
+        parsedCampaignId,
+        trimmedAffiliate,
+        connectorType || "passkey",
+      );
+      const txUrl = isStellarTxHash(result.txHash)
+        ? explorerTxUrl(result.txHash)
+        : result.explorerUrl;
+      const receipt: AuditedSaleReceipt = {
+        campaignId: parsedCampaignId,
+        affiliateAddress: trimmedAffiliate,
+        txHash: result.txHash,
+        explorerUrl: txUrl,
+        status: "Audited",
+      };
+      confirmedReceipt = receipt;
+      setAuditedSales((prev) => {
+        const next = {
+          ...prev,
+          [canonicalKey]: receipt,
+        };
+        writePersistedAuditedSales(network, next);
+        return next;
+      });
+      showNotification({
+        type: "success",
+        title: "Sale Audited On-Chain",
+        message: `Campaign #${parsedCampaignId} sale approved (tx ${result.txHash.slice(0, 10)}…).`,
+      });
+    } catch (err: unknown) {
+      const message = decodeSorobanContractError(err);
+      setApprovalError(message);
+      showNotification({
+        type: "error",
+        title: "On-Chain Approval Failed",
+        message,
+      });
+    } finally {
+      setIsApprovingSale(false);
+    }
+
+    if (confirmedReceipt) {
+      await recordApprovalInAuditLedger(confirmedReceipt, userAddress);
+    }
+  };
 
   const pendingRequests: PendingAuditItem[] = [
     {
@@ -305,8 +529,232 @@ export const VerifyAccess: React.FC = () => {
 
       {/* Main 2-Column Responsive Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left Column: Verification Form & Results (7 cols) */}
+        {/* Left Column: On-Chain Sale Approval & Verification Form (7 cols) */}
         <div className="lg:col-span-7 space-y-6">
+          {/* Live On-Chain Sale Approval (Issue #722) */}
+          <Card className="border border-slate-200 dark:border-zinc-800 shadow-sm bg-white dark:bg-zinc-900/50 rounded-3xl overflow-hidden">
+            <CardHeader className="pt-8 px-6 sm:px-8 pb-6 border-b border-slate-100 dark:border-zinc-800/50">
+              <div className="flex items-center justify-between gap-4 flex-wrap">
+                <div className="flex items-center space-x-4">
+                  <div className="w-12 h-12 bg-emerald-600 rounded-2xl flex items-center justify-center text-white shadow-md shrink-0">
+                    <ShieldCheck className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <CardTitle className="text-xl sm:text-2xl font-bold text-zinc-900 dark:text-white">
+                      On-Chain Sale Approval
+                    </CardTitle>
+                    <CardDescription className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-1">
+                      Invoke Soroban <code>audit_sale</code> so affiliates can claim cleared
+                      payouts on Testnet.
+                    </CardDescription>
+                  </div>
+                </div>
+                <span
+                  data-testid="sale-audit-status"
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
+                    activeAuditReceipt
+                      ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
+                      : "bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800"
+                  }`}
+                >
+                  {activeAuditReceipt ? "Audited" : "Pending Audit"}
+                </span>
+              </div>
+            </CardHeader>
+
+            <CardContent className="p-6 sm:p-8 space-y-5">
+              {onChainRole.status === "loading" && (
+                <div
+                  role="status"
+                  data-testid="auditor-role-loading"
+                  className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 text-xs text-zinc-600 dark:text-zinc-300"
+                >
+                  Verifying on-chain Auditor role on Soroban…
+                </div>
+              )}
+
+              {onChainRole.status === "error" && (
+                <div
+                  role="alert"
+                  data-testid="auditor-role-error"
+                  className="p-4 rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 text-xs text-rose-800 dark:text-rose-200 flex items-center justify-between gap-3"
+                >
+                  <span>Unable to verify on-chain Auditor role: {onChainRole.error}</span>
+                  <button
+                    type="button"
+                    onClick={onChainRole.retry}
+                    className="underline font-semibold shrink-0"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              {showRoleRequiredBanner && onChainRole.status !== "loading" && onChainRole.status !== "error" && (
+                <div
+                  role="alert"
+                  data-testid="auditor-role-required-banner"
+                  className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 flex items-start gap-3"
+                >
+                  <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5" />
+                  <div className="text-xs space-y-1">
+                    <div className="font-bold">Auditor role required</div>
+                    <p>
+                      Only wallets with on-chain <strong>Auditor</strong> or{" "}
+                      <strong>Admin</strong> role can execute <code>audit_sale</code>.
+                      {onChainRole.status === "ready" && onChainRole.role
+                        ? ` Current on-chain role: ${onChainRole.role}.`
+                        : " Connect an authorized live Stellar wallet before signing."}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {hasAuthorizedAuditorRole && isLiveSigningWallet && (
+                <div
+                  data-testid="auditor-role-verified-badge"
+                  className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>
+                    Verified on-chain role: <strong>{onChainRole.role}</strong> — authorized to
+                    approve sales.
+                  </span>
+                </div>
+              )}
+
+              <InputGroup className="space-y-4">
+                <InputField
+                  label="Campaign ID (u32)"
+                  description="On-chain numeric campaign identifier for the recorded sale"
+                  required
+                >
+                  <Input
+                    aria-label="Campaign ID (u32)"
+                    type="number"
+                    min={0}
+                    value={approvalCampaignId}
+                    onChange={(e) => {
+                      setApprovalCampaignId(e.target.value);
+                      setApprovalError(null);
+                    }}
+                    placeholder="e.g. 1"
+                    className="h-12 border-slate-200 dark:border-zinc-800 rounded-xl bg-slate-50 dark:bg-zinc-950 font-mono text-sm"
+                  />
+                </InputField>
+
+                <InputField
+                  label="Affiliate Wallet Address"
+                  description="Stellar Ed25519 public key (G…) of the affiliate whose sale is being approved"
+                  required
+                >
+                  <Input
+                    aria-label="Affiliate Wallet Address"
+                    value={approvalAffiliateAddress}
+                    onChange={(e) => {
+                      setApprovalAffiliateAddress(e.target.value);
+                      setApprovalError(null);
+                    }}
+                    placeholder="G..."
+                    className="h-12 border-slate-200 dark:border-zinc-800 rounded-xl bg-slate-50 dark:bg-zinc-950 font-mono text-xs sm:text-sm"
+                  />
+                </InputField>
+
+                {approvalError && (
+                  <div
+                    role="alert"
+                    data-testid="audit-sale-error"
+                    className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 font-medium"
+                  >
+                    {approvalError}
+                  </div>
+                )}
+
+                <Button
+                  type="button"
+                  data-testid="approve-sale-onchain-btn"
+                  onClick={handleApproveSaleOnChain}
+                  disabled={isApprovingSale || !canApproveOnChain || Boolean(activeAuditReceipt)}
+                  className="w-full h-12 sm:h-14 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-sm sm:text-base rounded-2xl shadow-lg transition-all"
+                >
+                  {isApprovingSale ? (
+                    <div className="flex items-center gap-3">
+                      <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                      <span>Submitting audit_sale to Stellar...</span>
+                    </div>
+                  ) : activeAuditReceipt ? (
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-5 h-5" />
+                      <span>Sale Audited On-Chain</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <ShieldCheck className="w-5 h-5" />
+                      <span>Approve Sale On-Chain</span>
+                    </div>
+                  )}
+                </Button>
+
+                {ledgerWriteError && pendingLedgerReceipt && (
+                  <div
+                    role="alert"
+                    data-testid="audit-ledger-write-error"
+                    className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-3"
+                  >
+                    <span>
+                      On-chain approval succeeded, but local audit ledger recording failed:{" "}
+                      {ledgerWriteError}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="retry-audit-ledger-btn"
+                      onClick={() => {
+                        if (userAddress) {
+                          void recordApprovalInAuditLedger(pendingLedgerReceipt, userAddress);
+                        }
+                      }}
+                      className="underline font-semibold shrink-0"
+                    >
+                      Retry Ledger Record
+                    </button>
+                  </div>
+                )}
+              </InputGroup>
+
+              {activeAuditReceipt && (
+                <div
+                  data-testid="audit-sale-receipt"
+                  className="p-5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm font-bold text-emerald-900 dark:text-emerald-200">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      <span>Sale Approved On-Chain</span>
+                    </div>
+                    <span className="text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-emerald-600 text-white">
+                      {activeAuditReceipt.status}
+                    </span>
+                  </div>
+                  <p className="text-xs text-emerald-800 dark:text-emerald-300">
+                    Campaign #{activeAuditReceipt.campaignId} for{" "}
+                    <code className="font-mono">{activeAuditReceipt.affiliateAddress}</code> is now{" "}
+                    <strong>Audited</strong>.
+                  </p>
+                  <a
+                    href={activeAuditReceipt.explorerUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="audit-sale-tx-link"
+                    className="inline-flex items-center gap-1.5 text-xs font-mono font-bold text-emerald-700 dark:text-emerald-300 underline break-all"
+                  >
+                    <span>View transaction on Stellar Expert</span>
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                  </a>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           <Card className="border border-slate-200 dark:border-zinc-800 shadow-sm bg-white dark:bg-zinc-900/50 rounded-3xl overflow-hidden">
             <CardHeader className="pt-8 px-6 sm:px-8 pb-6 border-b border-slate-100 dark:border-zinc-800/50">
               <div className="flex items-center space-x-4">

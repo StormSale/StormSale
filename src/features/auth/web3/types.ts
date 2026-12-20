@@ -113,9 +113,8 @@ export interface Web3ContextType {
 
   auditSaleOnChain: (
     campaignId: number,
-    saleId: string,
-    approved: boolean,
-  ) => Promise<{ success: boolean; txHash?: string }>;
+    affiliateAddress: string,
+  ) => Promise<{ success: boolean; txHash?: string; explorerUrl?: string }>;
 
   executeSplitOnChain: (
     campaignId: number,

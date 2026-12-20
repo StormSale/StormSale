@@ -572,11 +572,11 @@ export function useSorobanOperations({
     },
   });
 
-  const auditSaleOnChain = async (campaignId: number, saleId: string, approved: boolean) => {
+  const auditSaleOnChain = async (campaignId: number, affiliateAddress: string) => {
     if (!userAddress) throw new Error("Wallet not connected");
     return executeWithOptimismAndQueue(
       "audit_sale",
-      `Audit sale ${saleId} on Campaign #${campaignId}`,
+      `Approve sale for ${affiliateAddress} on Campaign #${campaignId}`,
       () => ({
         previousSnapshot: {
           xlmBalance,
@@ -587,7 +587,7 @@ export function useSorobanOperations({
       async () => {
         if (!connectorType) throw new Error("Wallet not connected");
         const signerMode: WalletType = isSandboxConnector(connectorType) ? "demo" : connectorType;
-        return auditSaleContractCall(userAddress, campaignId, saleId, approved, signerMode);
+        return auditSaleContractCall(userAddress, campaignId, affiliateAddress, signerMode);
       },
     );
   };
