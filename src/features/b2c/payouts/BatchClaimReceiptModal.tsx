@@ -70,15 +70,26 @@ export function BatchClaimReceiptModal({ receipt, onClose }: BatchClaimReceiptMo
             {receipt.itemizedClaims.map((item) => (
               <div
                 key={item.campaignId}
-                className="p-3.5 flex items-center justify-between text-xs bg-slate-50/50 dark:bg-zinc-900/50"
+                className="p-3.5 flex items-center justify-between text-xs bg-slate-50/50 dark:bg-zinc-900/50 gap-3"
               >
-                <div>
-                  <div className="font-bold text-zinc-900 dark:text-white">{item.campaignName}</div>
-                  <div className="text-[11px] font-mono text-zinc-500">
-                    Campaign #{item.campaignId}
+                <div className="min-w-0">
+                  <div className="font-bold text-zinc-900 dark:text-white truncate">{item.campaignName}</div>
+                  <div className="text-[11px] font-mono text-zinc-500 flex items-center gap-2">
+                    <span>Campaign #{item.campaignId}</span>
+                    {item.txHash && (
+                      <a
+                        href={`https://stellar.expert/explorer/testnet/tx/${item.txHash}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 hover:underline"
+                      >
+                        <span>{item.txHash.slice(0, 8)}...</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
                   </div>
                 </div>
-                <div className="font-mono font-black text-sm text-indigo-600 dark:text-indigo-400">
+                <div className="font-mono font-black text-sm text-indigo-600 dark:text-indigo-400 shrink-0">
                   +{item.claimedXlm.toFixed(2)} XLM
                 </div>
               </div>

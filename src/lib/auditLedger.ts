@@ -308,3 +308,54 @@ export function resetAuditLedgerForDev(storage?: LedgerStorage): void {
   }
   delete memoryStore[AUDIT_LEDGER_STORAGE_KEY];
 }
+
+export interface LiveAuditExportItem {
+  txHash: string;
+  ledger: number;
+  campaignId: number;
+  affiliate: string;
+  commission: number;
+  stellarExpertUrl: string;
+}
+
+export interface LiveAuditExportPackage {
+  generatedAt: string;
+  network: string;
+  items: LiveAuditExportItem[];
+  manifestChecksum: string;
+}
+
+export function generateStellarExpertUrl(txHash: string, network: string = "testnet"): string {
+  return `https://stellar.expert/explorer/${network}/tx/${txHash}`;
+}
+
+export async function generateLiveAuditExportPackage(
+  items: Omit<LiveAuditExportItem, "stellarExpertUrl">[],
+  network: string = "testnet",
+): Promise<LiveAuditExportPackage> {
+  const resolvedItems: LiveAuditExportItem[] = items.map((item) => ({
+    ...item,
+    stellarExpertUrl: generateStellarExpertUrl(item.txHash, network),
+  }));
+  const payloadString = JSON.stringify(resolvedItems);
+  const manifestChecksum = await hashEventFields(payloadString);
+  return {
+    generatedAt: new Date().toISOString(),
+    network,
+    items: resolvedItems,
+    manifestChecksum,
+  };
+}
+
+export function exportAuditPackageToCsv(pkg: LiveAuditExportPackage): string {
+  const headers = ["txHash", "ledger", "campaignId", "affiliate", "commission", "stellarExpertUrl"];
+  const rows = pkg.items.map((it) => [
+    it.txHash,
+    it.ledger,
+    it.campaignId,
+    it.affiliate,
+    it.commission,
+    it.stellarExpertUrl,
+  ]);
+  return [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+}

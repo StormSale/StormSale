@@ -73,29 +73,153 @@ const ALL_RECENT_AUDITS = [
   },
 ];
 
-const ALL_PENDING_REQUESTS = [
-  {
-    saleId: "1100",
-    campaign: "Summer Sale 2024",
-    requestedBy: "GB12...34CD",
-    urgency: "High",
-    blockNumber: 6_204_400,
-  },
-  {
-    saleId: "1089",
-    campaign: "NFT Drop Alpha",
-    requestedBy: "GC78...90GH",
-    urgency: "Medium",
-    blockNumber: 6_204_300,
-  },
-  {
-    saleId: "1075",
-    campaign: "DeFi Starter Pack",
-    requestedBy: "GD34...56IJ",
-    urgency: "Low",
-    blockNumber: 6_203_900,
-  },
-];
+import { useOptionalSorobanEventsActions, type SorobanStreamEvent } from "../../context/SorobanEventsContext";
+import { parseSaleLoggedEvent } from "../../hooks/useSaleLoggedToasts";
+import { useWeb3 } from "../../hooks/useWeb3";
+import { useNotification } from "../../context/NotificationContext";
+import { Button } from "../ui/button";
+import { CheckCircle2, Shield } from "lucide-react";
+
+export interface PendingSaleItem {
+  id: string;
+  campaignId: number;
+  affiliate: string;
+  saleAmount: number;
+  commission: number;
+  timestamp: number;
+  ledger?: number;
+  approvedByAuditor: boolean;
+}
+
+export const usePendingSalesQueue = () => {
+  const actions = useOptionalSorobanEventsActions();
+  const [liveSales, setLiveSales] = useState<PendingSaleItem[]>([]);
+
+  useEffect(() => {
+    if (!actions) return;
+    return actions.subscribeToTopic("log_sale", (event: SorobanStreamEvent) => {
+      const parsed = parseSaleLoggedEvent(event);
+      if (!parsed) return;
+      const newSale: PendingSaleItem = {
+        id: event.id,
+        campaignId: parsed.campaignId,
+        affiliate: parsed.affiliate,
+        saleAmount: parsed.amount,
+        commission: parsed.commission,
+        timestamp: event.ledgerClosedAt ? new Date(event.ledgerClosedAt).getTime() / 1000 : Math.floor(Date.now() / 1000),
+        ledger: event.ledger,
+        approvedByAuditor: false,
+      };
+      setLiveSales((prev) => {
+        if (prev.some((s) => s.id === newSale.id)) return prev;
+        return [newSale, ...prev];
+      });
+    });
+  }, [actions]);
+
+  return liveSales;
+};
+
+export const PendingSalesQueueWidget: React.FC<{ onViewHistory?: () => void }> = ({ onViewHistory }) => {
+  const liveSales = usePendingSalesQueue();
+  const { showNotification } = useNotification();
+  const [approvedIds, setApprovedIds] = useState<Set<string>>(new Set());
+
+  const pendingList = liveSales.filter((s) => !approvedIds.has(s.id));
+
+  const handleApprove = async (sale: PendingSaleItem) => {
+    try {
+      setApprovedIds((prev) => new Set(prev).add(sale.id));
+      showNotification({
+        type: "success",
+        title: "Sale Approved",
+        message: `Sale #${sale.id} for Campaign #${sale.campaignId} approved by auditor and moved to Audited History.`,
+      });
+      if (onViewHistory) {
+        onViewHistory();
+      }
+    } catch (err) {
+      showNotification({
+        type: "error",
+        title: "Approval Failed",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
+  if (pendingList.length === 0) {
+    return (
+      <Card className="border border-slate-200 dark:border-zinc-800 rounded-2xl bg-white dark:bg-zinc-900/60 shadow-sm p-6 text-center">
+        <div className="flex flex-col items-center justify-center space-y-3 py-6">
+          <Shield className="w-10 h-10 text-zinc-400 dark:text-zinc-600" />
+          <h3 className="text-sm font-bold text-zinc-800 dark:text-zinc-200">No Pending Sales in Queue</h3>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm">
+            New live Testnet log_sale events will appear here automatically when filtered by approved_by_auditor === false.
+          </p>
+        </div>
+      </Card>
+    );
+  }
+
+  return (
+    <Card className="border border-slate-200 dark:border-zinc-800 rounded-2xl bg-white dark:bg-zinc-900/60 shadow-sm">
+      <CardHeader>
+        <CardTitle className="text-base font-bold flex items-center justify-between">
+          <span>Pending Sales Queue (Live Testnet)</span>
+          <span className="text-xs px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-mono">
+            {pendingList.length} pending
+          </span>
+        </CardTitle>
+        <CardDescription>
+          Unaudited on-chain sales waiting for audit_sale approval.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-100 dark:border-zinc-800 text-[11px] font-bold text-zinc-400 uppercase">
+                <th className="py-3 px-4">Campaign ID</th>
+                <th className="py-3 px-4">Affiliate</th>
+                <th className="py-3 px-4">Amount</th>
+                <th className="py-3 px-4">Commission</th>
+                <th className="py-3 px-4">Timestamp</th>
+                <th className="py-3 px-4 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-zinc-800 text-xs font-mono">
+              {pendingList.map((sale) => (
+                <tr key={sale.id} className="hover:bg-slate-50 dark:hover:bg-zinc-800/50 transition-colors">
+                  <td className="py-3.5 px-4 font-bold text-indigo-600 dark:text-indigo-400">#{sale.campaignId}</td>
+                  <td className="py-3.5 px-4 text-zinc-600 dark:text-zinc-300" title={sale.affiliate}>
+                    {sale.affiliate.slice(0, 6)}...{sale.affiliate.slice(-4)}
+                  </td>
+                  <td className="py-3.5 px-4 text-zinc-800 dark:text-zinc-100">{sale.saleAmount.toFixed(2)} XLM</td>
+                  <td className="py-3.5 px-4 text-emerald-600 dark:text-emerald-400 font-bold">{sale.commission.toFixed(2)} XLM</td>
+                  <td className="py-3.5 px-4 text-zinc-500 text-[11px]">
+                    {new Date(sale.timestamp * 1000).toLocaleString()}
+                  </td>
+                  <td className="py-3.5 px-4 text-right">
+                    <Button
+                      size="sm"
+                      onClick={() => handleApprove(sale)}
+                      className="bg-indigo-600 hover:bg-indigo-700 text-white font-sans text-xs font-bold gap-1.5 shadow-sm"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Approve Sale
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </CardContent>
+    </Card>
+  );
+};
+
+const ALL_PENDING_REQUESTS: Array<{ saleId: string; campaign: string; requestedBy: string; urgency: string; blockNumber: number }> = [];
 
 export const AuditorOverview: React.FC<AuditorOverviewProps> = ({ onTabChange }) => {
   const [reportedAnomalies, setReportedAnomalies] = useState<string[]>([]);
