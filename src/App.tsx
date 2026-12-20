@@ -1,6 +1,7 @@
 import { Suspense, useState, useEffect, useRef, lazy } from "react";
 import * as Sentry from "@sentry/react";
 import { Web3Provider } from "./context/Web3Context";
+import { WalletConnectProvider } from "./context/WalletConnectContext";
 import { NotificationProvider, NotificationWrapper } from "./context/NotificationContext";
 import { TransactionAnnouncementProvider } from "./context/TransactionAnnouncementContext";
 import { SorobanEventsProvider } from "./context/SorobanEventsContext";
@@ -15,6 +16,7 @@ import { parseProofFromUrl } from "./lib/zkProofEngine";
 import { parseRecruiterInviteFromUrl } from "./lib/referralTree";
 import type { ZKRevenueProof } from "./types/zkProof";
 import { loadBrandConfig } from "./lib/branding";
+import { useCheckoutAttribution } from "./hooks/useCheckoutAttribution";
 import { ProtectedRoute } from "./components/auth/ProtectedRoute";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { ShortLinkRedirect } from "./components/affiliate/ShortLinkRedirect";
@@ -40,9 +42,6 @@ export const Affiliate = lazy(() =>
 );
 export const Auditor = lazy(() => import("./pages/Auditor").then((m) => ({ default: m.Auditor })));
 export const Admin = lazy(() => import("./pages/Admin").then((m) => ({ default: m.Admin })));
-export const SplitPay = lazy(() =>
-  import("./pages/SplitPay").then((m) => ({ default: m.SplitPay })),
-);
 export const BrandedCampaignView = lazy(() =>
   import("./components/shared/BrandedCampaignView").then((m) => ({
     default: m.BrandedCampaignView,
@@ -52,6 +51,14 @@ export const AffiliateLeaderboard = lazy(() =>
   import("./components/affiliate/AffiliateLeaderboard").then((m) => ({
     default: m.AffiliateLeaderboard,
   })),
+);
+export const SplitReceiptView = lazy(() =>
+  import("./components/split/SplitReceiptView").then((m) => ({
+    default: m.SplitReceiptView,
+  })),
+);
+export const SplitPay = lazy(() =>
+  import("./pages/SplitPay").then((m) => ({ default: m.SplitPay })),
 );
 
 export function IndigoBootLoader({
@@ -171,13 +178,18 @@ const VALID_PAGES = [
   "auditor",
   "admin",
   "checkout",
+  "split",
 ] as const;
 
 type Page = (typeof VALID_PAGES)[number];
 
 function Router() {
-  const { isConnected } = useWeb3();
+  const { isConnected, openWalletModal, userAddress } = useWeb3();
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  // Capture `?ref=G...&c=...` referral touches on landing (#707); the hook
+  // persists them so they survive refresh and wallet sign-in.
+  const { attribution: checkoutAttribution, selfReferralBlocked } =
+    useCheckoutAttribution(userAddress);
   const [tmaMode, setTmaMode] = useState(() => isTelegramMiniApp());
 
   const [currentPage, setCurrentPage] = usePreference<Page>(
@@ -209,6 +221,10 @@ function Router() {
     if (invite.recruiterAddress) {
       setCurrentPage("affiliate");
     }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("view") === "split") {
+      setCurrentPage("split");
+    }
   }, [setCurrentPage]);
   const [activeBrandSubdomain, setActiveBrandSubdomain] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
@@ -233,9 +249,58 @@ function Router() {
       (window.location.search.includes("view=checkout") ||
         window.location.pathname.startsWith("/checkout")));
 
+  const splitMatch =
+    typeof window !== "undefined" ? window.location.pathname.match(/^\/split\/([^/]+)$/) : null;
+
+  if (splitMatch) {
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <div className="min-h-screen bg-slate-50 dark:bg-[#09090b] p-4 sm:p-8 font-sans">
+          <SplitReceiptView
+            splitId={decodeURIComponent(splitMatch[1])}
+            onRunOwnSplit={() => {
+              window.history.pushState({}, "", "/");
+              setCurrentPage("dashboard");
+            }}
+          />
+        </div>
+      </Suspense>
+    );
+  }
+
   if (isCheckoutOpen) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-[#09090b] p-4 sm:p-8 flex items-center justify-center font-sans">
+      <div className="min-h-screen bg-slate-50 dark:bg-[#09090b] p-4 sm:p-8 flex flex-col items-center justify-center gap-4 font-sans">
+        {(checkoutAttribution || selfReferralBlocked) && (
+          <div
+            data-testid="checkout-affiliate"
+            className="w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3 text-xs"
+          >
+            {selfReferralBlocked ? (
+              <p className="text-rose-600 dark:text-rose-400 font-semibold">
+                Self-referral is not allowed: the connected wallet is the attributed affiliate, so
+                no affiliate will be credited for this checkout.
+              </p>
+            ) : checkoutAttribution ? (
+              <p className="text-zinc-600 dark:text-zinc-300">
+                Affiliate credited at checkout:{" "}
+                <span
+                  className="font-bold font-mono text-zinc-900 dark:text-white"
+                  title={checkoutAttribution.affiliateAddress}
+                >
+                  {checkoutAttribution.affiliateAddress.slice(0, 6)}…
+                  {checkoutAttribution.affiliateAddress.slice(-4)}
+                </span>
+                {checkoutAttribution.campaignId
+                  ? ` · Campaign #${checkoutAttribution.campaignId}`
+                  : ""}
+                {` · Attribution saved until ${new Date(
+                  checkoutAttribution.expiresAt,
+                ).toLocaleDateString()}`}
+              </p>
+            ) : null}
+          </div>
+        )}
         <MultiCurrencyCheckout />
       </div>
     );
@@ -348,6 +413,7 @@ function Router() {
           <div className="min-h-screen bg-background">
             <main>
               {currentPage === "dashboard" && <Dashboard onNavigate={handleNavigate} />}
+              {currentPage === "split" && <SplitPay />}
               {currentPage === "advertiser" && (
                 <ProtectedRoute requiredRole="ADVERTISER" onNavigate={handleNavigate}>
                   <Suspense fallback={<div className="p-8 text-center">Loading Advertiser...</div>}>
@@ -385,11 +451,6 @@ function Router() {
                     <Admin onBack={() => handleNavigate("dashboard")} />
                   </Suspense>
                 </ProtectedRoute>
-              )}
-              {currentPage === "split-pay" && (
-                <Suspense fallback={<div className="p-8 text-center">Loading Split Pay...</div>}>
-                  <SplitPay onBack={() => handleNavigate("dashboard")} />
-                </Suspense>
               )}
             </main>
           </div>
@@ -465,13 +526,15 @@ function App() {
         <Sentry.ErrorBoundary fallback={<ErrorFallback />} onError={logErrorInDevelopment}>
           <TransactionAnnouncementProvider>
             <Web3Provider>
-              <NotificationProvider>
-                <SorobanEventsProvider>
-                  <TooltipProvider delayDuration={300}>
-                    <Router />
-                  </TooltipProvider>
-                </SorobanEventsProvider>
-              </NotificationProvider>
+              <WalletConnectProvider>
+                <NotificationProvider>
+                  <SorobanEventsProvider>
+                    <TooltipProvider delayDuration={300}>
+                      <Router />
+                    </TooltipProvider>
+                  </SorobanEventsProvider>
+                </NotificationProvider>
+              </WalletConnectProvider>
             </Web3Provider>
           </TransactionAnnouncementProvider>
         </Sentry.ErrorBoundary>

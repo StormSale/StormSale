@@ -1,313 +1,322 @@
-import React, { useState, useMemo } from "react";
-import { StrKey } from "@stellar/stellar-sdk";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
-import { Button } from "../components/ui/button";
-import { Input } from "../components/ui/input";
-import { Label } from "../components/ui/label";
-import { useWeb3 } from "../hooks/useWeb3";
-import { useNotification } from "../context/NotificationContext";
-import { ArrowLeft, Plus, Trash2, Users, CheckCircle2, AlertCircle, Send } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import Papa from "papaparse";
+import { AlertTriangle, CheckCircle2, Loader2, Split } from "lucide-react";
+import { useWeb3 } from "../context/Web3Context";
+import {
+  decodeSorobanContractError,
+  executeSplitContractCall,
+  isPausedContractQuery,
+} from "../lib/stellar";
 
-export type SplitAsset = "XLM" | "USDC" | "EURC";
-
-export interface SplitRecipient {
-  id: string;
+interface SplitRecipient {
   address: string;
-  percentage: string;
+  sharePercent: string;
 }
 
-interface SplitPayProps {
-  onBack: () => void;
+const DEFAULT_TEAMMATES: SplitRecipient[] = [
+  { address: "", sharePercent: "33.34" },
+  { address: "", sharePercent: "33.33" },
+  { address: "", sharePercent: "33.33" },
+];
+
+function equalShares(count: number): string[] {
+  if (count <= 0) return [];
+  const base = Math.floor(10000 / count);
+  const remainder = 10000 - base * count;
+  return Array.from({ length: count }, (_, index) =>
+    ((index === 0 ? base + remainder : base) / 100).toFixed(2),
+  );
 }
 
-const MAX_RECIPIENTS = 25;
-const TOTAL_BPS = 10000;
-
-export const SplitPay: React.FC<SplitPayProps> = ({ onBack }) => {
-  const { isConnected, userAddress } = useWeb3();
-  const { showNotification } = useNotification();
-
-  const [totalAmount, setTotalAmount] = useState<string>("100");
-  const [asset, setAsset] = useState<SplitAsset>("XLM");
-  const [recipients, setRecipients] = useState<SplitRecipient[]>([
-    { id: "1", address: "", percentage: "50" },
-    { id: "2", address: "", percentage: "50" },
-  ]);
+export function SplitPay() {
+  const { userAddress: publicKey, connectorType: walletType, isConnected } = useWeb3();
+  const [isPaused, setIsPaused] = useState(false);
+  const [checkingPause, setCheckingPause] = useState(true);
+  const [totalAmount, setTotalAmount] = useState("100");
+  const [recipients, setRecipients] = useState<SplitRecipient[]>(DEFAULT_TEAMMATES);
+  const [csvText, setCsvText] = useState("");
+  const [reviewing, setReviewing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [txError, setTxError] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [txHash, setTxHash] = useState<string | null>(null);
 
-  const parsedTotalAmount = useMemo(() => {
-    const val = parseFloat(totalAmount);
-    return Number.isFinite(val) && val > 0 ? val : 0;
-  }, [totalAmount]);
+  useEffect(() => {
+    let active = true;
+    setCheckingPause(true);
+    isPausedContractQuery()
+      .then((paused) => {
+        if (active) setIsPaused(paused);
+      })
+      .finally(() => {
+        if (active) setCheckingPause(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const totalBps = useMemo(() => {
-    return recipients.reduce((acc, r) => {
-      const pct = parseFloat(r.percentage);
-      if (!Number.isFinite(pct) || pct < 0) return acc;
-      return acc + Math.round(pct * 100);
-    }, 0);
-  }, [recipients]);
+  const filledRecipients = useMemo(
+    () => recipients.filter((recipient) => recipient.address.trim()),
+    [recipients],
+  );
 
-  const remainingBps = TOTAL_BPS - totalBps;
-  const isExact100 = totalBps === TOTAL_BPS;
-
-  const recipientErrors = useMemo(() => {
-    return recipients.map((r) => {
-      const trimmed = r.address.trim();
-      const addressError =
-        trimmed.length === 0
-          ? "Stellar address is required"
-          : !StrKey.isValidEd25519PublicKey(trimmed)
-            ? "Invalid Stellar G... public key"
-            : null;
-      const pct = parseFloat(r.percentage);
-      const pctError =
-        !Number.isFinite(pct) || pct <= 0 ? "Share must be greater than 0%" : null;
-      return { addressError, pctError };
-    });
-  }, [recipients]);
-
-  const hasRecipientErrors = recipientErrors.some((e) => e.addressError || e.pctError);
-  const canSubmit =
-    isConnected &&
-    parsedTotalAmount > 0 &&
-    isExact100 &&
-    !hasRecipientErrors &&
-    recipients.length > 0 &&
-    !isSubmitting;
-
-  const handleAddRecipient = () => {
-    if (recipients.length >= MAX_RECIPIENTS) return;
-    setRecipients((prev) => [
-      ...prev,
-      { id: String(Date.now() + Math.random()), address: "", percentage: "0" },
-    ]);
-  };
-
-  const handleRemoveRecipient = (id: string) => {
-    if (recipients.length <= 1) return;
-    setRecipients((prev) => prev.filter((r) => r.id !== id));
-  };
-
-  const handleUpdateRecipient = (id: string, field: "address" | "percentage", value: string) => {
-    setRecipients((prev) => prev.map((r) => (r.id === id ? { ...r, [field]: value } : r)));
-  };
-
-  const handleDistributeEvenly = () => {
-    const count = recipients.length;
-    if (count === 0) return;
-    const baseBps = Math.floor(TOTAL_BPS / count);
-    const remainder = TOTAL_BPS - baseBps * count;
+  const handleRecipientChange = (index: number, field: keyof SplitRecipient, value: string) => {
     setRecipients((prev) =>
-      prev.map((r, idx) => ({
-        ...r,
-        percentage: ((baseBps + (idx === 0 ? remainder : 0)) / 100).toFixed(2),
-      })),
+      prev.map((item, idx) => (idx === index ? { ...item, [field]: value } : item)),
     );
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!canSubmit) return;
-    setIsSubmitting(true);
-    setTxError(null);
+  const applyEqualSplit = () => {
+    const shares = equalShares(recipients.length);
+    setRecipients((prev) => prev.map((item, index) => ({ ...item, sharePercent: shares[index] })));
+  };
 
+  const importCsv = () => {
+    const parsed = Papa.parse<Record<string, string>>(csvText, {
+      header: true,
+      skipEmptyLines: true,
+    });
+    const rows = parsed.data
+      .map((row) => ({
+        address: (row.address || row.Address || "").trim(),
+        sharePercent: (row.share || row.sharePercent || row.Share || "").trim(),
+      }))
+      .filter((row) => row.address);
+    if (rows.length === 0) {
+      setErrorMessage("CSV import needs address and share columns.");
+      return;
+    }
+    setRecipients(rows);
+    setErrorMessage(null);
+  };
+
+  const validateForm = (): string | null => {
+    if (isPaused) return "Contract is currently paused for maintenance.";
+    if (!isConnected || !publicKey) return "Please connect your Stellar wallet first.";
+    const amount = Number(totalAmount);
+    if (!Number.isFinite(amount) || amount <= 0) return "Enter a valid positive XLM amount.";
+    if (filledRecipients.length === 0) return "Add at least one teammate address.";
+    const totalPercent = filledRecipients.reduce(
+      (sum, recipient) => sum + Number(recipient.sharePercent),
+      0,
+    );
+    if (Math.abs(totalPercent - 100) > 0.05) return "Recipient shares must total 100%.";
+    return null;
+  };
+
+  const handleReview = (event: React.FormEvent) => {
+    event.preventDefault();
+    setTxHash(null);
+    const error = validateForm();
+    if (error) {
+      setErrorMessage(error);
+      return;
+    }
+    setErrorMessage(null);
+    setReviewing(true);
+  };
+
+  const handleConfirm = async () => {
+    const error = validateForm();
+    if (error) {
+      setErrorMessage(error);
+      return;
+    }
+    const amount = Number(totalAmount);
+    const addresses = filledRecipients.map((recipient) => recipient.address.trim());
+    const bpsShares = filledRecipients.map((recipient) =>
+      Math.round(Number(recipient.sharePercent) * 100),
+    );
+
+    setIsSubmitting(true);
     try {
-      // Live Testnet execution requires a signed Stellar transaction from the active Passkey account
-      if (!userAddress) {
-        throw new Error("Passkey account not signed in");
-      }
-      showNotification(
-        `Prepared live ${asset} Split Pay for ${recipients.length} recipients (${parsedTotalAmount} ${asset})`,
-        "success",
+      const res = await executeSplitContractCall(
+        publicKey!,
+        addresses,
+        bpsShares,
+        amount,
+        walletType ?? "freighter",
       );
+      setTxHash(res.txHash);
+      setReviewing(false);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to execute Split Pay";
-      setTxError(msg);
-      showNotification(msg, "error");
+      setErrorMessage(decodeSorobanContractError(err));
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-background p-4 sm:p-8 max-w-4xl mx-auto">
-      <div className="mb-6 flex items-center justify-between">
-        <Button variant="ghost" onClick={onBack} className="gap-2">
-          <ArrowLeft className="h-4 w-4" />
-          Back to Dashboard
-        </Button>
+    <div className="max-w-2xl mx-auto p-6 space-y-6">
+      <div className="flex items-center gap-3">
+        <Split className="w-6 h-6 text-indigo-500" />
+        <h1 className="text-2xl font-bold">Split Pay</h1>
       </div>
 
-      <Card>
-        <CardHeader>
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-indigo-500/10 text-indigo-500">
-              <Users className="h-6 w-6" />
-            </div>
-            <div>
-              <CardTitle className="text-2xl">Team & Hackathon Split Pay</CardTitle>
-              <CardDescription>
-                Distribute XLM, USDC, or EURC prizes and payouts across up to {MAX_RECIPIENTS}{" "}
-                teammates in one atomic flow.
-              </CardDescription>
-            </div>
+      {isPaused && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 p-4 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-200"
+        >
+          <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-amber-400" />
+          <div>
+            <p className="font-semibold">Maintenance Mode Active</p>
+            <p className="text-sm opacity-90">
+              Split Pay is temporarily paused on-chain. Submissions are disabled until the
+              protocol resumes.
+            </p>
           </div>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="split-total-amount">Total Amount</Label>
-                <Input
-                  id="split-total-amount"
+        </div>
+      )}
+
+      {errorMessage && (
+        <div
+          role="alert"
+          className="p-4 rounded-xl border border-red-500/40 bg-red-500/10 text-red-200 text-sm"
+        >
+          {errorMessage}
+        </div>
+      )}
+
+      {txHash && (
+        <div
+          data-testid="split-pay-receipt"
+          className="space-y-2 p-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-200 text-sm"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+            <span>Split Pay receipt</span>
+          </div>
+          <p>Transaction: {txHash}</p>
+          <ul>
+            {filledRecipients.map((recipient) => (
+              <li key={recipient.address}>
+                {recipient.address} · {recipient.sharePercent}%
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {reviewing ? (
+        <div data-testid="split-pay-review" className="space-y-4">
+          <h2 className="text-lg font-semibold">Review split</h2>
+          <p>Total: {totalAmount} XLM</p>
+          <ul>
+            {filledRecipients.map((recipient) => (
+              <li key={recipient.address}>
+                {recipient.address} receives {recipient.sharePercent}%
+              </li>
+            ))}
+          </ul>
+          <div className="flex gap-3">
+            <button
+              type="button"
+              onClick={() => setReviewing(false)}
+              className="px-4 py-2 rounded-lg border border-slate-700"
+            >
+              Back
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirm}
+              disabled={isSubmitting}
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50"
+            >
+              {isSubmitting && <Loader2 className="w-4 h-4 animate-spin inline mr-2" />}
+              Confirm Split
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={handleReview} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium mb-1">Total Amount (XLM)</label>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={totalAmount}
+              onChange={(e) => setTotalAmount(e.target.value)}
+              disabled={isPaused || isSubmitting}
+              className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-slate-900"
+            />
+          </div>
+
+          <div className="flex gap-3">
+            <button
+              type="button"
+              onClick={applyEqualSplit}
+              className="px-3 py-2 rounded-lg border border-slate-700"
+            >
+              Equal Split
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setRecipients((prev) => [...prev, { address: "", sharePercent: "0" }])
+              }
+              className="px-3 py-2 rounded-lg border border-slate-700"
+            >
+              Add teammate
+            </button>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-1" htmlFor="split-csv">
+              Import CSV
+            </label>
+            <textarea
+              id="split-csv"
+              value={csvText}
+              onChange={(e) => setCsvText(e.target.value)}
+              placeholder="address,share"
+              className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-slate-900"
+            />
+            <button
+              type="button"
+              onClick={importCsv}
+              className="mt-2 px-3 py-2 rounded-lg border border-slate-700"
+            >
+              Apply CSV
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            <label className="block text-sm font-medium">Recipients</label>
+            {recipients.map((recipient, idx) => (
+              <div key={idx} className="grid grid-cols-3 gap-3">
+                <input
+                  type="text"
+                  placeholder="G... Stellar address"
+                  value={recipient.address}
+                  onChange={(e) => handleRecipientChange(idx, "address", e.target.value)}
+                  disabled={isPaused || isSubmitting}
+                  className="col-span-2 px-3 py-2 rounded-lg border border-slate-700 bg-slate-900"
+                />
+                <input
                   type="number"
                   min="0"
-                  step="any"
-                  value={totalAmount}
-                  onChange={(e) => setTotalAmount(e.target.value)}
-                  placeholder="100.00"
+                  max="100"
+                  placeholder="Share %"
+                  value={recipient.sharePercent}
+                  onChange={(e) => handleRecipientChange(idx, "sharePercent", e.target.value)}
+                  disabled={isPaused || isSubmitting}
+                  className="px-3 py-2 rounded-lg border border-slate-700 bg-slate-900"
                 />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="split-asset">Asset</Label>
-                <select
-                  id="split-asset"
-                  value={asset}
-                  onChange={(e) => setAsset(e.target.value as SplitAsset)}
-                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <option value="XLM">XLM</option>
-                  <option value="USDC">USDC</option>
-                  <option value="EURC">EURC</option>
-                </select>
-              </div>
-            </div>
+            ))}
+          </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border bg-muted/40">
-              <div className="flex items-center gap-2">
-                {isExact100 ? (
-                  <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-                ) : (
-                  <AlertCircle className="h-5 w-5 text-amber-500" />
-                )}
-                <span
-                  data-testid="split-bps-counter"
-                  className={`font-mono text-sm font-semibold ${
-                    isExact100 ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"
-                  }`}
-                >
-                  {(totalBps / 100).toFixed(2)}% ({totalBps.toLocaleString()} bps)
-                </span>
-                {!isExact100 && (
-                  <span className="text-xs text-muted-foreground">
-                    {remainingBps > 0
-                      ? `${(remainingBps / 100).toFixed(2)}% (${remainingBps} bps) remaining`
-                      : `${(Math.abs(remainingBps) / 100).toFixed(2)}% (${Math.abs(remainingBps)} bps) over`}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <Button type="button" variant="outline" size="sm" onClick={handleDistributeEvenly}>
-                  Split Evenly
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleAddRecipient}
-                  disabled={recipients.length >= MAX_RECIPIENTS}
-                  className="gap-1"
-                >
-                  <Plus className="h-4 w-4" />
-                  Add Teammate ({recipients.length}/{MAX_RECIPIENTS})
-                </Button>
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              {recipients.map((r, index) => {
-                const err = recipientErrors[index];
-                const pct = parseFloat(r.percentage);
-                const payout =
-                  Number.isFinite(pct) && pct > 0 ? ((parsedTotalAmount * pct) / 100).toFixed(4) : "0.0000";
-
-                return (
-                  <div key={r.id} className="p-3 rounded-lg border space-y-2">
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
-                      <div className="sm:col-span-6 space-y-1">
-                        <Label htmlFor={`recipient-addr-${r.id}`} className="text-xs">
-                          Teammate #{index + 1} Stellar Address (G...)
-                        </Label>
-                        <Input
-                          id={`recipient-addr-${r.id}`}
-                          value={r.address}
-                          onChange={(e) => handleUpdateRecipient(r.id, "address", e.target.value)}
-                          placeholder="G..."
-                          className="font-mono text-xs"
-                        />
-                        {err?.addressError && (
-                          <p className="text-xs text-destructive">{err.addressError}</p>
-                        )}
-                      </div>
-
-                      <div className="sm:col-span-3 space-y-1">
-                        <Label htmlFor={`recipient-pct-${r.id}`} className="text-xs">
-                          Share (%)
-                        </Label>
-                        <Input
-                          id={`recipient-pct-${r.id}`}
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="0.01"
-                          value={r.percentage}
-                          onChange={(e) => handleUpdateRecipient(r.id, "percentage", e.target.value)}
-                        />
-                        {err?.pctError && <p className="text-xs text-destructive">{err.pctError}</p>}
-                      </div>
-
-                      <div className="sm:col-span-2 space-y-1">
-                        <span className="text-xs text-muted-foreground block">Payout</span>
-                        <div className="h-10 flex items-center font-mono text-sm font-medium">
-                          {payout} {asset}
-                        </div>
-                      </div>
-
-                      <div className="sm:col-span-1 flex items-end justify-end h-full pt-5">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => handleRemoveRecipient(r.id)}
-                          disabled={recipients.length <= 1}
-                          aria-label={`Remove teammate ${index + 1}`}
-                        >
-                          <Trash2 className="h-4 w-4 text-muted-foreground" />
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {txError && (
-              <div className="p-3 rounded-lg bg-destructive/10 text-destructive text-sm">
-                {txError}
-              </div>
-            )}
-
-            <div className="flex justify-end">
-              <Button type="submit" disabled={!canSubmit} className="gap-2">
-                <Send className="h-4 w-4" />
-                {isSubmitting ? "Submitting..." : `Execute ${asset} Split Pay`}
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+          <button
+            type="submit"
+            disabled={isPaused || checkingPause || isSubmitting}
+            className="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed font-medium flex items-center justify-center gap-2"
+          >
+            Review Split
+          </button>
+        </form>
+      )}
     </div>
   );
-};
+}

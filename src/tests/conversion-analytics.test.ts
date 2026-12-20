@@ -7,7 +7,6 @@ import {
   computeLinkConversionMetrics,
   computeAggregateConversionAnalytics,
   syncBackendConversions,
-  DEFAULT_DEMO_CONVERSIONS,
 } from "../lib/conversionAnalytics";
 import type { CustomShortLink } from "../types/affiliateLink";
 import type { CustomerConversion } from "../lib/cohortAnalysis";
@@ -308,21 +307,18 @@ describe("conversionAnalytics engine", () => {
       expect(result.conversions[0].id).toBe("api-c1");
     });
 
-    it("falls back to demo conversions when API returns empty array", async () => {
+    it("returns an empty backend result as-is — no demo/mock fallback (#712)", async () => {
       vi.spyOn(api, "fetchConversions").mockResolvedValueOnce([]);
 
       const result = await syncBackendConversions();
-      expect(result.source).toBe("mock");
-      expect(result.conversions.length).toBeGreaterThan(0);
-      expect(result.conversions).toEqual(DEFAULT_DEMO_CONVERSIONS);
+      expect(result.source).toBe("backend");
+      expect(result.conversions).toEqual([]);
     });
 
-    it("falls back gracefully to demo conversions when API throws an error", async () => {
+    it("propagates backend failures instead of fabricating demo conversions (#712)", async () => {
       vi.spyOn(api, "fetchConversions").mockRejectedValueOnce(new Error("Network offline"));
 
-      const result = await syncBackendConversions();
-      expect(result.source).toBe("mock");
-      expect(result.conversions.length).toBeGreaterThan(0);
+      await expect(syncBackendConversions()).rejects.toThrow("Network offline");
     });
   });
 });

@@ -1,69 +1,74 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SplitPay } from "../pages/SplitPay";
 
-const mockShowNotification = vi.fn();
-const mockUseWeb3 = vi.fn();
-
-vi.mock("../hooks/useWeb3", () => ({
-  useWeb3: () => mockUseWeb3(),
+const { useWeb3Mock, executeSplitMock, isPausedMock } = vi.hoisted(() => ({
+  useWeb3Mock: vi.fn(),
+  executeSplitMock: vi.fn(),
+  isPausedMock: vi.fn(),
 }));
 
-vi.mock("../context/NotificationContext", () => ({
-  useNotification: () => ({ showNotification: mockShowNotification }),
+vi.mock("../context/Web3Context", () => ({
+  useWeb3: useWeb3Mock,
 }));
 
-describe("SplitPay", () => {
-  const onBack = vi.fn();
+vi.mock("../lib/stellar", () => ({
+  decodeSorobanContractError: (err: unknown) =>
+    err instanceof Error ? err.message : String(err),
+  executeSplitContractCall: executeSplitMock,
+  isPausedContractQuery: isPausedMock,
+}));
 
+describe("SplitPay page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockUseWeb3.mockReturnValue({
+    isPausedMock.mockResolvedValue(false);
+    useWeb3Mock.mockReturnValue({
+      userAddress: "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777",
+      connectorType: "freighter",
       isConnected: true,
-      userAddress: "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
     });
   });
 
-  it("renders total amount, asset selector, and initial 2 recipients summing to 100.00%", () => {
-    render(<SplitPay onBack={onBack} />);
-    expect(screen.getByText("Team & Hackathon Split Pay")).toBeTruthy();
-    expect(screen.getByTestId("split-bps-counter").textContent).toContain("100.00% (10,000 bps)");
-    expect(screen.getByLabelText("Total Amount")).toBeTruthy();
-    expect(screen.getByLabelText("Asset")).toBeTruthy();
-  });
+  afterEach(cleanup);
 
-  it("allows adding and removing teammates and updates payout calculations", () => {
-    render(<SplitPay onBack={onBack} />);
-    const addBtn = screen.getByRole("button", { name: /Add Teammate/i });
-    fireEvent.click(addBtn);
-    expect(screen.getByLabelText("Teammate #3 Stellar Address (G...)")).toBeTruthy();
+  it("reviews an equal split and renders a confirmation receipt", async () => {
+    executeSplitMock.mockResolvedValueOnce({ success: true, txHash: "tx-split-123" });
 
-    const removeBtn = screen.getByRole("button", { name: "Remove teammate 3" });
-    fireEvent.click(removeBtn);
-    expect(screen.queryByLabelText("Teammate #3 Stellar Address (G...)")).toBeNull();
-  });
+    render(<SplitPay />);
 
-  it("shows inline error for invalid Stellar address and disables submit", () => {
-    render(<SplitPay onBack={onBack} />);
-    const addr1 = screen.getByLabelText("Teammate #1 Stellar Address (G...)");
-    fireEvent.change(addr1, { target: { value: "INVALID_KEY" } });
-    expect(screen.getByText("Invalid Stellar G... public key")).toBeTruthy();
-
-    const submitBtn = screen.getByRole("button", { name: /Execute XLM Split Pay/i });
-    expect((submitBtn as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it("enables submit when all addresses are valid Stellar G... keys and shares sum to 100%", () => {
-    render(<SplitPay onBack={onBack} />);
-    const validKey = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7";
-    fireEvent.change(screen.getByLabelText("Teammate #1 Stellar Address (G...)"), {
-      target: { value: validKey },
-    });
-    fireEvent.change(screen.getByLabelText("Teammate #2 Stellar Address (G...)"), {
-      target: { value: validKey },
+    await waitFor(() => {
+      expect(isPausedMock).toHaveBeenCalledTimes(1);
     });
 
-    const submitBtn = screen.getByRole("button", { name: /Execute XLM Split Pay/i });
-    expect((submitBtn as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /Equal Split/i }));
+
+    const addressInputs = screen.getAllByPlaceholderText("G... Stellar address");
+    fireEvent.change(addressInputs[0], {
+      target: { value: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5" },
+    });
+    fireEvent.change(addressInputs[1], {
+      target: { value: "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ" },
+    });
+    fireEvent.change(addressInputs[2], {
+      target: { value: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN" },
+    });
+
+    const reviewButton = screen.getByRole("button", { name: /Review Split/i });
+    await waitFor(() => {
+      expect(reviewButton).toHaveProperty("disabled", false);
+    });
+    fireEvent.submit(reviewButton.closest("form")!);
+    expect(await screen.findByTestId("split-pay-review")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirm Split/i }));
+
+    await waitFor(() => {
+      expect(executeSplitMock).toHaveBeenCalled();
+    });
+
+    expect(await screen.findByTestId("split-pay-receipt")).toBeDefined();
+    expect(screen.getByText(/tx-split-123/)).toBeDefined();
   });
 });

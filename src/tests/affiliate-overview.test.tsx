@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AffiliateOverview } from "../components/affiliate/AffiliateOverview";
 import * as conversionAnalytics from "../lib/conversionAnalytics";
@@ -8,12 +8,30 @@ const mocks = vi.hoisted(() => ({
   useWeb3: vi.fn(),
   toDataURL: vi.fn(),
   getAffiliateProfile: vi.fn(),
+  fetchAffiliateKpis: vi.fn(),
+  emptyKpis: {
+    pendingXlm: 0,
+    readyToClaimXlm: 0,
+    totalClaimedXlm: 0,
+    salesCount: 0,
+    claimCount: 0,
+    isEmpty: true,
+    recentClaims: [] as unknown[],
+  },
 }));
+
+const emptyKpis = mocks.emptyKpis;
 
 vi.mock("../context/Web3Context", () => ({ useWeb3: mocks.useWeb3 }));
 vi.mock("qrcode", () => ({ default: { toDataURL: mocks.toDataURL } }));
 vi.mock("../lib/affiliateLeaderboard", () => ({
   getAffiliateProfile: mocks.getAffiliateProfile,
+}));
+vi.mock("../lib/affiliateKpis", () => ({
+  CLAIM_PAYOUT_EVENT: "stormsale:claim-payout",
+  EMPTY_AFFILIATE_KPIS: mocks.emptyKpis,
+  fetchAffiliateKpis: mocks.fetchAffiliateKpis,
+  formatXlm: (amount: number) => `${(Number.isFinite(amount) ? amount : 0).toFixed(2)} XLM`,
 }));
 
 const profileFixture = {
@@ -50,6 +68,7 @@ describe("AffiliateOverview", () => {
     vi.clearAllMocks();
     mocks.useWeb3.mockReturnValue({ userAddress: "Gaffiliate-wallet" });
     mocks.getAffiliateProfile.mockReturnValue(profileFixture);
+    mocks.fetchAffiliateKpis.mockResolvedValue(emptyKpis);
     mocks.toDataURL.mockResolvedValue("data:image/png;base64,qr");
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -166,13 +185,84 @@ describe("AffiliateOverview", () => {
   });
 
   it("re-syncs backend conversions when a stormsale:conversion event fires", async () => {
-    const syncSpy = vi.spyOn(conversionAnalytics, "syncBackendConversions");
+    const wallet = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+    mocks.useWeb3.mockReturnValue({ userAddress: wallet });
+    const syncSpy = vi
+      .spyOn(conversionAnalytics, "syncBackendConversions")
+      .mockResolvedValue({ conversions: [], source: "backend", syncedAt: "" });
     render(<AffiliateOverview />);
     await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(1));
+    // #720: only the connected affiliate's conversions are requested.
+    expect(syncSpy).toHaveBeenCalledWith(undefined, { affiliate: wallet });
 
     window.dispatchEvent(new CustomEvent("stormsale:conversion"));
     await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(2));
 
     syncSpy.mockRestore();
+  });
+
+  it("shows clean 0.00 XLM empty state with Quick Start Guide CTA, never mock fixtures (#710)", async () => {
+    localStorage.setItem("stormsale.pendingCommission", "45.50 XLM");
+    render(<AffiliateOverview />);
+
+    expect(await screen.findByText(/No sales yet — your balance is 0\.00 XLM/)).toBeTruthy();
+    expect(screen.getAllByText("0.00 XLM")).toHaveLength(3);
+    expect(screen.getByText("Pending Commission")).toBeTruthy();
+    expect(screen.getByText("Ready to Claim")).toBeTruthy();
+    expect(screen.getByText("Total Claimed")).toBeTruthy();
+    expect(screen.queryByText("45.50 XLM")).toBeNull();
+    expect(screen.queryByText("$12,847")).toBeNull();
+    expect(screen.queryByText("Tech Gadgets Pro")).toBeNull();
+    expect(screen.getByText(/No payouts claimed yet/)).toBeTruthy();
+    // Header CTA + empty-state CTA
+    expect(screen.getAllByRole("button", { name: /Quick Start Guide/ })).toHaveLength(2);
+    localStorage.removeItem("stormsale.pendingCommission");
+  });
+
+  it("renders live KPI values and refetches immediately after claim_payout (#710)", async () => {
+    mocks.fetchAffiliateKpis
+      .mockResolvedValueOnce({
+        ...emptyKpis,
+        pendingXlm: 5,
+        readyToClaimXlm: 20,
+        salesCount: 2,
+        isEmpty: false,
+      })
+      .mockResolvedValue({
+        ...emptyKpis,
+        pendingXlm: 5,
+        readyToClaimXlm: 0,
+        totalClaimedXlm: 20,
+        salesCount: 2,
+        claimCount: 1,
+        isEmpty: false,
+        recentClaims: [
+          {
+            campaignId: 101,
+            affiliate: "Gaffiliate-wallet",
+            amountXlm: 20,
+            timestampSecs: 1_800_000_000,
+          },
+        ],
+      });
+    render(<AffiliateOverview />);
+
+    expect(await screen.findByText("20.00 XLM")).toBeTruthy();
+    expect(screen.getByText("5.00 XLM")).toBeTruthy();
+
+    act(() => window.dispatchEvent(new CustomEvent("stormsale:claim-payout")));
+    await waitFor(() => expect(mocks.fetchAffiliateKpis).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("Campaign #101")).toBeTruthy();
+    expect(screen.getByText(/1 payout settled/)).toBeTruthy();
+  });
+
+  it("shows 0.00 XLM plus an error (no fake fallback) when live stats fail (#710)", async () => {
+    mocks.fetchAffiliateKpis.mockRejectedValue(new Error("RPC down"));
+    render(<AffiliateOverview />);
+
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByText(/Live affiliate stats could not be loaded: RPC down/)).toBeTruthy();
+    expect(screen.getAllByText("0.00 XLM")).toHaveLength(3);
+    expect(screen.queryByText("45.50 XLM")).toBeNull();
   });
 });

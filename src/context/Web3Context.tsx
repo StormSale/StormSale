@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback } from "react";
+import { createContext, useContext, useState, useCallback, useEffect } from "react";
 import type { ReactNode } from "react";
 import {
   fetchXlmBalance,
@@ -7,11 +7,13 @@ import {
   fundTestnetAccount,
   getTokenAllowanceQuery,
   approveTokenContractCall,
+  isPausedContractQuery,
   type WalletType,
 } from "../lib/stellar";
 import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
 import type { SupportedEscrowAssetCode } from "../config/stellar";
 import { registerUser } from "../utils/api";
+import { pingBackendHealth, type BackendStatus } from "../lib/api";
 import { assertNotSanctioned } from "../lib/sanctions";
 import { purgeOnLogout } from "../lib/storage";
 import {
@@ -25,8 +27,11 @@ import type { OptimisticAction, Web3ContextType } from "../features/auth/web3/ty
 import { useRpcFallbackState } from "../features/auth/web3/useRpcFallbackState";
 import { useMultiSigState } from "../features/auth/web3/useMultiSigState";
 import { useOptimisticTxQueue } from "../features/auth/web3/useOptimisticTxQueue";
+import { useTransactionAnnouncer } from "./TransactionAnnouncementContext";
+import { TransactionStatusDrawer } from "../components/shared/TransactionStatusAnnouncer";
 import { useEvmProvider } from "../features/auth/web3/useEvmProvider";
 import { useSorobanOperations } from "../features/auth/web3/useSorobanOperations";
+import { setWeb3SentryContext } from "../lib/sentry";
 
 export type { OptimisticAction, Web3ContextType };
 
@@ -65,6 +70,39 @@ export function Web3Provider({
   });
   const [tokenAllowance, setTokenAllowance] = useState<number>(0);
   const [connectorType, setConnectorType] = useState<WalletType | null>(null);
+  const [isContractPaused, setIsContractPaused] = useState<boolean>(false);
+
+  const refreshContractPaused = useCallback(async () => {
+    if (connectorType === "demo") return;
+    try {
+      const paused = await isPausedContractQuery();
+      setIsContractPaused(Boolean(paused));
+    } catch {
+      // Keep current paused state if RPC is unreachable
+    }
+  }, [connectorType]);
+
+  useEffect(() => {
+    void refreshContractPaused();
+  }, [refreshContractPaused]);
+
+  const [ledgerBipPath, setLedgerBipPath] = useState<string>("44'/148'/0'");
+  const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<BackendStatus>("unconfigured");
+
+  useEffect(() => {
+    let cancelled = false;
+    pingBackendHealth()
+      .then((status) => {
+        if (!cancelled) setBackendStatus(status);
+      })
+      .catch(() => {
+        if (!cancelled) setBackendStatus("offline");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const [sep10Session, setSep10Session] = useState<Sep10AuthSession | null>(() =>
     getActiveSep10Session(),
@@ -79,10 +117,11 @@ export function Web3Provider({
     setAssetBalances,
     setTokenAllowance,
   });
+  const { announcement, clearAnnouncement } = useTransactionAnnouncer();
 
   const authenticateSep10 = useCallback(
     async (roleOverride?: string): Promise<Sep10AuthResult> => {
-      if (!userAddress) throw new Error("Passkey account not signed in");
+      if (!userAddress) throw new Error("Wallet not connected");
       const targetRole = roleOverride || userRole || "affiliate";
       const isMock = connectorType === "demo";
       const result = await authenticateWithSep10(userAddress, targetRole, isMock);
@@ -128,7 +167,7 @@ export function Web3Provider({
 
   const approveAllowance = useCallback(
     async (tokenAddress: string, spenderAddress: string, amount: number) => {
-      if (!userAddress) throw new Error("Passkey account not signed in");
+      if (!userAddress) throw new Error("Wallet not connected");
       return approveTokenAllowanceCall(
         userAddress,
         tokenAddress,
@@ -171,7 +210,7 @@ export function Web3Provider({
 
   const approveTokenAllowance = useCallback(
     async (amount: number, spender?: string, assetCode: SupportedEscrowAssetCode = "XLM") => {
-      if (!userAddress) throw new Error("Passkey account not signed in");
+      if (!userAddress) throw new Error("Wallet not connected");
       const isCryptographicSigner =
         connectorType === "passkey" || connectorType === "passphrase";
       if (!isCryptographicSigner) {
@@ -187,6 +226,8 @@ export function Web3Provider({
         amount,
         spender,
         connectorType,
+        isContractPaused,
+        refreshContractPaused,
         assetConfig.contractAddress,
         assetConfig.decimals,
       );
@@ -213,10 +254,29 @@ export function Web3Provider({
   ) => {
     try {
       let address = "";
-      if (type === "freighter" || type === "albedo" || type === "xbull" || type === "ledger") {
-        throw new Error(
-          "External wallet connections have been removed. Please sign in with your Passkey.",
-        );
+      if (type === "freighter") {
+        const isInstalled = await checkFreighterInstalled();
+        if (!isInstalled) {
+          throw new Error(
+            "Freighter extension is not installed. If you are on a mobile device, please select Albedo (Web Wallet) or Demo Account.",
+          );
+        }
+        address = await connectFreighterWallet();
+        const currentNet = await getCurrentNetwork();
+        setNetwork(currentNet);
+      } else if (type === "albedo") {
+        address = await connectAlbedoWallet();
+        setNetwork(STELLAR_CONFIG.network);
+      } else if (type === "xbull") {
+        address = await connectXbullWallet();
+        setNetwork(STELLAR_CONFIG.network);
+      } else if (type === "ledger") {
+        const { connectLedgerDevice, DEFAULT_STELLAR_BIP_PATH } =
+          await import("../lib/ledgerBridge");
+        const path = derivationPath || ledgerBipPath || DEFAULT_STELLAR_BIP_PATH;
+        const info = await connectLedgerDevice(path);
+        address = info.address;
+        setNetwork(STELLAR_CONFIG.network);
       } else if (type === "passkey") {
         const {
           authenticateWithPasskey,
@@ -356,6 +416,14 @@ export function Web3Provider({
     return true;
   };
 
+  useEffect(() => {
+    setWeb3SentryContext({
+      stellarNetwork: network,
+      connectorType: connectorType ?? "disconnected",
+      contractId: STELLAR_CONFIG.contractId || "unset",
+    });
+  }, [network, connectorType]);
+
   const sorobanOps = useSorobanOperations({
     userAddress,
     connectorType,
@@ -381,6 +449,8 @@ export function Web3Provider({
         xlmBalance,
         assetBalances,
         connectorType,
+        isContractPaused,
+        refreshContractPaused,
         connectWallet,
         disconnectWallet,
         updateUserRole,
@@ -400,11 +470,19 @@ export function Web3Provider({
         ...evmState,
         switchToStellarNetwork,
         ...rpcState,
+        backendStatus,
         sep10Session,
         authenticateSep10,
       }}
     >
       {children}
+      <TransactionStatusDrawer
+        announcement={announcement}
+        pendingCount={txQueueState.txQueueStatus.pendingCount}
+        isProcessing={txQueueState.txQueueStatus.isProcessing}
+        network={network}
+        onDismiss={clearAnnouncement}
+      />
     </Web3Context.Provider>
   );
 }

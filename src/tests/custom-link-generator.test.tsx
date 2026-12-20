@@ -7,7 +7,7 @@ import { LinkGeneratorModal } from "../components/affiliate/LinkGeneratorModal";
 const mocks = vi.hoisted(() => ({
   useWeb3: vi.fn(),
   showNotification: vi.fn(),
-  checkSlugAvailability: vi.fn(),
+  checkSlugAvailabilityRemote: vi.fn(),
   createCustomShortLink: vi.fn(),
   getShortLinkUrl: vi.fn((slug: string) => `https://stormsale.xyz/c/${slug}`),
   computeWalletFingerprint: vi.fn(),
@@ -19,10 +19,15 @@ vi.mock("../context/NotificationContext", () => ({
   useNotification: () => ({ showNotification: mocks.showNotification }),
 }));
 vi.mock("../lib/customLinks", () => ({
-  checkSlugAvailability: mocks.checkSlugAvailability,
+  checkSlugAvailabilityRemote: mocks.checkSlugAvailabilityRemote,
   createCustomShortLink: mocks.createCustomShortLink,
   getShortLinkUrl: mocks.getShortLinkUrl,
   computeWalletFingerprint: mocks.computeWalletFingerprint,
+  normalizeSlug: (slug: string) => slug.trim().toLowerCase(),
+  validateSlugFormat: (slug: string) =>
+    slug.trim().length >= 3
+      ? { valid: true }
+      : { valid: false, reason: "Slug must be at least 3 characters long." },
 }));
 vi.mock("../lib/stellar", () => ({ isValidStellarAddress: mocks.isValidStellarAddress }));
 
@@ -47,7 +52,8 @@ describe("LinkGeneratorModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.useWeb3.mockReturnValue({ userAddress: wallet });
-    mocks.checkSlugAvailability.mockImplementation((slug: string) => ({
+    mocks.checkSlugAvailabilityRemote.mockImplementation(async (slug: string) => ({
+      slug,
       isAvailable: slug.toLowerCase() !== "taken-slug",
       normalizedSlug: slug.toLowerCase(),
       reason: slug.toLowerCase() === "taken-slug" ? "Slug is already registered." : undefined,
@@ -83,11 +89,13 @@ describe("LinkGeneratorModal", () => {
 
     const slugInput = screen.getByLabelText("Custom Short-Link Slug");
     fireEvent.change(slugInput, { target: { value: "taken-slug" } });
-    expect(screen.getByText("Collision Detected:")).toBeTruthy();
+    // Availability is checked against the live store (debounced, async).
+    expect(await screen.findByText("Collision Detected:")).toBeTruthy();
     expect(screen.getByText("Slug is already registered.")).toBeTruthy();
+    expect(mocks.checkSlugAvailabilityRemote).toHaveBeenCalledWith("taken-slug");
 
     fireEvent.change(slugInput, { target: { value: "spring-sale" } });
-    expect(screen.getByText("Available!")).toBeTruthy();
+    expect(await screen.findByText("Available!")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Target Campaign"), { target: { value: "2" } });
     fireEvent.change(screen.getByPlaceholderText("https://merchant.com/product"), {
       target: { value: "https://merchant.example/product" },
@@ -132,6 +140,7 @@ describe("LinkGeneratorModal", () => {
     fireEvent.change(screen.getByLabelText("Custom Short-Link Slug"), {
       target: { value: "spring-sale" },
     });
+    expect(await screen.findByText("Available!")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Generate Short Link" }));
     await waitFor(() =>
       expect(mocks.showNotification).toHaveBeenCalledWith(
@@ -168,7 +177,7 @@ describe("LinkGeneratorModal", () => {
     ).toBe(true);
   });
 
-  it("rejects an invalid connected wallet and leaves the modal closed", () => {
+  it("rejects an invalid connected wallet and leaves the modal closed", async () => {
     mocks.isValidStellarAddress.mockReturnValue(false);
     const onClose = vi.fn();
     const { rerender } = render(<LinkGeneratorModal isOpen={false} onClose={onClose} />);
@@ -178,10 +187,34 @@ describe("LinkGeneratorModal", () => {
     fireEvent.change(screen.getByLabelText("Custom Short-Link Slug"), {
       target: { value: "spring-sale" },
     });
+    expect(await screen.findByText("Available!")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Generate Short Link" }));
     expect(mocks.showNotification).toHaveBeenCalledWith(
       expect.objectContaining({ title: "Invalid Wallet Address" }),
     );
     expect(mocks.createCustomShortLink).not.toHaveBeenCalled();
+  });
+  it("surfaces the Redis-config guidance when the live availability check fails (#712)", async () => {
+    mocks.checkSlugAvailabilityRemote.mockRejectedValueOnce(
+      new Error(
+        "Redis store is not configured: missing required environment variable(s) " +
+          "UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN. Set UPSTASH_REDIS_REST_URL " +
+          "and UPSTASH_REDIS_REST_TOKEN in the Vercel project environment variables " +
+          "(or .env.local for local development) — then redeploy.",
+      ),
+    );
+    render(<LinkGeneratorModal isOpen onClose={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText("Custom Short-Link Slug"), {
+      target: { value: "spring-sale" },
+    });
+
+    expect(await screen.findByText("Availability check failed:")).toBeTruthy();
+    expect(screen.getByText(/UPSTASH_REDIS_REST_URL/)).toBeTruthy();
+    expect(screen.queryByText("Collision Detected:")).toBeNull();
+    expect(screen.queryByText("Available!")).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: "Generate Short Link" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 });

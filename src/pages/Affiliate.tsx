@@ -28,6 +28,8 @@ import {
   Award,
   GitBranch,
   ShieldCheck,
+  Star,
+  LineChart,
 } from "lucide-react";
 import { NotificationProvider } from "../context/NotificationContext";
 import { ReferralTreeProvider } from "../context/ReferralTreeContext";
@@ -40,8 +42,12 @@ import { TelegramAlertsCard } from "../components/affiliate/TelegramAlertsCard";
 import { AffiliateIssueReports } from "../components/affiliate/AffiliateIssueReports";
 import { ZKProofGenerator } from "../components/affiliate/ZKProofGenerator";
 import { DisputesManager } from "../components/affiliate/DisputesManager";
+import { CampaignWatchlist } from "../components/affiliate/CampaignWatchlist";
+import { PortfolioPerformance } from "../components/affiliate/PortfolioPerformance";
 import { Button } from "../components/ui/button";
 import { EmptyState } from "../components/shared/EmptyState";
+import { useSafeWeb3 } from "../hooks/useWeb3";
+import { useSaleLoggedToasts } from "../hooks/useSaleLoggedToasts";
 
 interface AffiliateProps {
   onBack: () => void;
@@ -67,6 +73,8 @@ const AFFILIATE_TABS = [
   "settings",
   "security",
   "apply-links",
+  "watchlist",
+  "portfolio",
 ] as const;
 type AffiliateTab = (typeof AFFILIATE_TABS)[number];
 
@@ -80,6 +88,9 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
         : "overview",
     (v) => AFFILIATE_TABS.includes(v as AffiliateTab),
   );
+  // #718: celebrate each log_sale credited to this wallet as it settles.
+  const web3 = useSafeWeb3();
+  useSaleLoggedToasts(web3?.userAddress, () => setActiveTab("my-sales"));
 
   const tabs = [
     { id: "overview", label: "Dashboard Overview", icon: LayoutDashboard, core: true },
@@ -100,6 +111,8 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
     { id: "disputes", label: "Disputes & Mediation", icon: Shield },
     { id: "settings", label: "Personalized Settings", icon: Sliders },
     { id: "security", label: "Security & Keys", icon: Shield },
+    { id: "watchlist", label: "My Watchlist", icon: Star },
+    { id: "portfolio", label: "Portfolio Performance", icon: LineChart },
   ];
 
   const renderContent = () => {
@@ -132,6 +145,10 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
         return <AffiliateIssueReports />;
       case "claim-payouts":
         return <ClaimPayouts />;
+      case "watchlist":
+        return <CampaignWatchlist onBrowseCampaigns={() => setActiveTab("telegram-browser")} />;
+      case "portfolio":
+        return <PortfolioPerformance />;
       case "disputes":
         return <DisputesManager />;
       case "settings":
