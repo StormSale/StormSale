@@ -90,6 +90,20 @@ describe("Passkey-Only Auth, Backup Onboarding, Recovery & Security Settings UI 
     expect(isBackupVerified(addr)).toBe(true);
   });
 
+  it("routes to recovery tab when passkey authentication is unsupported", async () => {
+    web3.current.connectWallet.mockRejectedValueOnce(
+      Object.assign(new Error("No passkey available"), { name: "PasskeyUnsupportedError" }),
+    );
+
+    render(<CryptoAuthModal isOpen={true} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Continue with Passkey/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: /Recover with Passphrase/i })).toBeDefined();
+      expect(screen.getByText("No passkey available")).toBeDefined();
+    });
+  });
+
   it("CryptoAuthModal has zero external wallet prompts and supports 12-word paste-all recovery", async () => {
     const phrase = generatePassphrase();
     const expectedKp = await deriveKeypairFromPassphrase(phrase);

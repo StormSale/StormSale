@@ -61,10 +61,26 @@ vi.mock("../context/NotificationContext", () => ({
   }),
 }));
 
+const indexerState = vi.hoisted(() => ({
+  data: undefined as { campaigns: Array<Record<string, unknown>> } | undefined,
+}));
+
+const campaignQuery = vi.hoisted(() => vi.fn());
+
+vi.mock("../hooks/useIndexerQuery", () => ({
+  useIndexerQuery: () => ({
+    data: indexerState.data,
+    loading: false,
+    isFallback: false,
+    latencyMs: 1,
+  }),
+}));
+
 vi.mock("../lib/stellar", () => ({
   formatStellarAddress: (addr: string) => `${addr.slice(0, 4)}...${addr.slice(-4)}`,
   decodeSorobanContractError: (error: unknown) =>
     error instanceof Error ? error.message : String(error),
+  getCampaignContractQuery: campaignQuery,
 }));
 
 const contractTTL = vi.hoisted(() => ({
@@ -125,6 +141,13 @@ describe("MyCampaignsList — Escrow Monitor & Automated Top-Up Suite (#107)", (
     wallet.refreshTokenAllowance.mockReset().mockResolvedValue(10000);
     contractTTL.extendContractInstanceTTL.mockClear();
     autoRefill.depositEscrowRefillContractCall.mockClear();
+    indexerState.data = undefined;
+    campaignQuery.mockReset().mockResolvedValue({
+      remaining_budget: 500000000n,
+      budget: 500000000n,
+      active: true,
+      commissionRatePercent: 15,
+    });
   });
 
   afterEach(() => {
@@ -144,6 +167,35 @@ describe("MyCampaignsList — Escrow Monitor & Automated Top-Up Suite (#107)", (
     expect(screen.getAllByText("Web3 Masterclass").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Crypto Tools Suite").length).toBeGreaterThan(0);
     expect(screen.getAllByText("DeFi Starter Pack").length).toBeGreaterThan(0);
+  });
+
+  it("hydrates advertiser-scoped indexed campaigns with on-chain status", async () => {
+    indexerState.data = {
+      campaigns: [
+        {
+          id: "77",
+          name: "Indexed Hydrated Campaign",
+          advertiser: wallet.userAddress,
+          remainingEscrowBalance: 50,
+          totalSalesCount: 3,
+          totalVolumeXlm: 120,
+        },
+        {
+          id: "not-a-number",
+          name: "Indexed Fallback Campaign",
+          advertiser: wallet.userAddress,
+          remainingEscrowBalance: 20,
+        },
+      ],
+    };
+
+    await act(async () => {
+      render(<MyCampaignsList />);
+    });
+
+    expect(await screen.findByText("Indexed Hydrated Campaign")).toBeTruthy();
+    expect(screen.getByText("Indexed Fallback Campaign")).toBeTruthy();
+    expect(campaignQuery).toHaveBeenCalledWith(77);
   });
 
   it("filters campaigns by search query and status tabs", async () => {
