@@ -330,7 +330,11 @@ export async function executeBatchCommissionClaim(
   if (walletType === "readonly") {
     throw new Error("Readonly wallet cannot sign a batch claim transaction.");
   }
-  if (walletType === "demo" || (typeof window !== "undefined" && window.__MOCK_BATCH__)) {
+  if (
+    walletType === "demo" ||
+    walletType === "mock" ||
+    (typeof window !== "undefined" && window.__MOCK_BATCH__)
+  ) {
     const mockHash = "0x" + randomHex64();
 
     return {

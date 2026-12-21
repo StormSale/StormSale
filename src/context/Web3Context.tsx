@@ -73,6 +73,39 @@ export function Web3Provider({
   });
   const [tokenAllowance, setTokenAllowance] = useState<number>(0);
   const [connectorType, setConnectorType] = useState<WalletType | null>(null);
+  const [isContractPaused, setIsContractPaused] = useState<boolean>(false);
+
+  const refreshContractPaused = useCallback(async () => {
+    if (connectorType === "demo") return;
+    try {
+      const paused = await isPausedContractQuery();
+      setIsContractPaused(Boolean(paused));
+    } catch {
+      // Keep current paused state if RPC is unreachable
+    }
+  }, [connectorType]);
+
+  useEffect(() => {
+    void refreshContractPaused();
+  }, [refreshContractPaused]);
+
+  const [ledgerBipPath, setLedgerBipPath] = useState<string>("44'/148'/0'");
+  const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<BackendStatus>("unconfigured");
+
+  useEffect(() => {
+    let cancelled = false;
+    pingBackendHealth()
+      .then((status) => {
+        if (!cancelled) setBackendStatus(status);
+      })
+      .catch(() => {
+        if (!cancelled) setBackendStatus("offline");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const [sep10Session, setSep10Session] = useState<Sep10AuthSession | null>(() =>
     getActiveSep10Session(),
@@ -93,7 +126,7 @@ export function Web3Provider({
     async (roleOverride?: string): Promise<Sep10AuthResult> => {
       if (!userAddress) throw new Error("Wallet not connected");
       const targetRole = roleOverride || userRole || "affiliate";
-      const isMock = connectorType === "demo";
+      const isMock = connectorType === "demo" || connectorType === "mock";
       const result = await authenticateWithSep10(userAddress, targetRole, isMock);
       if (result.success && result.session) {
         setSep10Session(result.session);
@@ -111,6 +144,7 @@ export function Web3Provider({
       const activeConnector = overrideConnector ?? connectorType;
       if (
         activeConnector === "demo" ||
+        activeConnector === "mock" ||
         address === "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777"
       ) {
         return;
@@ -181,12 +215,7 @@ export function Web3Provider({
   const approveTokenAllowance = useCallback(
     async (amount: number, spender?: string, assetCode: SupportedEscrowAssetCode = "XLM") => {
       if (!userAddress) throw new Error("Wallet not connected");
-      const isCryptographicSigner =
-        connectorType === "passkey" || connectorType === "passphrase";
-      if (!isCryptographicSigner) {
-        if (connectorType !== "demo") {
-          throw new Error(`Allowance approval is not supported for ${connectorType} mode.`);
-        }
+      if (connectorType === "demo" || connectorType === "mock") {
         setTokenAllowance(amount);
         return { success: true, txHash: "sim_allowance", allowance: amount };
       }
@@ -284,20 +313,25 @@ export function Web3Provider({
         const {
           deriveKeypairFromPassphrase,
           generatePassphrase,
+          loadPassphraseFromVault,
           savePassphraseToVault,
+          unlockPassphraseSession,
         } = await import("../lib/passphraseVault");
         const { StrKey } = await import("@stellar/stellar-sdk");
 
-        if (customAddress && StrKey.isValidEd25519PublicKey(customAddress)) {
+        if (
+          customAddressOrPassphrase &&
+          StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)
+        ) {
           // Passphrase recovery or explicit restored G... address
-          address = customAddress;
+          address = customAddressOrPassphrase;
         } else {
           const vault = await loadEncryptedPasskeyVault();
           if (vault.length === 0) {
             const passphrase = generatePassphrase();
             const keypair = await deriveKeypairFromPassphrase(passphrase);
             address = keypair.publicKey();
-            const userName = customAddress || "StormSale User";
+            const userName = customAddressOrPassphrase || "StormSale User";
             await bindPasskeyToAddress(address, userName, "Primary Device Passkey");
             await savePassphraseToVault(passphrase, address, false);
           } else {
@@ -305,20 +339,37 @@ export function Web3Provider({
             address = authResult.record.stellarAddress;
           }
         }
+        // Unlock the passphrase signing session when a matching vault entry
+        // exists so passkey-bound accounts can actually sign.
+        try {
+          const entry = await loadPassphraseFromVault(address);
+          if (entry) await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
+        } catch {
+          // Non-blocking: passkey encrypted-seed signing may still work.
+        }
         setNetwork(STELLAR_CONFIG.network);
       } else if (type === "passphrase") {
-        const { unlockPassphraseSession, loadPassphraseVaultRecord } =
+        const { loadPassphraseFromVault, unlockPassphraseSession, loadPassphraseVaultRecord } =
           await import("../lib/passphraseVault");
         if (customAddressOrPassphrase && customAddressOrPassphrase.trim().length > 0) {
           const unlocked = await unlockPassphraseSession(customAddressOrPassphrase);
           address = unlocked.stellarAddress;
         } else {
           const existing = loadPassphraseVaultRecord();
-          if (!existing) {
+          const entry = existing ? await loadPassphraseFromVault(existing.stellarAddress) : null;
+          if (!existing || !entry) {
             throw new Error("Please enter your 12-word recovery passphrase to unlock.");
           }
-          address = existing.stellarAddress;
+          const unlocked = await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
+          address = unlocked.stellarAddress;
         }
+        setNetwork(STELLAR_CONFIG.network);
+      } else if (type === "readonly") {
+        const { StrKey } = await import("@stellar/stellar-sdk");
+        if (!customAddressOrPassphrase || !StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)) {
+          throw new Error("A valid Stellar G... address is required for read-only mode.");
+        }
+        address = customAddressOrPassphrase;
         setNetwork(STELLAR_CONFIG.network);
       } else if (type === "demo" || type === "mock") {
         const { StrKey } = await import("@stellar/stellar-sdk");
@@ -342,7 +393,7 @@ export function Web3Provider({
 
       await multiSigState.refreshMultiSigInfo(address);
 
-      if (type !== "demo") {
+      if (type !== "demo" && type !== "mock") {
         const balance = await refreshBalance(address, type);
         if (
           (type === "passkey" || type === "passphrase") &&
@@ -528,6 +579,13 @@ export function Web3Provider({
         connectorType,
         connectWallet,
         disconnectWallet,
+        isWalletModalOpen,
+        openWalletModal: () => setIsWalletModalOpen(true),
+        closeWalletModal: () => setIsWalletModalOpen(false),
+        isContractPaused,
+        refreshContractPaused,
+        ledgerBipPath,
+        setLedgerBipPath,
         updateUserRole,
         requestFriendbotFunding,
         refreshBalances,

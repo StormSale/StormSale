@@ -186,29 +186,8 @@ export async function extendContractInstanceTTL({
   signTransaction,
   pollIntervalMs = 1500,
 }: ExtendTTLParams): Promise<ExtendTTLResult> {
-  // If mock wallet or sandbox, simulate state update directly
-  if (walletType === "demo" || !callerAddress) {
-    const currentCached = mockTTLStore.get(contractId) || {
-      latestLedger: 1_250_000,
-      liveUntilLedgerSeq: 1_250_000 + 8_500,
-    };
-    const newLiveUntil = currentCached.latestLedger + extendToLedgers;
-    mockTTLStore.set(contractId, {
-      latestLedger: currentCached.latestLedger,
-      liveUntilLedgerSeq: newLiveUntil,
-    });
-
-    const mockHash =
-      "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-
-    return {
-      success: true,
-      txHash: mockHash,
-      newLiveUntil,
-      extendedByLedgers: extendToLedgers,
-      newRemainingLedgers: extendToLedgers,
-      message: `State rent successfully extended by ${extendToLedgers.toLocaleString()} ledgers (~${formatLedgerDuration(extendToLedgers)}).`,
-    };
+  if (!callerAddress) {
+    throw new Error("Connect your wallet before extending contract TTL.");
   }
   // Upstream renamed the simulated wallet to "demo"; legacy "mock"/"readonly"
   // values arriving via casts are rejected too, never simulated as success.

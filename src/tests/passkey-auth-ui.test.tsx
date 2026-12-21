@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Keypair } from "@stellar/stellar-sdk";
 
@@ -33,10 +33,18 @@ import { bindPasskeyToAddress } from "../lib/passkeySigner";
 
 describe("Passkey-Only Auth, Backup Onboarding, Recovery & Security Settings UI (#770, #771, #774, #775)", () => {
   beforeEach(() => {
+    // Explicit sandbox: mock biometric/passkey instead of weakening the
+    // hardened WebAuthn gate in authenticateWithPasskey.
+    (window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__ = true;
     vi.clearAllMocks();
     localStorage.clear();
     web3.current.userAddress = null;
     web3.current.connectorType = "passkey";
+  });
+
+  afterEach(() => {
+    delete (window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__;
+    vi.useRealTimers();
   });
 
   it("renders 12-word passphrase grid with blur-to-reveal, copy notice, and 3-word verification", async () => {
