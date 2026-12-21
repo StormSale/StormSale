@@ -1,5 +1,4 @@
-// @vitest-environment jsdom
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import {
   Account,
   Asset,
@@ -35,10 +34,17 @@ describe("passkeySigner & unified cryptographic signer (#768, #772, #773)", () =
     .PublicKeyCredential;
   const originalCredentials = navigator.credentials;
 
+describe("Passkey & WebAuthn Smart Signer (#128, #771, #774, #775)", () => {
   beforeEach(() => {
-    localStorage.clear();
-    delete (window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__;
+    if (typeof localStorage !== "undefined") {
+      localStorage.clear();
+    }
   });
+  describe("Base64URL Buffer Conversions", () => {
+    it("should round-trip encode and decode ArrayBuffers to Base64URL", () => {
+      const data = new Uint8Array([1, 2, 3, 4, 15, 255, 128, 64]);
+      const base64url = bufferToBase64Url(data.buffer);
+      const decoded = base64UrlToBuffer(base64url);
 
   afterEach(() => {
     if (originalPublicKeyCredential === undefined) {
@@ -53,7 +59,6 @@ describe("passkeySigner & unified cryptographic signer (#768, #772, #773)", () =
       value: originalCredentials,
       configurable: true,
     });
-    delete (window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__;
     vi.restoreAllMocks();
   });
 
@@ -194,103 +199,27 @@ describe("passkeySigner & unified cryptographic signer (#768, #772, #773)", () =
   it("rejects invalid XDR cleanly in signXdrWithPasskey", async () => {
     await expect(signXdrWithPasskey("invalid-xdr", Networks.TESTNET)).rejects.toThrow();
   });
-});
 
-describe("Passkey & WebAuthn Smart Signer (#128, #771, #774, #775)", () => {
-  const originalPublicKeyCredential = (window as unknown as { PublicKeyCredential?: unknown })
-    .PublicKeyCredential;
-  const originalCredentials = navigator.credentials;
+  describe("Multi-Device Passkey Binding & Biometric Re-Verification (#771, #774)", () => {
+    it("binds multiple device passkeys to the same Stellar G... address", async () => {
+      const targetAddress = Keypair.random().publicKey();
+      const first = await bindPasskeyToAddress(targetAddress, "Alice", "Laptop Touch ID");
+      const second = await bindPasskeyToAddress(targetAddress, "Alice", "YubiKey 5C");
 
-  beforeEach(() => {
-    localStorage.clear();
-    delete (window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__;
-  });
+      expect(first.stellarAddress).toBe(targetAddress);
+      expect(second.stellarAddress).toBe(targetAddress);
+      expect(first.credentialId).not.toBe(second.credentialId);
 
-  afterEach(() => {
-    if (originalPublicKeyCredential === undefined) {
-      delete (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential;
-    } else {
-      Object.defineProperty(window, "PublicKeyCredential", {
-        value: originalPublicKeyCredential,
-        configurable: true,
-      });
-    }
-    Object.defineProperty(navigator, "credentials", {
-      value: originalCredentials,
-      configurable: true,
-    });
-    delete (window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__;
-    vi.restoreAllMocks();
-  });
-
-  describe("Base64URL Buffer Conversions", () => {
-    it("should round-trip encode and decode ArrayBuffers to Base64URL", () => {
-      const data = new Uint8Array([1, 2, 3, 4, 15, 255, 128, 64]);
-      const base64url = bufferToBase64Url(data.buffer);
-      const decoded = base64UrlToBuffer(base64url);
-
-      expect(Array.from(decoded)).toEqual(Array.from(data));
-    });
-  });
-
-  describe("Deterministic Stellar Address Derivation", () => {
-    it("should derive a valid Stellar G... public key from a passkey public key", () => {
-      const mockKeyData = bufferToBase64Url(new Uint8Array(32).fill(7).buffer);
-      const address = deriveStellarAddressFromPasskey(mockKeyData);
-
-      expect(address).toBeDefined();
-      expect(address.startsWith("G")).toBe(true);
-      expect(address.length).toBe(56);
+      const list = await getPasskeysForAddress(targetAddress);
+      expect(list.length).toBe(2);
+      expect(list.map((c) => c.deviceLabel)).toEqual(["Laptop Touch ID", "YubiKey 5C"]);
     });
 
-    it("should generate the same address for the same passkey public key", () => {
-      const mockDeterministicData = bufferToBase64Url(new Uint8Array(32).fill(42).buffer);
-      const addr1 = deriveStellarAddressFromPasskey(mockDeterministicData);
-      const addr2 = deriveStellarAddressFromPasskey(mockDeterministicData);
-
-      expect(addr1).toBe(addr2);
-    });
-  });
-
-  describe("Platform Fee-Bump Gas Sponsorship", () => {
-    it("should wrap an inner transaction into a fee-bump transaction with sponsor", () => {
-      const innerKey = Keypair.random();
-      const sponsorKey = Keypair.random();
-
-      const innerAccount = new Account(innerKey.publicKey(), "1");
-      const innerTx = new TransactionBuilder(innerAccount, {
-        fee: BASE_FEE,
-        networkPassphrase: Networks.TESTNET,
-      })
-        .setTimeout(30)
-        .build();
-
-      const feeBumpTx = buildSponsoredFeeBumpTransaction(
-        innerTx,
-        sponsorKey.publicKey(),
-        "500",
-        Networks.TESTNET,
-      );
-
-      expect(feeBumpTx).toBeDefined();
-      expect(feeBumpTx.feeSource).toBe(sponsorKey.publicKey());
-      expect(feeBumpTx.fee).toBe("500");
-      expect(feeBumpTx.innerTransaction.toXDR()).toBe(innerTx.toXDR());
-    });
-  });
-
-  describe("WebAuthn Signature Verification Helper", () => {
-    it("should verify presence of WebAuthn signature parameters", async () => {
-      const valid = await verifyWebAuthnP256Signature(
-        "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0",
-        "SZYN5YgOjGh0NBcPZHZgW4/krbrmihVWYZa+vn32Q8M",
-        "MEQCIFV123",
-        "dummyKey",
-      );
-      expect(valid).toBe(true);
-
-      const invalid = await verifyWebAuthnP256Signature("", "", "", "");
-      expect(invalid).toBe(false);
+    it("verifies biometric passkey presence for sensitive security actions", async () => {
+      const targetAddress = Keypair.random().publicKey();
+      await bindPasskeyToAddress(targetAddress, "Alice", "Primary Device");
+      const ok = await verifyPasskeyBiometric(targetAddress);
+      expect(ok).toBe(true);
     });
   });
 

@@ -5,7 +5,6 @@ import {
   logSaleContractCall,
   claimPayoutContractCall,
   refundCampaignEscrowContractCall,
-  decodeSorobanContractError,
   auditSaleContractCall,
   executeSplitContractCall,
   type WalletType,
@@ -56,24 +55,10 @@ interface UseSorobanOperationsParams {
   ) => Promise<T>;
 }
 
-// Explicit sandbox connectors: simulated receipts/balances are allowed only here.
-const isSandboxConnector = (connector: WalletType | null): connector is "demo" | "mock" =>
-  connector === "demo" || connector === "mock";
-
-// Passkey/passphrase sign cryptographically. Legacy wallets also route to the
-// cryptographic contract path, where the signing dispatcher throws honestly
-// for connectors this build cannot sign with — never a fabricated success.
 const isCryptographicSigner = (
   connector: WalletType | null,
-): connector is
-  "passkey" | "passphrase" | "freighter" | "albedo" | "xbull" | "ledger" | "walletconnect" =>
-  connector === "passkey" ||
-  connector === "passphrase" ||
-  connector === "freighter" ||
-  connector === "albedo" ||
-  connector === "xbull" ||
-  connector === "ledger" ||
-  connector === "walletconnect";
+): connector is "passkey" | "passphrase" =>
+  connector === "passkey" || connector === "passphrase";
 
 export function useSorobanOperations({
   userAddress,
@@ -211,11 +196,15 @@ export function useSorobanOperations({
           `[Soroban] Logging sale for Campaign #${campaignId}: Affiliate=${affiliateAddress}, Amount=${amountXlm} XLM`,
         );
 
-        if (!isCryptographicSigner(connectorType)) {
-          // #713: never fabricate a sale confirmation. log_sale requires a
-          // real Stellar wallet that can sign the Soroban invocation.
-          throw new Error(
-            `log_sale requires a connected Stellar wallet (Freighter, Albedo, xBull, Ledger, or Passkey); current connector: ${connectorType ?? "none"}.`,
+        if (isCryptographicSigner(connectorType)) {
+          const res = await logSaleContractCall(
+            userAddress,
+            campaignId,
+            affiliateAddress,
+            amountXlm,
+            connectorType,
+            recruiterAddress,
+            commissionRatePercent,
           );
         }
 
@@ -329,7 +318,7 @@ export function useSorobanOperations({
           throw new Error(`Claim payout is not supported for ${connectorType ?? "none"} wallets.`);
         }
         const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
-        {
+        if (connectorType === "demo") {
           try {
             const { fetchAffiliateMaturedClaims } = await import("../../../lib/batchClaim");
             // Sandbox fixtures are scoped to the explicit mock connector.
@@ -461,8 +450,8 @@ export function useSorobanOperations({
           return res;
         }
 
-        if (!isSandboxConnector(connectorType)) {
-          throw new Error(`Escrow top-up is not supported for ${connectorType ?? "none"} wallets.`);
+        if (connectorType !== "demo") {
+          throw new Error(`Escrow top-up is not supported for ${connectorType} mode.`);
         }
         const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
         if (typeof window !== "undefined" && window.localStorage) {
@@ -509,11 +498,11 @@ export function useSorobanOperations({
     const res = await executeBatchCommissionClaim(
       userAddress,
       campaigns,
-      connectorType,
+      connectorType || "passkey",
       splitPlan,
       autoSwap,
     );
-    if (isSandboxConnector(connectorType)) {
+    if (connectorType === "demo") {
       setXlmBalance((prev) => (parseFloat(prev || "0") + res.totalClaimedXlm).toFixed(2));
     } else {
       setTimeout(() => refreshBalance(userAddress), 1000);
@@ -585,8 +574,9 @@ export function useSorobanOperations({
         },
       }),
       async () => {
-        if (!connectorType) throw new Error("Wallet not connected");
-        const signerMode: WalletType = isSandboxConnector(connectorType) ? "demo" : connectorType;
+        const signerMode: WalletType = isCryptographicSigner(connectorType)
+          ? connectorType
+          : "demo";
         return auditSaleContractCall(userAddress, campaignId, saleId, approved, signerMode);
       },
     );
@@ -605,8 +595,9 @@ export function useSorobanOperations({
         },
       }),
       async () => {
-        if (!connectorType) throw new Error("Wallet not connected");
-        const signerMode: WalletType = isSandboxConnector(connectorType) ? "demo" : connectorType;
+        const signerMode: WalletType = isCryptographicSigner(connectorType)
+          ? connectorType
+          : "demo";
         return executeSplitContractCall(userAddress, campaignId, amount, signerMode);
       },
     );

@@ -1,6 +1,4 @@
-import { Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
-import { Buffer } from "buffer";
-import { STELLAR_CONFIG } from "../config/stellar";
+import { Keypair } from "@stellar/stellar-sdk";
 
 export const PASSPHRASE_WORD_COUNT = 12;
 
@@ -67,8 +65,8 @@ export interface PassphraseValidationResult {
 /**
  * Overwrites a mutable byte buffer with zeros to minimize secret lifetime in memory.
  */
-export function zeroizeBytes(buffer: Uint8Array | null | undefined): void {
-  if (buffer && buffer.byteLength > 0) buffer.fill(0);
+export function zeroizeBytes(buffer: Uint8Array): void {
+  buffer.fill(0);
 }
 
 /**
@@ -129,40 +127,21 @@ export function validatePassphrase(passphrase: string): PassphraseValidationResu
  * Deterministically derives a Stellar Ed25519 Keypair from a valid 12-word passphrase.
  */
 export async function deriveKeypairFromPassphrase(passphrase: string): Promise<Keypair> {
-  const seed = await deriveEd25519SeedFromPassphrase(passphrase);
-  try {
-    return Keypair.fromRawEd25519Seed(Buffer.from(seed));
-  } finally {
-    zeroizeBytes(seed);
-  }
-}
-
-/**
- * Derives the raw 32-byte Ed25519 seed for a passphrase. This is the single
- * derivation shared by passphrase recovery, passkey registration, and
- * passphrase signing, so all three resolve to the same Stellar account.
- * Caller MUST zeroize the returned buffer after use.
- */
-export async function deriveEd25519SeedFromPassphrase(
-  passphrase: string,
-): Promise<Uint8Array> {
   const validation = validatePassphrase(passphrase);
   if (!validation.valid) {
     throw new Error(validation.error || "Invalid 12-word recovery passphrase.");
   }
+
   const normalized = validation.words.join(" ");
   const encoded = new TextEncoder().encode(`stormsale:passphrase:v1:${normalized}`);
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", encoded);
+  const seed = new Uint8Array(digest);
   try {
-    const digest = await globalThis.crypto.subtle.digest("SHA-256", encoded);
-    return new Uint8Array(digest);
+    return Keypair.fromRawEd25519Seed(Buffer.from(seed));
   } finally {
     zeroizeBytes(encoded);
+    zeroizeBytes(seed);
   }
-}
-
-/** Generates a fresh 12-word recovery passphrase (see generatePassphrase). */
-export async function generateRecoveryPassphrase(): Promise<string> {
-  return generatePassphrase();
 }
 
 /**
@@ -271,14 +250,6 @@ export async function savePassphraseToVault(
     );
   }
 
-  // Keep the v2 encrypted-seed record in sync so passphrase unlock/signing
-  // and loadPassphraseVaultRecord() see accounts created via this entry point.
-  try {
-    await saveEncryptedPassphraseVault(entry.passphrase, undefined, backupVerified);
-  } catch {
-    // Non-blocking: the v1 entry above is still usable for recovery.
-  }
-
   return entry;
 }
 
@@ -328,11 +299,9 @@ export async function markBackupVerified(stellarAddress: string): Promise<void> 
  * Clears the encrypted passphrase vault and verification flags from storage.
  */
 export function clearPassphraseVault(stellarAddress?: string | null): void {
-  clearActivePassphraseSession();
   if (typeof window === "undefined") return;
   try {
     localStorage.removeItem(PASSPHRASE_VAULT_KEY);
-    localStorage.removeItem(PASSPHRASE_VAULT_STORAGE_KEY);
     if (stellarAddress) {
       localStorage.removeItem(`${BACKUP_VERIFIED_PREFIX}${stellarAddress}`);
     }
@@ -341,248 +310,3 @@ export function clearPassphraseVault(stellarAddress?: string | null): void {
   }
 }
 
-
-// ---------------------------------------------------------------------------
-// AES-256-GCM encrypted-seed vault + in-memory passphrase signing session.
-// Union of the hardened signer vault (per-entry random salt/IV, PBKDF2-SHA256)
-// with the backup/recovery entry vault above; both share one derivation.
-// ---------------------------------------------------------------------------
-
-export const VAULT_SALT_BYTES = 16;
-export const VAULT_IV_BYTES = 12;
-export const PBKDF2_ITERATIONS = 210_000;
-export const PASSPHRASE_VAULT_STORAGE_KEY = "stormsale_passphrase_vault_v2";
-
-export interface EncryptedVaultEnvelope {
-  version: 2;
-  kdf: "PBKDF2-SHA256" | "WEBAUTHN-PRF";
-  iterations: number;
-  salt: string; // Base64 (16 random bytes)
-  iv: string; // Base64 (12 random bytes)
-  ciphertext: string; // Base64
-  prfCredentialId?: string;
-}
-
-export interface PassphraseVaultRecord {
-  stellarAddress: string;
-  encryptedSeed: EncryptedVaultEnvelope;
-  createdAt: number;
-  backupVerified: boolean;
-}
-
-interface ActivePassphraseSession {
-  stellarAddress: string;
-  envelope: EncryptedVaultEnvelope;
-  ephemeralKeyBytes: Uint8Array;
-}
-
-let activePassphraseSession: ActivePassphraseSession | null = null;
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary);
-}
-
-function base64ToBytes(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-async function deriveAesGcmWrappingKey(
-  secretMaterial: string | Uint8Array,
-  salt: Uint8Array,
-  iterations: number,
-): Promise<CryptoKey> {
-  const rawMaterial =
-    typeof secretMaterial === "string" ? new TextEncoder().encode(secretMaterial) : secretMaterial;
-  const keyMaterial = await globalThis.crypto.subtle.importKey(
-    "raw",
-    rawMaterial.slice().buffer,
-    "PBKDF2",
-    false,
-    ["deriveKey"],
-  );
-  if (typeof secretMaterial === "string") zeroizeBytes(rawMaterial);
-  return globalThis.crypto.subtle.deriveKey(
-    { name: "PBKDF2", salt: salt.slice().buffer, iterations, hash: "SHA-256" },
-    keyMaterial,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"],
-  );
-}
-
-/** Encrypts plaintext with AES-256-GCM using a fresh random salt and IV. */
-export async function encryptVaultData(
-  plaintext: Uint8Array,
-  secretMaterial: string | Uint8Array,
-  options?: {
-    kdf?: "PBKDF2-SHA256" | "WEBAUTHN-PRF";
-    iterations?: number;
-    prfCredentialId?: string;
-  },
-): Promise<EncryptedVaultEnvelope> {
-  const salt = globalThis.crypto.getRandomValues(new Uint8Array(VAULT_SALT_BYTES));
-  const iv = globalThis.crypto.getRandomValues(new Uint8Array(VAULT_IV_BYTES));
-  const iterations = options?.iterations ?? PBKDF2_ITERATIONS;
-  const wrappingKey = await deriveAesGcmWrappingKey(secretMaterial, salt, iterations);
-  const ciphertext = await globalThis.crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: iv.slice().buffer },
-    wrappingKey,
-    plaintext.slice().buffer,
-  );
-  return {
-    version: 2,
-    kdf: options?.kdf ?? "PBKDF2-SHA256",
-    iterations,
-    salt: bytesToBase64(salt),
-    iv: bytesToBase64(iv),
-    ciphertext: bytesToBase64(new Uint8Array(ciphertext)),
-    ...(options?.prfCredentialId ? { prfCredentialId: options.prfCredentialId } : {}),
-  };
-}
-
-/** Decrypts an AES-256-GCM envelope using its stored per-entry salt and IV. */
-export async function decryptVaultData(
-  envelope: EncryptedVaultEnvelope,
-  secretMaterial: string | Uint8Array,
-): Promise<Uint8Array> {
-  const salt = base64ToBytes(envelope.salt);
-  const iv = base64ToBytes(envelope.iv);
-  const ciphertext = base64ToBytes(envelope.ciphertext);
-  const wrappingKey = await deriveAesGcmWrappingKey(secretMaterial, salt, envelope.iterations);
-  const plaintext = await globalThis.crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: iv.slice().buffer },
-    wrappingKey,
-    ciphertext.slice().buffer,
-  );
-  return new Uint8Array(plaintext);
-}
-
-/**
- * Encrypts the passphrase-derived seed (wrapped by the passphrase itself
- * unless a wrapping secret is supplied) and persists the v2 vault record.
- */
-export async function saveEncryptedPassphraseVault(
-  passphrase: string,
-  wrappingSecret?: string | Uint8Array,
-  backupVerified: boolean = false,
-): Promise<PassphraseVaultRecord> {
-  const seed = await deriveEd25519SeedFromPassphrase(passphrase);
-  try {
-    const stellarAddress = Keypair.fromRawEd25519Seed(Buffer.from(seed)).publicKey();
-    const secret = wrappingSecret ?? normalizePassphrase(passphrase);
-    const encryptedSeed = await encryptVaultData(seed, secret);
-    const record: PassphraseVaultRecord = {
-      stellarAddress,
-      encryptedSeed,
-      createdAt: Date.now(),
-      backupVerified,
-    };
-    if (typeof window !== "undefined" && window.localStorage) {
-      window.localStorage.setItem(PASSPHRASE_VAULT_STORAGE_KEY, JSON.stringify(record));
-    }
-    return record;
-  } finally {
-    zeroizeBytes(seed);
-  }
-}
-
-export function loadPassphraseVaultRecord(): PassphraseVaultRecord | null {
-  if (typeof window === "undefined" || !window.localStorage) return null;
-  const raw = window.localStorage.getItem(PASSPHRASE_VAULT_STORAGE_KEY);
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as PassphraseVaultRecord;
-    if (
-      parsed &&
-      typeof parsed.stellarAddress === "string" &&
-      parsed.encryptedSeed?.version === 2
-    ) {
-      return parsed;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-export function clearActivePassphraseSession(): void {
-  if (activePassphraseSession) {
-    zeroizeBytes(activePassphraseSession.ephemeralKeyBytes);
-    activePassphraseSession = null;
-  }
-}
-
-/**
- * Unlocks an in-memory passphrase signing session (seed held only as an
- * AES-GCM envelope under an ephemeral key) and persists the vault records.
- */
-export async function unlockPassphraseSession(
-  passphrase: string,
-  backupVerified: boolean = true,
-): Promise<{ stellarAddress: string; record: PassphraseVaultRecord }> {
-  const seed = await deriveEd25519SeedFromPassphrase(passphrase);
-  try {
-    const stellarAddress = Keypair.fromRawEd25519Seed(Buffer.from(seed)).publicKey();
-    const ephemeralKeyBytes = globalThis.crypto.getRandomValues(new Uint8Array(32));
-    const envelope = await encryptVaultData(seed, ephemeralKeyBytes, { iterations: 100_000 });
-    clearActivePassphraseSession();
-    activePassphraseSession = { stellarAddress, envelope, ephemeralKeyBytes };
-    // Persists both the recovery entry and the v2 encrypted-seed record.
-    await savePassphraseToVault(passphrase, stellarAddress, backupVerified);
-    const record = loadPassphraseVaultRecord() ?? {
-      stellarAddress,
-      encryptedSeed: envelope,
-      createdAt: Date.now(),
-      backupVerified,
-    };
-    return { stellarAddress, record };
-  } finally {
-    zeroizeBytes(seed);
-  }
-}
-
-/**
- * Signs a prepared XDR with the active passphrase session, an explicitly
- * supplied recovery passphrase, or the stored vault entry (address-checked).
- * Throws when no passphrase material is available; never fabricates a signature.
- */
-export async function signXdrWithPassphrase(
-  preparedXdr: string,
-  networkPassphrase: string = STELLAR_CONFIG.networkPassphrase,
-  passphraseOverride?: string,
-): Promise<string> {
-  let seed: Uint8Array | null = null;
-  try {
-    if (passphraseOverride) {
-      seed = await deriveEd25519SeedFromPassphrase(passphraseOverride);
-    } else if (activePassphraseSession) {
-      seed = await decryptVaultData(
-        activePassphraseSession.envelope,
-        activePassphraseSession.ephemeralKeyBytes,
-      );
-    } else {
-      const entry = await loadPassphraseFromVault();
-      if (!entry) {
-        throw new Error(
-          "Passphrase session is locked. Please unlock with your 12-word recovery passphrase.",
-        );
-      }
-      seed = await deriveEd25519SeedFromPassphrase(entry.passphrase);
-      const address = Keypair.fromRawEd25519Seed(Buffer.from(seed)).publicKey();
-      if (address !== entry.stellarAddress) {
-        throw new Error("Passphrase vault entry does not match its Stellar address.");
-      }
-    }
-    const keypair = Keypair.fromRawEd25519Seed(Buffer.from(seed));
-    const tx = TransactionBuilder.fromXDR(preparedXdr, networkPassphrase);
-    tx.sign(keypair);
-    return tx.toXDR();
-  } finally {
-    zeroizeBytes(seed);
-  }
-}

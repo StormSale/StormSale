@@ -65,7 +65,7 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
       onClose();
     } catch (err) {
       if (err instanceof Error && err.name === "PasskeyUnsupportedError") {
-        setActiveTab("recover");
+        setShowPassphraseUnlock(true);
         setError(err.message);
       } else {
         setError(
@@ -74,6 +74,22 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
             : "Passkey authentication was cancelled. You can unlock with your Recovery Passphrase or try the Instant Demo Account below.",
         );
       }
+    } finally {
+      setIsConnecting(false);
+    }
+  };
+
+  const handlePassphraseAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setIsConnecting(true);
+    try {
+      await connectWallet("passphrase", passphraseInput.trim());
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not unlock with that recovery passphrase.",
+      );
     } finally {
       setIsConnecting(false);
     }
