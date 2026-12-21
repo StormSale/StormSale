@@ -8,6 +8,7 @@ import {
   getTokenAllowanceQuery,
   approveTokenContractCall,
   isPausedContractQuery,
+  getRoleContractQuery,
   type WalletType,
 } from "../lib/stellar";
 import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
@@ -62,6 +63,7 @@ function hasPositiveXlmBalance(balance?: string | null): boolean {
 
 const FRIENDBOT_POLL_MAX_ATTEMPTS = 6;
 const FRIENDBOT_POLL_INTERVAL_MS = 1500;
+const LOADING_BALANCE_PLACEHOLDER = "—";
 
 export function Web3Provider({
   children,
@@ -103,8 +105,11 @@ export function Web3Provider({
   const [isContractPaused, setIsContractPaused] = useState<boolean>(false);
   const [isFundingTestnet, setIsFundingTestnet] = useState<boolean>(false);
   const [fundingError, setFundingError] = useState<string | null>(null);
+  const [isAccountDataLoading, setIsAccountDataLoading] = useState<boolean>(false);
+  const [accountDataError, setAccountDataError] = useState<string | null>(null);
   const [sep10AuthRequired, setSep10AuthRequired] = useState<boolean>(false);
   const activeFundingRunRef = useRef<number>(0);
+  const activeAccountRequestIdRef = useRef<number>(0);
 
   const refreshContractPaused = useCallback(async () => {
     if (connectorType === "demo") return;
@@ -203,7 +208,7 @@ export function Web3Provider({
   }, [sep10Session, userAddress, connectorType, authenticateSep10]);
 
   const refreshBalance = useCallback(
-    async (address: string, overrideConnector?: WalletType) => {
+    async (address: string, overrideConnector?: WalletType, requestId?: number) => {
       const activeConnector = overrideConnector ?? connectorType;
       if (
         activeConnector === "demo" ||
@@ -212,14 +217,26 @@ export function Web3Provider({
       ) {
         return;
       }
+      const reqId = requestId ?? activeAccountRequestIdRef.current;
       try {
-        const bal = await fetchXlmBalance(address);
+        const [bal, multi] = await Promise.all([
+          fetchXlmBalance(address),
+          fetchAssetBalances(address),
+        ]);
+        if (reqId !== activeAccountRequestIdRef.current) {
+          return undefined;
+        }
         setXlmBalance(bal);
-        const multi = await fetchAssetBalances(address);
         setAssetBalances(multi);
+        setAccountDataError(null);
         return bal;
       } catch (err) {
-        console.warn("Could not fetch balance:", err);
+        if (reqId !== activeAccountRequestIdRef.current) {
+          return undefined;
+        }
+        setAccountDataError(
+          err instanceof Error ? err.message : "Failed to fetch Horizon balances.",
+        );
         return undefined;
       }
     },
@@ -306,9 +323,11 @@ export function Web3Provider({
     [userAddress, connectorType, isContractPaused, refreshContractPaused],
   );
 
-  const syncUserWithBackend = useCallback(async (address: string) => {
+  const syncUserWithBackend = useCallback(async (address: string, requestId?: number) => {
+    const reqId = requestId ?? activeAccountRequestIdRef.current;
     try {
       const savedUser = await registerUser(address);
+      if (reqId !== activeAccountRequestIdRef.current) return;
       if (savedUser && savedUser.role) {
         setUserRole(savedUser.role);
         const existing = loadPersistedWalletSession();
@@ -561,10 +580,14 @@ export function Web3Provider({
 
       await assertNotSanctioned(address, `wallet-connect:${type}`);
 
+      const requestId = ++activeAccountRequestIdRef.current;
+      activeFundingRunRef.current += 1;
+
       setUserAddress(address);
       setIsConnected(true);
       setConnectorType(type);
       setFundingError(null);
+      setAccountDataError(null);
       setSep10AuthRequired(false);
 
       savePersistedWalletSession({
@@ -576,9 +599,11 @@ export function Web3Provider({
       });
 
       await multiSigState.refreshMultiSigInfo(address);
+      if (requestId !== activeAccountRequestIdRef.current) return;
 
       if (type !== "demo" && type !== "mock") {
-        const balance = await refreshBalance(address, type);
+        const balance = await refreshBalance(address, type, requestId);
+        if (requestId !== activeAccountRequestIdRef.current) return;
         if (
           (type === "passkey" || type === "passphrase") &&
           STELLAR_CONFIG.network === "TESTNET" &&
@@ -587,15 +612,137 @@ export function Web3Provider({
           void runFriendbotFunding(address, type);
         }
       }
+      if (requestId !== activeAccountRequestIdRef.current) return;
       await refreshTokenAllowance(undefined, "XLM", address);
-      await syncUserWithBackend(address);
+      if (requestId !== activeAccountRequestIdRef.current) return;
+      await syncUserWithBackend(address, requestId);
     } catch (error) {
       console.error("Wallet connection failed:", error);
       throw error;
     }
   };
 
+  const switchPasskeyAccount = useCallback(
+    async (stellarAddress: string) => {
+      const { StrKey } = await import("@stellar/stellar-sdk");
+      if (!StrKey.isValidEd25519PublicKey(stellarAddress)) {
+        throw new Error("A valid Stellar G... address is required to switch Passkey accounts.");
+      }
+
+      const requestId = ++activeAccountRequestIdRef.current;
+      activeFundingRunRef.current += 1;
+
+      await assertNotSanctioned(stellarAddress, "wallet-switch:passkey");
+      if (requestId !== activeAccountRequestIdRef.current) return;
+
+      // Immediately clear previous account state to a loading state so stale balances/roles
+      // are never displayed under the newly selected address.
+      setUserAddress(stellarAddress);
+      setIsConnected(true);
+      setConnectorType("passkey");
+      setNetwork(STELLAR_CONFIG.network);
+      setXlmBalance(LOADING_BALANCE_PLACEHOLDER);
+      setAssetBalances({
+        XLM: LOADING_BALANCE_PLACEHOLDER,
+        USDC: LOADING_BALANCE_PLACEHOLDER,
+        EURC: LOADING_BALANCE_PLACEHOLDER,
+      });
+      setUserRole(null);
+      setTokenAllowance(0);
+      setIsFundingTestnet(false);
+      setFundingError(null);
+      setSep10Session(null);
+      clearSep10Session();
+      setSep10AuthRequired(false);
+      setAccountDataError(null);
+      setIsAccountDataLoading(true);
+
+      savePersistedWalletSession({
+        connectorType: "passkey",
+        userAddress: stellarAddress,
+        network: STELLAR_CONFIG.network,
+        userRole: null,
+        persistedAt: Date.now(),
+      });
+
+      try {
+        const { loadPassphraseFromVault, unlockPassphraseSession } =
+          await import("../lib/passphraseVault");
+        const entry = await loadPassphraseFromVault(stellarAddress);
+        if (requestId === activeAccountRequestIdRef.current && entry) {
+          await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
+        }
+      } catch {
+        // Non-blocking: encrypted-seed passkey signing remains available.
+      }
+
+      if (requestId !== activeAccountRequestIdRef.current) return;
+
+      const [xlmResult, assetsResult, roleResult] = await Promise.allSettled([
+        fetchXlmBalance(stellarAddress),
+        fetchAssetBalances(stellarAddress),
+        getRoleContractQuery(stellarAddress),
+      ]);
+
+      // Discard stale responses if the user switched again while this request was in flight.
+      if (requestId !== activeAccountRequestIdRef.current) return;
+
+      const errors: string[] = [];
+
+      if (xlmResult.status === "fulfilled") {
+        setXlmBalance(xlmResult.value);
+      } else {
+        errors.push(
+          xlmResult.reason instanceof Error
+            ? xlmResult.reason.message
+            : "Failed to fetch Horizon XLM balance.",
+        );
+      }
+
+      if (assetsResult.status === "fulfilled") {
+        setAssetBalances(assetsResult.value);
+      } else {
+        errors.push(
+          assetsResult.reason instanceof Error
+            ? assetsResult.reason.message
+            : "Failed to fetch Horizon asset balances.",
+        );
+      }
+
+      let resolvedRole: string | null = null;
+      if (roleResult.status === "fulfilled") {
+        resolvedRole = roleResult.value;
+        setUserRole(resolvedRole);
+      } else {
+        errors.push(
+          roleResult.reason instanceof Error
+            ? roleResult.reason.message
+            : "Failed to fetch on-chain role.",
+        );
+      }
+
+      setAccountDataError(errors.length > 0 ? errors.join(" · ") : null);
+      setIsAccountDataLoading(false);
+
+      if (resolvedRole) {
+        savePersistedWalletSession({
+          connectorType: "passkey",
+          userAddress: stellarAddress,
+          network: STELLAR_CONFIG.network,
+          userRole: resolvedRole,
+          persistedAt: Date.now(),
+        });
+      }
+
+      await multiSigState.refreshMultiSigInfo(stellarAddress);
+      if (requestId !== activeAccountRequestIdRef.current) return;
+      await refreshTokenAllowance(undefined, "XLM", stellarAddress);
+    },
+    [multiSigState, refreshTokenAllowance],
+  );
+
   const disconnectWallet = () => {
+    activeAccountRequestIdRef.current += 1;
     activeFundingRunRef.current += 1;
     setUserAddress(null);
     setUserRole(null);
@@ -603,6 +750,8 @@ export function Web3Provider({
     setConnectorType(null);
     setIsFundingTestnet(false);
     setFundingError(null);
+    setIsAccountDataLoading(false);
+    setAccountDataError(null);
     setSep10AuthRequired(false);
     setXlmBalance("0.00");
     setAssetBalances({
@@ -651,7 +800,7 @@ export function Web3Provider({
   const registerPasskeyAccount = async (userName?: string) => {
     const { registerPasskey } = await import("../lib/passkeySigner");
     const record = await registerPasskey(userName || "Affiliate User");
-    await connectWallet("passkey");
+    await switchPasskeyAccount(record.stellarAddress);
     return record;
   };
 
@@ -709,6 +858,9 @@ export function Web3Provider({
         refreshBalances,
         approveAllowance,
         registerPasskeyAccount,
+        switchPasskeyAccount,
+        isAccountDataLoading,
+        accountDataError,
         ...sorobanOps,
         tokenAllowance,
         refreshTokenAllowance,

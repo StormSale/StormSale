@@ -125,6 +125,9 @@ export interface Web3ContextType {
   ) => Promise<{ success: boolean; txHash?: string }>;
 
   registerPasskeyAccount: (userName?: string) => Promise<PasskeyCredentialRecord>;
+  switchPasskeyAccount: (stellarAddress: string) => Promise<void>;
+  isAccountDataLoading: boolean;
+  accountDataError: string | null;
 
   // Token Allowance & Escrow Operations
   tokenAllowance: number;
