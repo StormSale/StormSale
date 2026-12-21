@@ -62,7 +62,7 @@ import {
   MAX_COMMISSION_TIERS,
   MOCK_TIER_SCOPE,
   clearPendingCommissionTiers,
-  getPendingCommissionTiers,
+  getAllPendingCommissionTiers,
   restorePendingCommissionTiers,
   savePendingCommissionTiers,
   validateCommissionTiers,
@@ -136,10 +136,14 @@ export const CreateCampaignForm = () => {
   const [tierRows, setTierRows] = useState<{ minSales: string; ratePercent: string }[]>([
     { minSales: "100", ratePercent: "" },
   ]);
-  // A tier schedule retained for save-only recovery when its campaign was
+  // Tier schedules retained for save-only recovery when a campaign was
   // created but the metadata save did not complete (see lib/commissionTiers).
-  const [pendingTiers, setPendingTiers] = useState<PendingCommissionTiers | null>(null);
-  const [recoveryCampaignId, setRecoveryCampaignId] = useState("");
+  // One record per creation attempt: attempts never overwrite or clear
+  // each other, so this is a list with per-attempt recovery inputs.
+  const [pendingTiers, setPendingTiers] = useState<PendingCommissionTiers[]>([]);
+  const [recoveryInputs, setRecoveryInputs] = useState<
+    Record<string, { campaignId: string; txHash: string }>
+  >({});
   const [abTestingEnabled, setAbTestingEnabled] = useState(false);
   const [landingVariants, setLandingVariants] = useState<LandingPageVariant[]>([
     { id: "var_a", name: "Variant A (Control)", url: "https://", weight: 50 },
@@ -185,12 +189,38 @@ export const CreateCampaignForm = () => {
   const tierScopeKey =
     tierScope.kind === "mock" ? "mock" : `live:${tierScope.network}:${tierScope.contractId}`;
 
+  // Merge freshly read / newly retained records into the in-memory list by
+  // attempt id. In-memory records for this advertiser + deployment are
+  // never dropped by a reload: if storage cannot be read, recovery must
+  // stay visible instead of disappearing.
+  const mergePendingTiers = (incoming: PendingCommissionTiers[]) => {
+    setPendingTiers((previous) => {
+      const byAttempt = new Map<string, PendingCommissionTiers>();
+      for (const record of previous) {
+        const recordScopeKey =
+          record.scope.kind === "mock"
+            ? "mock"
+            : `live:${record.scope.network}:${record.scope.contractId}`;
+        if (record.advertiser === userAddress && recordScopeKey === tierScopeKey) {
+          byAttempt.set(record.attemptId, record);
+        }
+      }
+      for (const record of incoming) byAttempt.set(record.attemptId, record);
+      return [...byAttempt.values()].sort((a, b) => a.createdAt - b.createdAt);
+    });
+  };
+
   useEffect(() => {
     if (!userAddress) {
-      setPendingTiers(null);
+      setPendingTiers([]);
       return;
     }
-    setPendingTiers(getPendingCommissionTiers(userAddress, tierScope));
+    try {
+      mergePendingTiers(getAllPendingCommissionTiers(userAddress, tierScope));
+    } catch {
+      // Storage could not be read: keep whatever recovery records are
+      // already in memory rather than clearing the banner.
+    }
     // tierScope is derived from tierScopeKey; depend on the stable key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userAddress, tierScopeKey]);
@@ -492,7 +522,7 @@ export const CreateCampaignForm = () => {
           tiers: parsedTiers,
           scope: tierScope,
         });
-        setPendingTiers(pendingTierRecord);
+        mergePendingTiers([pendingTierRecord]);
       } catch (pendingError: unknown) {
         showNotification({
           type: "error",
@@ -680,21 +710,35 @@ export const CreateCampaignForm = () => {
       // campaign whose id the receipt did not confirm (null) is never saved
       // against a guessed id.
       if (pendingTierRecord) {
+        // Bind this attempt to whatever the receipt confirmed — campaign id
+        // and/or creation tx hash — before trying the save, so recovery can
+        // verify the target campaign belongs to this attempt. The bound
+        // record is kept in memory even if storage reads/writes fail.
+        const boundRecord: PendingCommissionTiers = {
+          ...pendingTierRecord,
+          campaignId: campaignResult.campaignId === null ? null : String(campaignResult.campaignId),
+          creationTxHash: campaignResult.txHash
+            ? campaignResult.txHash.trim().toLowerCase()
+            : pendingTierRecord.creationTxHash,
+        };
         try {
+          const bound = savePendingCommissionTiers(boundRecord);
           if (campaignResult.campaignId === null) {
             throw new Error("the contract did not report the new campaign id");
           }
-          const bound = savePendingCommissionTiers({
-            ...pendingTierRecord,
-            campaignId: String(campaignResult.campaignId),
-          });
-          restorePendingCommissionTiers(bound, campaignResult.campaignId);
-          setPendingTiers(null);
+          restorePendingCommissionTiers(
+            bound,
+            campaignResult.campaignId,
+            campaignResult.txHash ?? null,
+          );
+          // Clear only this attempt from the banner list; other attempts'
+          // unresolved schedules stay.
+          setPendingTiers((previous) =>
+            previous.filter((record) => record.attemptId !== bound.attemptId),
+          );
         } catch (tierError: unknown) {
           console.error("Campaign created, but its commission tiers were not saved:", tierError);
-          setPendingTiers(
-            userAddress ? getPendingCommissionTiers(userAddress, tierScope) : pendingTierRecord,
-          );
+          mergePendingTiers([boundRecord]);
           showNotification({
             type: "warning",
             title: "Campaign Created — Commission Tiers Not Saved",
@@ -755,13 +799,26 @@ export const CreateCampaignForm = () => {
 
   // Save-only recovery for a retained tier schedule: writes the tiers
   // against the already-created campaign. Never creates or funds anything.
-  const handleRestorePendingTiers = () => {
-    if (!pendingTiers) return;
-    const campaignId = pendingTiers.campaignId ?? recoveryCampaignId.trim();
+  // An unbound record must present the creation tx hash recorded for its
+  // attempt, so the schedule cannot be attached to the wrong campaign;
+  // only that attempt's record is cleared on success or discard.
+  const handleRestorePendingTiers = (pending: PendingCommissionTiers) => {
+    const inputs = recoveryInputs[pending.attemptId] ?? { campaignId: "", txHash: "" };
+    const campaignId = pending.campaignId ?? inputs.campaignId.trim();
     try {
-      const record = restorePendingCommissionTiers(pendingTiers, campaignId);
-      setPendingTiers(null);
-      setRecoveryCampaignId("");
+      const record = restorePendingCommissionTiers(
+        pending,
+        campaignId,
+        inputs.txHash.trim() || null,
+      );
+      setPendingTiers((previous) =>
+        previous.filter((entry) => entry.attemptId !== pending.attemptId),
+      );
+      setRecoveryInputs((previous) => {
+        const next = { ...previous };
+        delete next[pending.attemptId];
+        return next;
+      });
       showNotification({
         type: "success",
         title: "Commission Tiers Saved",
@@ -774,16 +831,21 @@ export const CreateCampaignForm = () => {
         message:
           restoreError instanceof Error
             ? restoreError.message
-            : "The tier table could not be saved. Check the campaign id and try again.",
+            : "The tier table could not be saved. Check the campaign id and creation transaction hash and try again.",
       });
     }
   };
 
-  const handleDiscardPendingTiers = () => {
-    if (!pendingTiers) return;
-    clearPendingCommissionTiers(pendingTiers.advertiser, pendingTiers.scope);
-    setPendingTiers(null);
-    setRecoveryCampaignId("");
+  const handleDiscardPendingTiers = (pending: PendingCommissionTiers) => {
+    clearPendingCommissionTiers(pending.advertiser, pending.scope, pending.attemptId);
+    setPendingTiers((previous) =>
+      previous.filter((entry) => entry.attemptId !== pending.attemptId),
+    );
+    setRecoveryInputs((previous) => {
+      const next = { ...previous };
+      delete next[pending.attemptId];
+      return next;
+    });
   };
 
   const presetPeriods = [
@@ -807,58 +869,95 @@ export const CreateCampaignForm = () => {
         />
       )}
 
-      {pendingTiers && (
-        <div
-          className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-3"
-          data-testid="pending-commission-tiers"
-          role="alert"
-        >
-          <div className="flex items-start space-x-3">
-            <TriangleAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-            <div>
-              <h5 className="font-bold text-sm text-amber-950 dark:text-amber-200">
-                Commission tiers waiting to be saved
-                {pendingTiers.campaignId ? ` for campaign #${pendingTiers.campaignId}` : ""}
-              </h5>
-              <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
-                Base {pendingTiers.baseRatePercent}% with{" "}
-                {pendingTiers.tiers
-                  .map((tier) => `${tier.ratePercent}% at ${tier.minSales} sales`)
-                  .join(", ")}
-                .{" "}
-                {pendingTiers.campaignId
-                  ? "Save them against the existing campaign — do not create the campaign again."
-                  : "If the campaign was created, enter its confirmed id to save the tiers against it — do not create it again. Discard this if no campaign was created."}
-              </p>
+      {pendingTiers.map((pending) => {
+        const inputs = recoveryInputs[pending.attemptId] ?? { campaignId: "", txHash: "" };
+        const canVerify = pending.campaignId !== null || pending.creationTxHash !== null;
+        return (
+          <div
+            key={pending.attemptId}
+            className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-3"
+            data-testid="pending-commission-tiers"
+            data-attempt-id={pending.attemptId}
+            role="alert"
+          >
+            <div className="flex items-start space-x-3">
+              <TriangleAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <h5 className="font-bold text-sm text-amber-950 dark:text-amber-200">
+                  Commission tiers waiting to be saved
+                  {pending.campaignId ? ` for campaign #${pending.campaignId}` : ""}
+                </h5>
+                <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
+                  Base {pending.baseRatePercent}% with{" "}
+                  {pending.tiers
+                    .map((tier) => `${tier.ratePercent}% at ${tier.minSales} sales`)
+                    .join(", ")}
+                  .{" "}
+                  {pending.campaignId
+                    ? "Save them against the existing campaign — do not create the campaign again."
+                    : pending.creationTxHash
+                      ? "If the campaign was created, enter its confirmed id and the creation transaction hash to save the tiers against it — the hash must match this attempt, so the tiers cannot land on the wrong campaign. Do not create it again. Discard this if no campaign was created."
+                      : "This schedule has no confirmed campaign id or creation transaction hash on record, so it cannot be verified against a campaign and cannot be attached manually. Discard it if no campaign was created for it."}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+              {!pending.campaignId && canVerify && (
+                <>
+                  <Input
+                    type="number"
+                    min="1"
+                    step="1"
+                    aria-label="Confirmed campaign id for tier recovery"
+                    placeholder="Confirmed campaign id"
+                    value={inputs.campaignId}
+                    onChange={(e) =>
+                      setRecoveryInputs((previous) => ({
+                        ...previous,
+                        [pending.attemptId]: { ...inputs, campaignId: e.target.value },
+                      }))
+                    }
+                    className="h-10 sm:max-w-56 border-amber-200 dark:border-amber-800 rounded-xl bg-white dark:bg-zinc-900"
+                  />
+                  <Input
+                    type="text"
+                    aria-label="Creation transaction hash for tier recovery"
+                    placeholder="Creation transaction hash"
+                    value={inputs.txHash}
+                    onChange={(e) =>
+                      setRecoveryInputs((previous) => ({
+                        ...previous,
+                        [pending.attemptId]: { ...inputs, txHash: e.target.value },
+                      }))
+                    }
+                    className="h-10 sm:max-w-72 border-amber-200 dark:border-amber-800 rounded-xl bg-white dark:bg-zinc-900"
+                  />
+                </>
+              )}
+              {canVerify && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => handleRestorePendingTiers(pending)}
+                  disabled={
+                    !pending.campaignId && (!inputs.campaignId.trim() || !inputs.txHash.trim())
+                  }
+                >
+                  Save tiers to existing campaign
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => handleDiscardPendingTiers(pending)}
+              >
+                Discard
+              </Button>
             </div>
           </div>
-          <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
-            {!pendingTiers.campaignId && (
-              <Input
-                type="number"
-                min="1"
-                step="1"
-                aria-label="Confirmed campaign id for tier recovery"
-                placeholder="Confirmed campaign id"
-                value={recoveryCampaignId}
-                onChange={(e) => setRecoveryCampaignId(e.target.value)}
-                className="h-10 sm:max-w-56 border-amber-200 dark:border-amber-800 rounded-xl bg-white dark:bg-zinc-900"
-              />
-            )}
-            <Button
-              type="button"
-              size="sm"
-              onClick={handleRestorePendingTiers}
-              disabled={!pendingTiers.campaignId && !recoveryCampaignId.trim()}
-            >
-              Save tiers to existing campaign
-            </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={handleDiscardPendingTiers}>
-              Discard
-            </Button>
-          </div>
-        </div>
-      )}
+        );
+      })}
 
       <Card className="border-0 shadow-xl bg-white/80 dark:bg-zinc-900/80 backdrop-blur-md rounded-3xl overflow-hidden">
         <CardHeader className="p-8 border-b border-slate-100 dark:border-zinc-800/80">

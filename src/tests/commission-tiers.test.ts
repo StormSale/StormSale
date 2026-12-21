@@ -3,7 +3,9 @@ import { describe, it, expect, beforeEach } from "vitest";
 import {
   COMMISSION_TIERS_KEY_PREFIX,
   COMMISSION_TIERS_STORAGE_KEY,
+  PENDING_COMMISSION_TIERS_KEY_PREFIX,
   clearPendingCommissionTiers,
+  getAllPendingCommissionTiers,
   getCampaignCommissionTiers,
   getPendingCommissionTiers,
   percentToBasisPoints,
@@ -251,5 +253,144 @@ describe("pending tier recovery", () => {
     expect(getPendingCommissionTiers("GADVERTISER")).not.toBeNull();
     clearPendingCommissionTiers("GADVERTISER");
     expect(getPendingCommissionTiers("GADVERTISER")).toBeNull();
+  });
+
+  it("isolates attempts: a second submit never overwrites an unresolved first schedule", () => {
+    const first = savePendingCommissionTiers({
+      campaignId: null,
+      advertiser: "GADVERTISER",
+      baseRatePercent: 10,
+      tiers: TIERS,
+      scope: { kind: "mock" },
+      createdAt: 1,
+    });
+    // Earlier escrow committed but its tier save was interrupted; a later
+    // submit (which may never create a campaign) must not replace it.
+    const second = savePendingCommissionTiers({
+      campaignId: null,
+      advertiser: "GADVERTISER",
+      baseRatePercent: 12,
+      tiers: [{ minSales: 50, ratePercent: 18 }],
+      scope: { kind: "mock" },
+      createdAt: 2,
+    });
+    expect(second.attemptId).not.toBe(first.attemptId);
+    const all = getAllPendingCommissionTiers("GADVERTISER");
+    expect(all.map((r) => r.attemptId)).toEqual([first.attemptId, second.attemptId]);
+    expect(all[0].tiers).toEqual(TIERS);
+    expect(getPendingCommissionTiers("GADVERTISER")?.attemptId).toBe(first.attemptId);
+
+    // Binding the second attempt updates only its own record.
+    savePendingCommissionTiers({ ...second, campaignId: "9", creationTxHash: "ABC123" });
+    const after = getAllPendingCommissionTiers("GADVERTISER");
+    expect(after[0].campaignId).toBeNull();
+    expect(after[1]).toMatchObject({ campaignId: "9", creationTxHash: "abc123" });
+  });
+
+  it("clearing one attempt leaves other attempts untouched (stale tab)", () => {
+    const stale = savePendingCommissionTiers({
+      campaignId: null,
+      advertiser: "GADVERTISER",
+      baseRatePercent: 10,
+      tiers: TIERS,
+      scope: { kind: "mock" },
+      createdAt: 1,
+    });
+    const newer = savePendingCommissionTiers({
+      campaignId: "9",
+      advertiser: "GADVERTISER",
+      baseRatePercent: 12,
+      tiers: [{ minSales: 50, ratePercent: 18 }],
+      scope: { kind: "mock" },
+      createdAt: 2,
+    });
+    // A stale tab discarding/restoring its own attempt must not clear the
+    // newer attempt's slot.
+    clearPendingCommissionTiers("GADVERTISER", { kind: "mock" }, stale.attemptId);
+    expect(getAllPendingCommissionTiers("GADVERTISER").map((r) => r.attemptId)).toEqual([
+      newer.attemptId,
+    ]);
+    restorePendingCommissionTiers(newer, 9);
+    expect(getAllPendingCommissionTiers("GADVERTISER")).toEqual([]);
+  });
+
+  it("migrates the legacy single-slot record and never overwrites it", () => {
+    localStorage.setItem(
+      `${PENDING_COMMISSION_TIERS_KEY_PREFIX}:mock:GADVERTISER`,
+      JSON.stringify({
+        campaignId: "7",
+        advertiser: "GADVERTISER",
+        baseRatePercent: 10,
+        tiers: TIERS,
+        scope: { kind: "mock" },
+        createdAt: 5,
+      }),
+    );
+    const fresh = savePendingCommissionTiers({
+      campaignId: null,
+      advertiser: "GADVERTISER",
+      baseRatePercent: 12,
+      tiers: [{ minSales: 50, ratePercent: 18 }],
+      scope: { kind: "mock" },
+      createdAt: 6,
+    });
+    const all = getAllPendingCommissionTiers("GADVERTISER");
+    expect(all).toHaveLength(2);
+    expect(all[0]).toMatchObject({ attemptId: "legacy-5", campaignId: "7", tiers: TIERS });
+    expect(all[1].attemptId).toBe(fresh.attemptId);
+    // Migrated: legacy key gone, record still recoverable against its id.
+    expect(
+      localStorage.getItem(`${PENDING_COMMISSION_TIERS_KEY_PREFIX}:mock:GADVERTISER`),
+    ).toBeNull();
+    restorePendingCommissionTiers(all[0], 7);
+    expect(getAllPendingCommissionTiers("GADVERTISER").map((r) => r.attemptId)).toEqual([
+      fresh.attemptId,
+    ]);
+  });
+
+  it("refuses manual recovery with wrong or missing creation-hash evidence", () => {
+    const pending = savePendingCommissionTiers({
+      campaignId: null,
+      advertiser: "GADVERTISER",
+      baseRatePercent: 10,
+      tiers: TIERS,
+      scope: { kind: "mock" },
+      creationTxHash: "deadbeef",
+    });
+    // Wrong campaign (even the same advertiser's) / wrong hash: refused,
+    // nothing written, record retained.
+    expect(() => restorePendingCommissionTiers(pending, 8, "cafef00d")).toThrow(/does not match/);
+    expect(() => restorePendingCommissionTiers(pending, 8)).toThrow(/creation transaction hash/);
+    expect(getCampaignCommissionTiers(8)).toBeNull();
+    expect(getAllPendingCommissionTiers("GADVERTISER")).toHaveLength(1);
+    // Correct evidence (case-insensitive) restores and clears only itself.
+    const record = restorePendingCommissionTiers(pending, 8, "DEADBEEF");
+    expect(record.campaignId).toBe("8");
+    expect(getAllPendingCommissionTiers("GADVERTISER")).toEqual([]);
+  });
+
+  it("refuses unverifiable records and bound-id mismatches, retaining them", () => {
+    const unverifiable = savePendingCommissionTiers({
+      campaignId: null,
+      advertiser: "GADVERTISER",
+      baseRatePercent: 10,
+      tiers: TIERS,
+      scope: { kind: "mock" },
+      createdAt: 1,
+    });
+    expect(() => restorePendingCommissionTiers(unverifiable, 7, "anything")).toThrow(
+      /cannot be verified/,
+    );
+    const bound = savePendingCommissionTiers({
+      campaignId: "7",
+      advertiser: "GADVERTISER",
+      baseRatePercent: 10,
+      tiers: TIERS,
+      scope: { kind: "mock" },
+      createdAt: 2,
+    });
+    expect(() => restorePendingCommissionTiers(bound, 8)).toThrow(/different campaign/);
+    expect(getCampaignCommissionTiers(8)).toBeNull();
+    expect(getAllPendingCommissionTiers("GADVERTISER")).toHaveLength(2);
   });
 });

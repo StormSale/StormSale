@@ -38,6 +38,17 @@
  * interrupted, the pending record survives and can be restored against the
  * existing campaign with a save-only retry — never by creating (and funding)
  * the campaign again.
+ *
+ * Each creation attempt gets its **own** pending record (keyed by attempt
+ * id), so a later submit can never overwrite an earlier attempt's unresolved
+ * schedule, and acknowledging/discarding one attempt clears only that
+ * attempt's record — a stale tab cannot clear a newer attempt's slot. The
+ * attempt also records the creation transaction hash once known; save-only
+ * recovery against a manually entered campaign id must present that same
+ * hash, so a schedule cannot be attached to the wrong campaign. A pending
+ * record with neither a bound campaign id nor a creation hash (e.g. the
+ * page died before the receipt returned) cannot be verified against any
+ * campaign and is refused rather than attached on trust.
  */
 
 import { getLocalStorage } from "./storage";
@@ -74,7 +85,19 @@ export interface CampaignCommissionTiers {
  * written before creation so an interruption cannot lose the schedule.
  */
 export interface PendingCommissionTiers {
+  /**
+   * Unique id for this creation attempt. Pending records are stored per
+   * attempt, so attempts never overwrite or clear each other.
+   */
+  attemptId: string;
   campaignId: string | null;
+  /**
+   * Hash of the transaction that created the campaign, recorded as soon as
+   * the receipt returns one. Save-only recovery against a manually entered
+   * campaign id must present this hash as evidence the id belongs to this
+   * attempt. Null until creation reports a hash.
+   */
+  creationTxHash: string | null;
   advertiser: string;
   baseRatePercent: number;
   tiers: CommissionTier[];
@@ -99,7 +122,10 @@ export const MAX_TIER_MIN_SALES = 4_294_967_295;
 /** Legacy whole-map store (v1); read-only fallback, never written. */
 export const COMMISSION_TIERS_STORAGE_KEY = "stormsale_campaign_commission_tiers_v1";
 export const COMMISSION_TIERS_KEY_PREFIX = "stormsale_campaign_commission_tiers_v2";
+/** Legacy single-slot pending store (v1); migrated on read, never written. */
 export const PENDING_COMMISSION_TIERS_KEY_PREFIX = "stormsale_pending_commission_tiers_v1";
+/** Per-attempt pending store (v2): one key per creation attempt. */
+export const PENDING_COMMISSION_TIERS_V2_KEY_PREFIX = "stormsale_pending_commission_tiers_v2";
 
 function scopeKey(scope: CommissionTierScope): string {
   return scope.kind === "mock" ? "mock" : `live:${scope.network}:${scope.contractId}`;
@@ -109,8 +135,34 @@ function campaignKey(scope: CommissionTierScope, campaignId: string): string {
   return `${COMMISSION_TIERS_KEY_PREFIX}:${scopeKey(scope)}:${campaignId}`;
 }
 
-function pendingKey(scope: CommissionTierScope, advertiser: string): string {
+function legacyPendingKey(scope: CommissionTierScope, advertiser: string): string {
   return `${PENDING_COMMISSION_TIERS_KEY_PREFIX}:${scopeKey(scope)}:${advertiser}`;
+}
+
+function pendingAttemptPrefix(scope: CommissionTierScope, advertiser: string): string {
+  return `${PENDING_COMMISSION_TIERS_V2_KEY_PREFIX}:${scopeKey(scope)}:${advertiser}:`;
+}
+
+function pendingAttemptKey(
+  scope: CommissionTierScope,
+  advertiser: string,
+  attemptId: string,
+): string {
+  return `${pendingAttemptPrefix(scope, advertiser)}${attemptId}`;
+}
+
+function newAttemptId(): string {
+  const cryptoObj = globalThis.crypto as Crypto | undefined;
+  if (cryptoObj && typeof cryptoObj.randomUUID === "function") {
+    return cryptoObj.randomUUID();
+  }
+  return `attempt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function normalizeTxHash(txHash: string | null | undefined): string | null {
+  if (typeof txHash !== "string") return null;
+  const trimmed = txHash.trim().toLowerCase();
+  return trimmed === "" ? null : trimmed;
 }
 
 function isValidRate(ratePercent: number): boolean {
@@ -393,13 +445,56 @@ export function getCampaignCommissionTiers(
   }
 }
 
+function parsePendingRecord(
+  value: unknown,
+  advertiser: string,
+  scope: CommissionTierScope,
+  fallbackAttemptId: string,
+): PendingCommissionTiers | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.baseRatePercent !== "number") return null;
+  const tiers = parseStoredTiers(record.tiers);
+  if (!tiers || validateCommissionTiers(record.baseRatePercent, tiers).length > 0) return null;
+  const campaignId =
+    record.campaignId === null || record.campaignId === undefined
+      ? null
+      : String(record.campaignId);
+  if (campaignId !== null && !isVerifiedCampaignId(campaignId)) return null;
+  return {
+    attemptId:
+      typeof record.attemptId === "string" && record.attemptId !== ""
+        ? record.attemptId
+        : fallbackAttemptId,
+    campaignId,
+    creationTxHash: normalizeTxHash(
+      typeof record.creationTxHash === "string" ? record.creationTxHash : null,
+    ),
+    advertiser,
+    baseRatePercent: record.baseRatePercent,
+    tiers,
+    scope,
+    createdAt: typeof record.createdAt === "number" ? record.createdAt : 0,
+  };
+}
+
 /**
  * Retains a tier schedule that still needs saving against its campaign.
  * Written before campaign creation (campaignId null) and re-written with the
- * confirmed id afterwards, so any interruption leaves a recoverable record.
+ * confirmed id / creation hash afterwards, so any interruption leaves a
+ * recoverable record.
+ *
+ * Without an `attemptId` this starts a **new** attempt under its own key —
+ * it never overwrites another attempt's unresolved schedule. Pass the
+ * existing record's `attemptId` (e.g. by spreading the record) to update
+ * that same attempt when binding the campaign id / creation hash.
  */
 export function savePendingCommissionTiers(
-  pending: Omit<PendingCommissionTiers, "createdAt"> & { createdAt?: number },
+  pending: Omit<PendingCommissionTiers, "createdAt" | "attemptId" | "creationTxHash"> & {
+    createdAt?: number;
+    attemptId?: string;
+    creationTxHash?: string | null;
+  },
 ): PendingCommissionTiers {
   const errors = validateCommissionTiers(pending.baseRatePercent, pending.tiers);
   if (errors.length > 0) {
@@ -410,61 +505,192 @@ export function savePendingCommissionTiers(
   }
   const record: PendingCommissionTiers = {
     ...pending,
+    attemptId: pending.attemptId ?? newAttemptId(),
     campaignId: pending.campaignId === null ? null : String(Number(pending.campaignId)),
+    creationTxHash: normalizeTxHash(pending.creationTxHash),
     tiers: [...pending.tiers].sort((a, b) => a.minSales - b.minSales),
     createdAt: pending.createdAt ?? Date.now(),
   };
-  getLocalStorage().setItem(pendingKey(record.scope, record.advertiser), JSON.stringify(record));
+  getLocalStorage().setItem(
+    pendingAttemptKey(record.scope, record.advertiser, record.attemptId),
+    JSON.stringify(record),
+  );
   return record;
 }
 
+/**
+ * Every unresolved pending schedule for this advertiser + deployment,
+ * oldest attempt first. Includes the legacy single-slot (v1) record when
+ * present: it is migrated to its own per-attempt key, and if that write
+ * fails the record is still returned so recovery is not lost.
+ *
+ * Malformed individual records are skipped, but a storage **access**
+ * failure throws — callers holding an in-memory record must keep showing
+ * it rather than treating the failure as "nothing pending".
+ */
+export function getAllPendingCommissionTiers(
+  advertiser: string,
+  scope: CommissionTierScope = MOCK_TIER_SCOPE,
+): PendingCommissionTiers[] {
+  const storage = getLocalStorage();
+  const prefix = pendingAttemptPrefix(scope, advertiser);
+  const byAttempt = new Map<string, PendingCommissionTiers>();
+
+  // Storage access errors propagate (see docstring); only malformed
+  // record contents are skipped.
+  const keys: string[] = [];
+  for (let i = 0; i < storage.length; i += 1) {
+    const key = storage.key(i);
+    if (key !== null && key.startsWith(prefix)) keys.push(key);
+  }
+  for (const key of keys) {
+    const raw = storage.getItem(key);
+    if (raw === null) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    const record = parsePendingRecord(parsed, advertiser, scope, key.slice(prefix.length));
+    if (record) byAttempt.set(record.attemptId, record);
+  }
+
+  const legacyRaw = storage.getItem(legacyPendingKey(scope, advertiser));
+  if (legacyRaw !== null) {
+    let legacy: PendingCommissionTiers | null;
+    try {
+      const parsed: unknown = JSON.parse(legacyRaw);
+      const createdAt =
+        parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? (parsed as Record<string, unknown>).createdAt
+          : undefined;
+      legacy = parsePendingRecord(
+        parsed,
+        advertiser,
+        scope,
+        `legacy-${typeof createdAt === "number" ? createdAt : 0}`,
+      );
+    } catch {
+      legacy = null;
+    }
+    if (legacy && !byAttempt.has(legacy.attemptId)) {
+      byAttempt.set(legacy.attemptId, legacy);
+      try {
+        storage.setItem(
+          pendingAttemptKey(scope, advertiser, legacy.attemptId),
+          JSON.stringify(legacy),
+        );
+        storage.removeItem(legacyPendingKey(scope, advertiser));
+      } catch {
+        // Migration is best-effort: the in-memory record above still
+        // drives recovery, and the legacy key remains for the next read.
+      }
+    }
+  }
+
+  return [...byAttempt.values()].sort((a, b) => a.createdAt - b.createdAt);
+}
+
+/**
+ * The oldest unresolved pending schedule, or `null`. Prefer
+ * {@link getAllPendingCommissionTiers} when every attempt matters.
+ * Storage access failures read as `null` here for legacy callers; the
+ * form uses the throwing list read so it can keep in-memory records.
+ */
 export function getPendingCommissionTiers(
   advertiser: string,
   scope: CommissionTierScope = MOCK_TIER_SCOPE,
 ): PendingCommissionTiers | null {
   try {
-    const raw = getLocalStorage().getItem(pendingKey(scope, advertiser));
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    const record = parsed as Record<string, unknown>;
-    if (typeof record.baseRatePercent !== "number") return null;
-    const tiers = parseStoredTiers(record.tiers);
-    if (!tiers || validateCommissionTiers(record.baseRatePercent, tiers).length > 0) return null;
-    const campaignId =
-      record.campaignId === null || record.campaignId === undefined
-        ? null
-        : String(record.campaignId);
-    if (campaignId !== null && !isVerifiedCampaignId(campaignId)) return null;
-    return {
-      campaignId,
-      advertiser,
-      baseRatePercent: record.baseRatePercent,
-      tiers,
-      scope,
-      createdAt: typeof record.createdAt === "number" ? record.createdAt : 0,
-    };
+    return getAllPendingCommissionTiers(advertiser, scope)[0] ?? null;
   } catch {
     return null;
   }
 }
 
+/**
+ * Clears pending schedule(s). With an `attemptId`, only that attempt's
+ * record is removed — a stale tab acknowledging or discarding its own
+ * attempt can never clear a newer attempt's slot. Without one, every
+ * pending record for the advertiser + deployment is removed.
+ */
 export function clearPendingCommissionTiers(
   advertiser: string,
   scope: CommissionTierScope = MOCK_TIER_SCOPE,
+  attemptId?: string,
 ): void {
-  getLocalStorage().removeItem(pendingKey(scope, advertiser));
+  const storage = getLocalStorage();
+  if (attemptId !== undefined) {
+    storage.removeItem(pendingAttemptKey(scope, advertiser, attemptId));
+    if (attemptId.startsWith("legacy-")) {
+      storage.removeItem(legacyPendingKey(scope, advertiser));
+    }
+    return;
+  }
+  const prefix = pendingAttemptPrefix(scope, advertiser);
+  const keys: string[] = [];
+  for (let i = 0; i < storage.length; i += 1) {
+    const key = storage.key(i);
+    if (key !== null && key.startsWith(prefix)) keys.push(key);
+  }
+  for (const key of keys) storage.removeItem(key);
+  storage.removeItem(legacyPendingKey(scope, advertiser));
 }
 
 /**
  * Save-only recovery: writes a pending schedule against its confirmed
- * campaign and clears the pending record. Never creates a campaign, so it
- * can be retried safely after a storage failure or interruption.
+ * campaign and clears **that attempt's** pending record. Never creates a
+ * campaign, so it can be retried safely after a storage failure or
+ * interruption.
+ *
+ * The target must be verified as this attempt's campaign before anything
+ * is written or cleared:
+ * - a record already bound to a campaign id only restores against that id;
+ * - an unbound record requires `evidenceTxHash` matching the creation
+ *   transaction hash recorded for the attempt — a manually entered id on
+ *   its own proves nothing, even for the same advertiser;
+ * - a record with neither a bound id nor a creation hash cannot be
+ *   verified against any campaign and is refused (and retained).
  */
 export function restorePendingCommissionTiers(
   pending: PendingCommissionTiers,
   campaignId: number | string,
+  evidenceTxHash?: string | null,
 ): CampaignCommissionTiers {
+  if (!isVerifiedCampaignId(campaignId)) {
+    throw new Error(
+      "Commission tiers need a verified campaign id from the create receipt; refusing to save against an unverified id. The pending record was kept.",
+    );
+  }
+  if (pending.campaignId !== null && String(Number(campaignId)) !== pending.campaignId) {
+    throw new Error(
+      `This tier schedule belongs to campaign #${pending.campaignId}, not #${campaignId}; refusing to attach it to a different campaign. The pending record was kept.`,
+    );
+  }
+  const evidence = normalizeTxHash(evidenceTxHash);
+  if (pending.creationTxHash !== null && evidence !== null && evidence !== pending.creationTxHash) {
+    throw new Error(
+      "The creation transaction hash does not match this tier schedule's creation attempt; refusing to attach it to that campaign. The pending record was kept.",
+    );
+  }
+  if (pending.campaignId === null) {
+    if (pending.creationTxHash === null) {
+      throw new Error(
+        "This tier schedule has no confirmed campaign id or creation transaction hash on record, so it cannot be verified against a manually entered campaign. It was kept pending; discard it if no campaign was created for it.",
+      );
+    }
+    if (evidence === null) {
+      throw new Error(
+        "Enter the creation transaction hash for this campaign so the tier schedule can be verified against its creation attempt before saving. The pending record was kept.",
+      );
+    }
+    if (evidence !== pending.creationTxHash) {
+      throw new Error(
+        "The creation transaction hash does not match this tier schedule's creation attempt; refusing to attach it to that campaign. The pending record was kept.",
+      );
+    }
+  }
   const record = saveCampaignCommissionTiers(
     campaignId,
     pending.advertiser,
@@ -472,6 +698,6 @@ export function restorePendingCommissionTiers(
     pending.tiers,
     pending.scope,
   );
-  clearPendingCommissionTiers(pending.advertiser, pending.scope);
+  clearPendingCommissionTiers(pending.advertiser, pending.scope, pending.attemptId);
   return record;
 }

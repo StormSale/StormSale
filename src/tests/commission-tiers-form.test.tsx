@@ -59,7 +59,12 @@ vi.mock("../lib/api", () => ({
 }));
 
 import { CreateCampaignForm } from "../components/advertiser/CreateCampaignForm";
-import { getCampaignCommissionTiers, type CommissionTierScope } from "../lib/commissionTiers";
+import {
+  getAllPendingCommissionTiers,
+  getCampaignCommissionTiers,
+  savePendingCommissionTiers,
+  type CommissionTierScope,
+} from "../lib/commissionTiers";
 import { STELLAR_CONFIG } from "../config/stellar";
 
 // Campaign creation now requires a signing wallet, so the fixture connects
@@ -234,10 +239,20 @@ describe("CreateCampaignForm tiered commissions (#102)", () => {
     const banner = container.querySelector('[data-testid="pending-commission-tiers"]');
     expect(banner?.textContent).toMatch(/waiting to be saved/);
 
-    setInput(inputByLabel("Confirmed campaign id for tier recovery"), "7");
     const saveButton = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Save tiers to existing campaign"),
     )!;
+    // Wrong creation hash: attaching to a manually entered id is refused
+    // and the pending record is retained.
+    setInput(inputByLabel("Confirmed campaign id for tier recovery"), "7");
+    setInput(inputByLabel("Creation transaction hash for tier recovery"), "0xwrong");
+    await click(saveButton);
+    expect(getCampaignCommissionTiers(7, LIVE_SCOPE)).toBeNull();
+    expect(container.querySelector('[data-testid="pending-commission-tiers"]')).not.toBeNull();
+    expect(getAllPendingCommissionTiers(ADDRESS, LIVE_SCOPE)).toHaveLength(1);
+
+    // The hash recorded for this attempt verifies the recovery.
+    setInput(inputByLabel("Creation transaction hash for tier recovery"), "0xdef");
     await click(saveButton);
 
     expect(getCampaignCommissionTiers(7, LIVE_SCOPE)).toMatchObject({
@@ -247,6 +262,60 @@ describe("CreateCampaignForm tiered commissions (#102)", () => {
     expect(container.querySelector('[data-testid="pending-commission-tiers"]')).toBeNull();
     // Recovery is save-only: the campaign was created exactly once.
     expect(web3.current.createCampaignOnChain).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows each pending attempt separately and discards only its own", async () => {
+    const first = savePendingCommissionTiers({
+      campaignId: "7",
+      advertiser: ADDRESS,
+      baseRatePercent: 10,
+      tiers: [{ minSales: 100, ratePercent: 15 }],
+      scope: LIVE_SCOPE,
+      createdAt: 1,
+    });
+    const second = savePendingCommissionTiers({
+      campaignId: "9",
+      advertiser: ADDRESS,
+      baseRatePercent: 12,
+      tiers: [{ minSales: 50, ratePercent: 18 }],
+      scope: LIVE_SCOPE,
+      createdAt: 2,
+    });
+    await renderForm();
+
+    const banners = container.querySelectorAll('[data-testid="pending-commission-tiers"]');
+    expect(banners).toHaveLength(2);
+    const discardButtons = Array.from(container.querySelectorAll("button")).filter(
+      (b) => b.textContent?.trim() === "Discard",
+    );
+    await click(discardButtons[0]);
+
+    // Only the discarded attempt is gone; the newer one remains recoverable.
+    expect(container.querySelectorAll('[data-testid="pending-commission-tiers"]')).toHaveLength(1);
+    expect(getAllPendingCommissionTiers(ADDRESS, LIVE_SCOPE).map((r) => r.attemptId)).toEqual([
+      second.attemptId,
+    ]);
+    expect(first.attemptId).not.toBe(second.attemptId);
+  });
+
+  it("keeps the in-memory recovery banner when storage cannot be read", async () => {
+    await renderForm();
+    fillValidForm();
+    await click(container.querySelector('[data-testid="toggle-commission-tiers"]')!);
+    setInput(inputByLabel("Tier 1 commission rate percent"), "15");
+    // Storage reads start failing after the form is up: the tier save
+    // cannot complete, but the retained schedule must stay visible for
+    // recovery instead of disappearing with the failed read.
+    const getItem = vi.spyOn(localStorage, "getItem").mockImplementation(() => {
+      throw new Error("storage unavailable");
+    });
+    try {
+      await submitForm();
+    } finally {
+      getItem.mockRestore();
+    }
+    const banner = container.querySelector('[data-testid="pending-commission-tiers"]');
+    expect(banner?.textContent).toMatch(/waiting to be saved for campaign #7/);
   });
 
   it("creates without tiers when the toggle stays off", async () => {
