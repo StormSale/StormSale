@@ -3,11 +3,27 @@ import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
 import type { LucideIcon } from "lucide-react";
-import { ChevronLeft, ChevronRight, Shield, LogOut, Menu, X, Layers } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  FlaskConical,
+  Shield,
+  LogOut,
+  Menu,
+  X,
+  Layers,
+} from "lucide-react";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { usePreference } from "../../hooks/usePreference";
 import { ThemeToggle } from "./ThemeToggle";
 import { UserMenu } from "./UserMenu";
+import {
+  getLiveAccountExplorerUrl,
+  getLiveNetworkLabel,
+  isDemoSandboxConnector,
+  isLiveStellarSession,
+} from "../../lib/sandboxMode";
 
 interface SidebarProps {
   activeTab: string;
@@ -38,7 +54,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   );
 
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
-  const { disconnectWallet, isConnected } = useWeb3();
+  const { disconnectWallet, isConnected, connectorType, userAddress, network } = useWeb3();
+
+  const isSandbox = isConnected && isDemoSandboxConnector(connectorType);
+  const isLiveSession = isLiveStellarSession(isConnected, connectorType, userAddress);
+  const liveNetworkLabel = getLiveNetworkLabel(network);
+  const stellarExpertUrl =
+    isLiveSession && userAddress ? getLiveAccountExplorerUrl(userAddress, network) : null;
 
   const hasCorePartition = tabs.some((tab) => tab.core !== undefined);
   const extraToolsCount = hasCorePartition ? tabs.filter((tab) => !tab.core).length : 0;
@@ -79,9 +101,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span className="text-xs font-bold text-zinc-900 dark:text-white truncate max-w-[140px] sm:max-w-[200px]">
                   {activeTabObject ? activeTabObject.label : "Menu"}
                 </span>
-                <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
-                  {roleName}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
+                    {roleName}
+                  </span>
+                  {isSandbox && (
+                    <span
+                      data-testid="sidebar-mobile-sandbox-badge"
+                      className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold text-amber-800 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-300"
+                    >
+                      <FlaskConical className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                      <span>Demo Sandbox</span>
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -358,11 +391,73 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <div
             className={cn(
-              "bg-slate-50 dark:bg-zinc-900/50 rounded-xl border border-slate-200 dark:border-zinc-800/50 transition-all duration-300",
+              "rounded-xl border transition-all duration-300",
+              isSandbox
+                ? "bg-amber-50/90 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700/70"
+                : "bg-slate-50 dark:bg-zinc-900/50 border-slate-200 dark:border-zinc-800/50",
               isCollapsed ? "p-2" : "p-4",
             )}
           >
-            {!isCollapsed ? (
+            {isSandbox ? (
+              !isCollapsed ? (
+                <div data-testid="sidebar-sandbox-badge">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
+                      <FlaskConical className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Demo Sandbox</span>
+                    </div>
+                    <div className="w-2 h-2 bg-amber-500 rounded-full animate-pulse" />
+                  </div>
+                  <div className="text-[10px] font-semibold text-amber-700 dark:text-amber-300/90">
+                    Simulated funds · Not on-chain
+                  </div>
+                </div>
+              ) : (
+                <div
+                  data-testid="sidebar-sandbox-badge"
+                  title="Demo Sandbox — Simulated funds only"
+                  aria-label="Demo Sandbox mode"
+                  className="flex justify-center"
+                >
+                  <FlaskConical className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                </div>
+              )
+            ) : isLiveSession && stellarExpertUrl ? (
+              !isCollapsed ? (
+                <div data-testid="sidebar-live-network-badge">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                      {liveNetworkLabel}
+                    </div>
+                    <div className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
+                  </div>
+                  <a
+                    href={stellarExpertUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="sidebar-stellar-expert-link"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                  >
+                    <span>View on Stellar Expert</span>
+                    <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  </a>
+                </div>
+              ) : (
+                <div className="flex justify-center">
+                  <a
+                    href={stellarExpertUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="sidebar-stellar-expert-link"
+                    title={`${liveNetworkLabel} — View on Stellar Expert`}
+                    aria-label={`${liveNetworkLabel} — View on Stellar Expert`}
+                    className="inline-flex items-center justify-center"
+                  >
+                    <span className="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-pulse" />
+                  </a>
+                </div>
+              )
+            ) : !isCollapsed ? (
               <>
                 <div className="flex items-center justify-between mb-2">
                   <div className="text-xs font-bold text-zinc-900 dark:text-white uppercase tracking-wider">

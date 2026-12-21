@@ -3,6 +3,9 @@ import {
   BriefcaseBusiness,
   Check,
   ChevronDown,
+  ExternalLink,
+  Fingerprint,
+  FlaskConical,
   LayoutDashboard,
   LogOut,
   Pencil,
@@ -18,6 +21,11 @@ import {
   isBackupVerified,
   loadPassphraseFromVault,
 } from "../../lib/passphraseVault";
+import {
+  getLiveAccountExplorerUrl,
+  getLiveNetworkLabel,
+  isDemoSandboxConnector,
+} from "../../lib/sandboxMode";
 
 const ROLE_OPTIONS = [
   { value: "ADVERTISER", label: "Advertiser", page: "advertiser" },
@@ -50,12 +58,22 @@ function WalletUserMenu({
   onNavigate,
   compact = false,
 }: UserMenuProps & { userAddress: string }) {
-  const { userRole, xlmBalance, connectorType, updateUserRole, disconnectWallet } = useWeb3();
+  const {
+    userRole,
+    xlmBalance,
+    connectorType,
+    network,
+    updateUserRole,
+    connectWallet,
+    disconnectWallet,
+  } = useWeb3();
   const profileKey = userAddress ? `stormsale.profile.displayName.${userAddress}` : null;
   const [isOpen, setIsOpen] = useState(false);
   const [isEditingName, setIsEditingName] = useState(false);
   const [isUpdatingRole, setIsUpdatingRole] = useState(false);
   const [roleError, setRoleError] = useState<string | null>(null);
+  const [isUpgrading, setIsUpgrading] = useState(false);
+  const [upgradeError, setUpgradeError] = useState<string | null>(null);
   const [backupVerified, setBackupVerified] = useState(() => isBackupVerified(userAddress));
   const [backupPassphrase, setBackupPassphrase] = useState<string | null>(null);
   const [isSecurityOpen, setIsSecurityOpen] = useState(false);
@@ -115,6 +133,30 @@ function WalletUserMenu({
 
   const role = ROLE_OPTIONS.find((option) => option.value === userRole);
   const shortAddress = `${userAddress.slice(0, 6)}...${userAddress.slice(-4)}`;
+  const isSandbox = isDemoSandboxConnector(connectorType);
+  const isLiveSession = Boolean(userAddress && connectorType && !isSandbox);
+  const liveNetworkLabel = getLiveNetworkLabel(network);
+  const stellarExpertUrl = isLiveSession
+    ? getLiveAccountExplorerUrl(userAddress, network)
+    : null;
+
+  const handleUpgradeToLivePasskey = async () => {
+    if (isUpgrading) return;
+    setUpgradeError(null);
+    setIsUpgrading(true);
+    try {
+      await connectWallet("passkey");
+      setIsOpen(false);
+    } catch (err) {
+      setUpgradeError(
+        err instanceof Error
+          ? err.message
+          : "Could not switch to a live Testnet Passkey. Please try again.",
+      );
+    } finally {
+      setIsUpgrading(false);
+    }
+  };
 
   const saveDisplayName = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -179,6 +221,16 @@ function WalletUserMenu({
 
   return (
     <div className="relative flex items-center gap-2" ref={rootRef}>
+      {isSandbox && (
+        <span
+          data-testid="user-menu-sandbox-badge"
+          title="Demo Sandbox Mode — Simulated funds only, not on Stellar Testnet"
+          className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-300"
+        >
+          <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Demo Sandbox</span>
+        </span>
+      )}
       {connectorType === "passkey" && !backupVerified && (
         <button
           type="button"
@@ -228,6 +280,60 @@ function WalletUserMenu({
               {shortAddress}
             </p>
             <p data-testid="user-xlm-balance" className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{xlmBalance} XLM</p>
+
+            {isSandbox && (
+              <div className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 dark:border-amber-800/60 dark:bg-amber-950/40">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                  <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Demo Sandbox</span>
+                </div>
+                <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300/90">
+                  Simulated funds only. Switch to a live Passkey to transact on Stellar Testnet.
+                </p>
+                <button
+                  type="button"
+                  data-testid="upgrade-to-live-passkey-btn"
+                  onClick={() => void handleUpgradeToLivePasskey()}
+                  disabled={isUpgrading}
+                  className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-500 disabled:opacity-60"
+                >
+                  <Fingerprint className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {isUpgrading ? "Upgrading to Passkey..." : "Upgrade to Live Testnet Passkey"}
+                  </span>
+                </button>
+                {upgradeError && (
+                  <p
+                    role="alert"
+                    className="mt-2 rounded-md bg-rose-50 px-2 py-1.5 text-[11px] text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
+                  >
+                    {upgradeError}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {isLiveSession && stellarExpertUrl && (
+              <div
+                data-testid="user-menu-live-network-badge"
+                className="mt-2 flex flex-col gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-2 dark:border-emerald-800/60 dark:bg-emerald-950/30"
+              >
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                  <span>{liveNetworkLabel}</span>
+                </div>
+                <a
+                  href={stellarExpertUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="stellar-expert-account-link"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                >
+                  <span>View on Stellar Expert</span>
+                  <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                </a>
+              </div>
+            )}
           </div>
 
           {isEditingName ? (
