@@ -8,6 +8,8 @@ import {
   getTokenAllowanceQuery,
   approveTokenContractCall,
   isPausedContractQuery,
+  getWalletNetworkMismatch,
+  type WalletNetworkMismatch,
   type WalletType,
 } from "../lib/stellar";
 import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
@@ -32,6 +34,7 @@ import { TransactionStatusDrawer } from "../components/shared/TransactionStatusA
 import { useEvmProvider } from "../features/auth/web3/useEvmProvider";
 import { useSorobanOperations } from "../features/auth/web3/useSorobanOperations";
 import { setWeb3SentryContext } from "../lib/sentry";
+import { NetworkMismatchBanner } from "../components/shared/NetworkMismatchBanner";
 
 export type { OptimisticAction, Web3ContextType };
 
@@ -70,6 +73,35 @@ export function Web3Provider({
   });
   const [tokenAllowance, setTokenAllowance] = useState<number>(0);
   const [connectorType, setConnectorType] = useState<WalletType | null>(null);
+  const [networkMismatch, setNetworkMismatch] = useState<WalletNetworkMismatch | null>(null);
+
+  const checkWalletNetwork = useCallback(async () => {
+    if (connectorType !== "freighter") {
+      setNetworkMismatch(null);
+      return;
+    }
+    try {
+      const { getCurrentNetwork } = await import("../lib/stellar");
+      const walletNetwork = await getCurrentNetwork();
+      setNetwork(walletNetwork);
+      setNetworkMismatch(getWalletNetworkMismatch(walletNetwork));
+    } catch {
+      // Wallet unreachable: keep the last known state.
+    }
+  }, [connectorType]);
+
+  // Re-check while an extension wallet is connected so the banner
+  // auto-dismisses as soon as the user switches network.
+  useEffect(() => {
+    if (connectorType !== "freighter") return;
+    void checkWalletNetwork();
+    const interval = window.setInterval(() => void checkWalletNetwork(), 3000);
+    window.addEventListener("focus", checkWalletNetwork);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", checkWalletNetwork);
+    };
+  }, [connectorType, checkWalletNetwork]);
   const [isContractPaused, setIsContractPaused] = useState<boolean>(false);
 
   const refreshContractPaused = useCallback(async () => {
@@ -281,7 +313,9 @@ export function Web3Provider({
             );
           }
           address = await stellar.connectFreighterWallet();
-          setNetwork((await stellar.getCurrentNetwork?.()) ?? STELLAR_CONFIG.network);
+          const walletNetwork = (await stellar.getCurrentNetwork?.()) ?? STELLAR_CONFIG.network;
+          setNetwork(walletNetwork);
+          setNetworkMismatch(getWalletNetworkMismatch(walletNetwork));
         } else {
           const connectLegacy =
             type === "albedo" ? stellar.connectAlbedoWallet : stellar.connectXbullWallet;
@@ -292,6 +326,7 @@ export function Web3Provider({
           }
           address = await connectLegacy();
           setNetwork(STELLAR_CONFIG.network);
+          setNetworkMismatch(null);
         }
       } else if (type === "ledger") {
         const { connectLedgerDevice, DEFAULT_STELLAR_BIP_PATH } =
@@ -416,6 +451,7 @@ export function Web3Provider({
   };
 
   const disconnectWallet = () => {
+    setNetworkMismatch(null);
     setUserAddress(null);
     setUserRole(null);
     setIsConnected(false);
@@ -500,6 +536,7 @@ export function Web3Provider({
         isConnected,
         isStellarNetwork: network.toUpperCase() === "TESTNET" || network.toUpperCase() === "PUBLIC",
         network,
+        networkMismatch,
         xlmBalance,
         assetBalances,
         connectorType,
@@ -534,6 +571,7 @@ export function Web3Provider({
         authenticateSep10,
       }}
     >
+      <NetworkMismatchBanner mismatch={networkMismatch} />
       {children}
       <TransactionStatusDrawer
         announcement={announcement}
