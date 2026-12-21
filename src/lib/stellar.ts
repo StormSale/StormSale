@@ -2528,6 +2528,44 @@ export async function setCampaignOperatorContractCall(
 }
 
 /**
+ * Queries the on-chain role for a given address from the Soroban get_role contract method.
+ */
+export async function getRole(address: string): Promise<string> {
+  if (!address) return "None";
+  try {
+    return await rpcFallbackManager.executeWithFallback(async (server) => {
+      const contract = new Contract(STELLAR_CONFIG.contractId);
+      const dummyAccount = new Account(
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        "0",
+      );
+      const tx = new TransactionBuilder(dummyAccount, {
+        fee: BASE_FEE,
+        networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+      })
+        .addOperation(contract.call("get_role", new Address(address).toScVal()))
+        .setTimeout(30)
+        .build();
+
+      const sim = await server.simulateTransaction(tx);
+      if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+        const val = scValToNative(sim.result.retval);
+        if (typeof val === "string") return val;
+        if (val && typeof val === "object") {
+          const variant = Object.keys(val)[0] || String(val);
+          return variant;
+        }
+        return String(val || "None");
+      }
+      return "None";
+    });
+  } catch (error) {
+    console.warn("Failed to query on-chain role:", error);
+    return "None";
+  }
+}
+
+/**
  * Queries on-chain whether an address is an approved operator for a campaign.
  */
 export async function isOperatorContractQuery(
