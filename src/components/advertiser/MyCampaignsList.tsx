@@ -51,8 +51,10 @@ import {
   decodeSorobanContractError,
   formatStellarAddress,
   getCampaignContractQuery,
+  type CampaignContractData,
 } from "../../lib/stellar";
 import { STELLAR_CONFIG } from "../../config/stellar";
+import { fetchCampaignMetadataMap, mergeCampaignMetadata } from "../../lib/api";
 import {
   type AutoTopUpConfig,
   getDefaultAutoTopUpConfig,
@@ -102,6 +104,8 @@ export const MyCampaignsList = () => {
   const setStatusFilter = (value: CampaignFilters["statusFilter"]) =>
     setFilters((previous) => ({ ...previous, statusFilter: value }));
   const [refundingCampaignId, setRefundingCampaignId] = useState<string | null>(null);
+  const [refundConfirmCampaign, setRefundConfirmCampaign] = useState<Campaign | null>(null);
+  const [refundConfirmBudget, setRefundConfirmBudget] = useState<number | null>(null);
   const [activeMultiSigProposal, setActiveMultiSigProposal] =
     useState<MultiSigRefundProposal | null>(null);
   const [isMultiSigModalOpen, setIsMultiSigModalOpen] = useState(false);
@@ -151,12 +155,161 @@ export const MyCampaignsList = () => {
     advertiser: userAddress || undefined,
   });
 
+  // On-chain IDs of campaigns that came from the live indexer (never the
+  // demo fixtures 1-5); backend metadata is fetched for exactly these (#702).
+  const [liveCampaignIdsKey, setLiveCampaignIdsKey] = useState("");
+
   useEffect(() => {
-    if (indexerData?.campaigns && indexerData.campaigns.length > 0) {
+    let cancelled = false;
+
+    const stroopsToXlm = (value: unknown): number | undefined => {
+      if (typeof value === "bigint") return Number(value) / 1e7;
+      if (typeof value === "number" && Number.isFinite(value)) return value / 1e7;
+      if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) {
+        return Number(value) / 1e7;
+      }
+      return undefined;
+    };
+
+    const advertiserOf = (remote: IndexerCampaign): string | undefined =>
+      remote.advertiserAddress ||
+      (remote as unknown as { advertiser?: string }).advertiser ||
+      undefined;
+    const matchesAdvertiser = (remote: IndexerCampaign): boolean => {
+      const advertiser = advertiserOf(remote);
+      return (
+        !userAddress || !advertiser || advertiser.toLowerCase() === userAddress.toLowerCase()
+      );
+    };
+    const idsKeyOf = (remotes: IndexerCampaign[]): string =>
+      [
+        ...new Set(
+          remotes
+            .map((remote) => Number(remote.id))
+            .filter((id) => Number.isFinite(id) && id > 0),
+        ),
+      ]
+        .sort((a, b) => a - b)
+        .join(",");
+
+    // Build a complete Campaign row from an indexer record, preferring the
+    // live Soroban struct (remaining budget / commission / active) when the
+    // contract read succeeded.
+    const toCampaign = (
+      remote: IndexerCampaign,
+      onChain: CampaignContractData | null,
+    ): Campaign => {
+      const onChainId = Number(remote.id);
+      const escrowBalance =
+        stroopsToXlm(onChain?.remaining_budget) ?? remote.remainingEscrowBalance ?? 0;
+      const extra = remote as unknown as {
+        initialEscrowBalance?: number;
+        contractAddress?: string;
+      };
+      const escrowInitial =
+        stroopsToXlm(onChain?.budget) ??
+        extra.initialEscrowBalance ??
+        remote.budget ??
+        escrowBalance;
+      const commissionRate =
+        typeof onChain?.commissionRatePercent === "number"
+          ? onChain.commissionRatePercent
+          : typeof onChain?.commission_rate === "number"
+            ? onChain.commission_rate / 100
+            : remote.commissionRate;
+      const clearingSecs = onChain?.clearing_period ?? remote.clearingPeriodSecs;
+      const created = new Date(
+        remote.createdAt > 0 && remote.createdAt < 1e12
+          ? remote.createdAt * 1000
+          : remote.createdAt,
+      );
+      return {
+        id: remote.id,
+        onChainId: Number.isFinite(onChainId) ? onChainId : undefined,
+        name: remote.name || `Campaign #${remote.id}`,
+        status:
+          onChain && !onChain.active
+            ? "Completed"
+            : remote.status === "PAUSED"
+              ? "Paused"
+              : remote.status === "ACTIVE"
+                ? "Active"
+                : "Completed",
+        commissionRate,
+        clearingPeriod: `${Math.round(clearingSecs / 86400)} Days`,
+        totalSales: remote.totalSalesCount || 0,
+        totalRevenue: `${remote.totalVolumeXlm} XLM`,
+        totalCommissions: `${remote.totalPaidOutXlm} XLM`,
+        affiliates: 0,
+        createdAt: Number.isNaN(created.getTime())
+          ? ""
+          : created.toISOString().slice(0, 10),
+        contractAddress: extra.contractAddress || STELLAR_CONFIG.contractId,
+        escrowInitial: escrowInitial || escrowBalance || 1,
+        escrowBalance,
+        initialBudgetXlm: escrowInitial || escrowBalance || 1,
+        currentBalanceXlm: escrowBalance,
+        isRefunded:
+          Boolean(onChain && !onChain.active) && escrowBalance <= 0,
+      };
+    };
+
+    const hydrateLiveCampaigns = async () => {
+      if (!indexerData?.campaigns || indexerData.campaigns.length === 0) return;
+
+      if (isConnected && userAddress) {
+        // Live wallet: the list is exactly this advertiser's indexed
+        // campaigns hydrated from the contract — no mock fallback.
+        const indexed = indexerData.campaigns.filter(matchesAdvertiser);
+        if (indexed.length === 0) {
+          if (!cancelled) {
+            setCampaigns([]);
+            setLiveCampaignIdsKey("");
+          }
+          return;
+        }
+        const hydrated = await Promise.all(
+          indexed.map(async (remote) => {
+            let onChain: CampaignContractData | null = null;
+            try {
+              const numericId = Number(remote.id);
+              if (Number.isFinite(numericId) && numericId > 0) {
+                onChain = await getCampaignContractQuery(numericId);
+              }
+            } catch {
+              // Fall back to indexer data if the RPC query fails.
+            }
+            return toCampaign(remote, onChain);
+          }),
+        );
+        if (!cancelled) {
+          setCampaigns(hydrated);
+          setLiveCampaignIdsKey(idsKeyOf(indexed));
+        }
+        return;
+      }
+
+      // Not connected: merge indexer stats into the existing rows and insert
+      // live campaigns that are not fixture rows yet (e.g. a newly created
+      // campaign #42) so they and their backend metadata actually appear.
+      const fixtureIds = new Set(
+        initialMockCampaigns.flatMap((c) => [
+          c.id,
+          ...(typeof c.onChainId === "number" ? [String(c.onChainId)] : []),
+        ]),
+      );
+      const liveOnlyRemotes = indexerData.campaigns
+        .filter((remote) => !fixtureIds.has(remote.id))
+        .filter(matchesAdvertiser);
+      if (!cancelled) setLiveCampaignIdsKey(idsKeyOf(liveOnlyRemotes));
       setCampaigns((prev) => {
         const indexerMap = new Map(indexerData.campaigns.map((c) => [c.id, c]));
-        return prev.map((local) => {
-          const remote = indexerMap.get(local.id);
+        const merged = prev.map((local) => {
+          const remote =
+            indexerMap.get(local.id) ??
+            (typeof local.onChainId === "number"
+              ? indexerMap.get(String(local.onChainId))
+              : undefined);
           if (remote) {
             return {
               ...local,
@@ -169,9 +322,60 @@ export const MyCampaignsList = () => {
           }
           return local;
         });
+        const knownIds = new Set(
+          merged.flatMap((c) => [
+            c.id,
+            ...(typeof c.onChainId === "number" ? [String(c.onChainId)] : []),
+          ]),
+        );
+        const liveOnly = liveOnlyRemotes
+          .filter((remote) => !knownIds.has(remote.id))
+          .map((remote) => toCampaign(remote, null));
+        return liveOnly.length > 0 ? [...liveOnly, ...merged] : merged;
       });
-    }
-  }, [indexerData]);
+    };
+
+    void hydrateLiveCampaigns();
+    return () => {
+      cancelled = true;
+    };
+  }, [indexerData, isConnected, userAddress]);
+
+  // Merge live backend campaign metadata (name/description/product URL/
+  // brand) over live on-chain campaigns only (#702) — never the demo
+  // fixtures. Unavailable metadata leaves the existing display name, which
+  // for live campaigns is "Campaign #<id>".
+  useEffect(() => {
+    let cancelled = false;
+    const ids = liveCampaignIdsKey ? liveCampaignIdsKey.split(",").map(Number) : [];
+    if (ids.length === 0) return;
+    fetchCampaignMetadataMap(ids)
+      .then((metadataMap) => {
+        if (cancelled || metadataMap.size === 0) return;
+        setCampaigns((prev) =>
+          prev.map((campaign) => {
+            if (typeof campaign.onChainId !== "number") return campaign;
+            const metadata = metadataMap.get(campaign.onChainId);
+            if (!metadata) return campaign;
+            const merged = mergeCampaignMetadata(campaign.onChainId, metadata, campaign.name);
+            return {
+              ...campaign,
+              name: merged.name,
+              description: merged.description ?? campaign.description,
+              productUrl: merged.productUrl ?? campaign.productUrl,
+              brand: merged.brand ?? campaign.brand,
+            };
+          }),
+        );
+      })
+      .catch(() => {
+        // Backend unreachable: keep fallback display names.
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Refetch whenever the live campaign set changes.
+  }, [liveCampaignIdsKey]);
   const { showNotification } = useNotification();
   const { hasCapability, currentRole } = useOrganization();
   const canRefillEscrow = hasCapability("escrow:refill");
@@ -210,29 +414,32 @@ export const MyCampaignsList = () => {
         message: `Extending contract ${contractAddress} by 500,000 ledgers...`,
       });
 
+      if (!userAddress) {
+        throw new Error("Connect your wallet before extending contract TTL.");
+      }
       const res = await extendContractInstanceTTL({
         contractId: contractAddress,
-        callerAddress: userAddress || "GDX7...MOCK",
+        callerAddress: userAddress,
         extendToLedgers: 500000,
         walletType: (connectorType as any) || "freighter",
       });
 
       if (res.success) {
-        setCampaigns((prev) =>
-          prev.map((c) =>
-            c.id === campaignId
-              ? {
-                  ...c,
-                  ttlRemainingLedgers: (c.ttlRemainingLedgers ?? 0) + 500000,
-                }
-              : c,
-          ),
-        );
+        if (res.newRemainingLedgers !== null) {
+          const remaining = res.newRemainingLedgers;
+          setCampaigns((prev) =>
+            prev.map((c) =>
+              c.id === campaignId ? { ...c, ttlRemainingLedgers: remaining } : c,
+            ),
+          );
+        }
 
         showNotification({
-          type: "success",
-          title: "State Rent Extended",
-          message: `Successfully extended ${contractAddress} by 500,000 ledgers.`,
+          type: res.refreshError ? "warning" : "success",
+          title: res.refreshError ? "Extension Confirmed — Refresh Failed" : "State Rent Extended",
+          message:
+            res.message ||
+            `Successfully extended ${contractAddress}. Tx: ${res.txHash}`,
         });
       } else {
         showNotification({
@@ -245,7 +452,7 @@ export const MyCampaignsList = () => {
       showNotification({
         type: "error",
         title: "Extension Error",
-        message: err.message || "An unexpected error occurred",
+        message: decodeSorobanContractError(err) || "An unexpected error occurred",
       });
     } finally {
       setExtendingId(null);
@@ -286,7 +493,7 @@ export const MyCampaignsList = () => {
       const result = await depositEscrowRefillContractCall({
         campaignId: campaign.id,
         amountXlm,
-        callerAddress: userAddress || "GDX7...MOCK",
+        callerAddress: userAddress || "",
         walletType: (connectorType as any) || "freighter",
       });
 
@@ -319,7 +526,7 @@ export const MyCampaignsList = () => {
       showNotification({
         type: "error",
         title: "Refill Error",
-        message: err.message || "An unexpected error occurred",
+        message: decodeSorobanContractError(err) || "An unexpected error occurred",
       });
     } finally {
       setRefillingId(null);
@@ -390,7 +597,7 @@ export const MyCampaignsList = () => {
           }`,
         });
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "Failed to authorize token allowance";
+        const msg = decodeSorobanContractError(err) || "Failed to authorize token allowance";
         showNotification({
           type: "error",
           title: "Allowance Approval Failed",
@@ -738,19 +945,27 @@ export const MyCampaignsList = () => {
       const result = await refundCampaignEscrow(parseInt(campaign.id) || 1);
 
       setCampaigns((prev) =>
-        prev.map((c) => (c.id === campaign.id ? { ...c, escrowBalance: 0, isRefunded: true } : c)),
+        prev.map((c) =>
+          c.id === campaign.id
+            ? { ...c, status: "Completed", escrowBalance: 0, isRefunded: true }
+            : c,
+        ),
       );
+
+      const expertUrl = result.txHash
+        ? `https://stellar.expert/explorer/testnet/tx/${result.txHash}`
+        : null;
 
       showNotification({
         type: "success",
         title: "Escrow Refund Confirmed!",
         message: `Successfully refunded ${refundAmount.toLocaleString()} XLM to ${
           userAddress ? formatStellarAddress(userAddress) : "your wallet"
-        }. Tx: ${result.txHash ? result.txHash.slice(0, 10) + "..." : "Confirmed"}`,
+        }.${expertUrl ? ` View on Stellar Expert: ${expertUrl}` : ""}`,
       });
     } catch (error: unknown) {
       console.error("Error refunding escrow:", error);
-      const message = error instanceof Error ? error.message : "Failed to refund campaign escrow";
+      const message = decodeSorobanContractError(error) || "Failed to refund campaign escrow";
       showNotification({
         type: "error",
         title: "Refund Failed",
@@ -1094,10 +1309,14 @@ export const MyCampaignsList = () => {
               <Users className="w-10 h-10 text-zinc-400 dark:text-zinc-500" />
             </div>
             <h3 className="text-xl font-bold text-zinc-900 dark:text-white mb-2">
-              No campaigns found
+              {isConnected && campaigns.length === 0
+                ? "Create your first live campaign"
+                : "No campaigns found"}
             </h3>
             <p className="text-zinc-500 dark:text-zinc-400 mb-8">
-              Try adjusting your search query or filter settings.
+              {isConnected && campaigns.length === 0
+                ? "No on-chain campaigns were found for your connected wallet."
+                : "Try adjusting your search query or filter settings."}
             </p>
           </CardContent>
         </Card>
@@ -1159,6 +1378,27 @@ export const MyCampaignsList = () => {
                         <div className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500 mt-0.5">
                           {campaign.contractAddress}
                         </div>
+                        {campaign.description && (
+                          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                            {campaign.description}
+                          </p>
+                        )}
+                        {(campaign.brand || campaign.productUrl) && (
+                          <p className="text-[11px] text-zinc-400 dark:text-zinc-500 mt-0.5">
+                            {campaign.brand}
+                            {campaign.brand && campaign.productUrl ? " · " : ""}
+                            {campaign.productUrl && (
+                              <a
+                                href={campaign.productUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="underline hover:text-indigo-500"
+                              >
+                                {campaign.productUrl}
+                              </a>
+                            )}
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -1748,6 +1988,50 @@ export const MyCampaignsList = () => {
           setMultiSigVersion((v) => v + 1);
         }}
       />
+      {/* Issue #693: Live Escrow Refund Confirmation Dialog */}
+      {refundConfirmCampaign && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm Escrow Refund"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 p-6 shadow-xl space-y-4">
+            <h4 className="text-lg font-bold text-zinc-900 dark:text-white">
+              Confirm Escrow Refund
+            </h4>
+            <p className="text-sm text-zinc-600 dark:text-zinc-300">
+              Closing <strong>{refundConfirmCampaign.name}</strong> will mark it as Closed and
+              refund{" "}
+              <strong>
+                {(refundConfirmBudget ?? refundConfirmCampaign.escrowBalance).toLocaleString()} XLM
+              </strong>{" "}
+              from Soroban escrow to your wallet.
+            </p>
+            <div className="flex justify-end gap-3 pt-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setRefundConfirmCampaign(null);
+                  setRefundConfirmBudget(null);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={() => {
+                  const target = refundConfirmCampaign;
+                  setRefundConfirmCampaign(null);
+                  setRefundConfirmBudget(null);
+                  void handleRefund(target);
+                }}
+              >
+                Confirm Refund
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

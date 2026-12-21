@@ -1,7 +1,11 @@
 import React, { useContext, useEffect, useState } from "react";
 import { type AdvertiserBrandConfig, evaluateWcagCompliance } from "../../lib/branding";
 import { Web3Context } from "../../context/Web3Context";
-import { getCampaignContractQuery, type CampaignContractData } from "../../lib/stellar";
+import {
+  decodeSorobanContractError,
+  getCampaignContractQuery,
+  type CampaignContractData,
+} from "../../lib/stellar";
 import { isValidReferralStellarAddress, parseCampaignIdParam } from "../../lib/referralAttribution";
 import { useCheckoutAttribution } from "../../hooks/useCheckoutAttribution";
 import { fetchCampaign } from "../../utils/api";
@@ -19,6 +23,7 @@ import {
 } from "lucide-react";
 import { Button } from "../ui/button";
 import { useCampaignWatchlist } from "../../hooks/useCampaignWatchlist";
+import { mergeCampaignMetadata } from "../../lib/api";
 
 interface BrandedCampaignViewProps {
   brandConfig: AdvertiserBrandConfig;
@@ -32,6 +37,8 @@ interface CampaignBackendMetadata {
   name?: string;
   description?: string;
   category?: string;
+  productUrl?: string;
+  brand?: string;
 }
 
 type CampaignLoadState =
@@ -99,13 +106,31 @@ function metadataString(value: unknown): string | undefined {
 
 function toBackendMetadata(value: unknown): CampaignBackendMetadata | null {
   if (!value || typeof value !== "object") return null;
-  const record = value as Record<string, unknown>;
+  let record = value as Record<string, unknown>;
+  // Accept { data | campaign | metadata } envelopes like the #702 client.
+  for (const key of ["data", "campaign", "metadata"]) {
+    const inner = record[key];
+    if (inner && typeof inner === "object" && !Array.isArray(inner)) {
+      record = inner as Record<string, unknown>;
+      break;
+    }
+  }
   const metadata: CampaignBackendMetadata = {
-    name: metadataString(record.name ?? record.title),
-    description: metadataString(record.description),
+    name: metadataString(record.name ?? record.title ?? record.campaignName),
+    description: metadataString(record.description ?? record.desc),
     category: metadataString(record.category),
+    productUrl: metadataString(
+      record.productUrl ?? record.product_url ?? record.url ?? record.externalUrl,
+    ),
+    brand: metadataString(record.brand ?? record.brandName ?? record.brand_name),
   };
-  return metadata.name || metadata.description || metadata.category ? metadata : null;
+  return metadata.name ||
+    metadata.description ||
+    metadata.category ||
+    metadata.productUrl ||
+    metadata.brand
+    ? metadata
+    : null;
 }
 
 function shortAddress(address: string): string {
@@ -171,9 +196,8 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
         setLoadState({
           status: "error",
           message:
-            contractResult.reason instanceof Error
-              ? contractResult.reason.message
-              : "Could not read this campaign from Stellar.",
+            decodeSorobanContractError(contractResult.reason) ||
+            "Could not read this campaign from Stellar.",
         });
         return;
       }
@@ -200,6 +224,26 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
   // Stellar address; otherwise it re-shares the attributed affiliate.
   const shareableRef =
     userAddress && isValidReferralStellarAddress(userAddress) ? userAddress : attributedAffiliate;
+
+  // Merge backend metadata (name/description/product URL/brand, #702) over
+  // the live campaign; unavailable metadata falls back to "Campaign #<id>".
+  const backendMetadata = loadState.status === "loaded" ? loadState.metadata : null;
+  const mergedMetadata = campaign
+    ? mergeCampaignMetadata(
+        campaign.id,
+        backendMetadata
+          ? {
+              campaignId: campaign.id,
+              name: backendMetadata.name,
+              description: backendMetadata.description,
+              productUrl: backendMetadata.productUrl,
+              brand: backendMetadata.brand,
+            }
+          : null,
+      )
+    : null;
+  const displayName =
+    mergedMetadata?.name ?? (campaign ? `Campaign #${campaign.id}` : "");
 
   const handleCopyReferralLink = async (campaignId: number) => {
     if (typeof window === "undefined") return;
@@ -259,7 +303,7 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
     } catch (err) {
       setSaleReceipt({
         campaignId,
-        error: err instanceof Error ? err.message : "Could not record referral sale.",
+        error: decodeSorobanContractError(err) || "Could not record referral sale.",
       });
     } finally {
       setPurchasingCampaignId(null);
@@ -561,45 +605,48 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
                     {availability.label}
                   </span>
                   <div className="flex items-center gap-2">
-                    <span className="text-emerald-600 dark:text-emerald-400 font-bold flex items-center">
-                      <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
-                      Escrow Funded
-                    </span>
                     <button
                       type="button"
                       onClick={() =>
                         toggleCampaign({
-                          id: String(camp.id),
-                          name: camp.name,
-                          advertiser: brandConfig.brandName,
-                          category: camp.category,
-                          asset: "XLM",
-                          commissionRate: camp.commission,
-                          clearingPeriod: `${camp.clearingDays} Days`,
-                          totalPool: camp.escrowLocked,
-                          description: `Avg affiliate payout ${camp.avgPayout} with ${camp.clearingDays}-day clearing.`,
-                          status: "active",
+                          id: String(campaign.id),
+                          name: displayName,
+                          advertiser: mergedMetadata?.brand || brandConfig.brandName,
+                          category: backendMetadata?.category || "Live Campaign",
+                          asset: campaign.assetCode ?? (campaign.asset ? "units" : "XLM"),
+                          commissionRate: formatCampaignCommission(campaign.commission_rate),
+                          clearingPeriod: formatClearingPeriod(campaign.clearing_period),
+                          totalPool: formatCampaignBudget(
+                            campaign.remaining_budget,
+                            campaign.assetCode ?? (campaign.asset ? "units" : "XLM"),
+                          ),
+                          description:
+                            mergedMetadata?.description ||
+                            `Live campaign #${campaign.id} on Stellar escrow.`,
+                          status: availability.purchasable ? "active" : "ended",
+                          escrowReserve: Number(campaign.remaining_budget) / 10_000_000,
+                          escrowAsset: campaign.assetCode ?? "XLM",
                         })
                       }
-                      data-testid={`branded-watchlist-toggle-${camp.id}`}
-                      aria-pressed={isWatched(String(camp.id))}
+                      data-testid={`branded-watchlist-toggle-${campaign.id}`}
+                      aria-pressed={isWatched(String(campaign.id))}
                       aria-label={
-                        isWatched(String(camp.id))
-                          ? `Remove ${camp.name} from watchlist`
-                          : `Add ${camp.name} to watchlist`
+                        isWatched(String(campaign.id))
+                          ? `Remove ${displayName} from watchlist`
+                          : `Add ${displayName} to watchlist`
                       }
                       title={
-                        isWatched(String(camp.id))
+                        isWatched(String(campaign.id))
                           ? "Remove from My Watchlist"
                           : "Bookmark to My Watchlist"
                       }
                       className={`rounded-lg border p-1.5 transition-colors ${
-                        isWatched(String(camp.id))
+                        isWatched(String(campaign.id))
                           ? "border-amber-200 bg-amber-50 text-amber-500 dark:border-amber-500/30 dark:bg-amber-500/10"
                           : "border-slate-200 bg-white text-zinc-400 hover:border-amber-300 hover:text-amber-500 dark:border-zinc-700 dark:bg-zinc-900"
                       }`}
                     >
-                      {isWatched(String(camp.id)) ? (
+                      {isWatched(String(campaign.id)) ? (
                         <Star className="w-3.5 h-3.5 fill-current" />
                       ) : (
                         <StarOff className="w-3.5 h-3.5" />
@@ -609,12 +656,27 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
                 </div>
 
                 <h4 className="text-lg font-bold text-zinc-900 dark:text-white mt-1">
-                  {loadState.metadata?.name ?? `Campaign #${campaign.id}`}
+                  {displayName}
                 </h4>
-                {(loadState.metadata?.description || loadState.metadata?.category) && (
+                {backendMetadata?.category && (
                   <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                    {loadState.metadata.description ?? `Category: ${loadState.metadata.category}`}
+                    Category: {backendMetadata.category}
                   </p>
+                )}
+                {mergedMetadata?.description && (
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                    {mergedMetadata.description}
+                  </p>
+                )}
+                {mergedMetadata?.productUrl && (
+                  <a
+                    href={mergedMetadata.productUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs underline hover:opacity-80"
+                  >
+                    {mergedMetadata.brand || "View product"}
+                  </a>
                 )}
 
                 <div className="mt-6 p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/50 space-y-2 text-xs">

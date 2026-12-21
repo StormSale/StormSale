@@ -251,14 +251,14 @@ export async function topUpCampaignEscrowContractCall(
   advertiserAddress: string,
   campaignId: number,
   amount: number,
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
   assetCode: SupportedEscrowAssetCode = "XLM",
 ): Promise<{ success: boolean; txHash: string; toppedUpAmount: number }> {
   if (!advertiserAddress) throw new Error("Wallet not connected");
   if (amount <= 0) throw new Error("Top-up amount must be greater than zero");
 
   if (
-    walletType === "mock" ||
+    walletType === "demo" ||
     advertiserAddress.startsWith("GASTORMSALE7") ||
     (typeof (globalThis as any).process !== "undefined" &&
       (globalThis as any).process?.env?.NODE_ENV === "test")
@@ -292,7 +292,7 @@ export async function topUpCampaignEscrowContractCall(
 
   const result = await stellarOperations.invokeSorobanMethod(
     advertiserAddress,
-    "top_up_budget",
+    "top_up_escrow",
     args,
     walletType,
   );

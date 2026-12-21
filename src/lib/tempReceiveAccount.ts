@@ -33,7 +33,7 @@ function getSubtle(): SubtleCrypto {
   return subtle;
 }
 
-function randomBytes(length: number): Uint8Array {
+function randomBytes(length: number): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(length);
   globalThis.crypto.getRandomValues(bytes);
   return bytes;
@@ -41,7 +41,7 @@ function randomBytes(length: number): Uint8Array {
 
 async function loadOrCreateDeviceKey(): Promise<CryptoKey> {
   const existing = globalThis.localStorage?.getItem(DEVICE_KEY_STORAGE);
-  const raw = existing
+  const raw: Uint8Array<ArrayBuffer> = existing
     ? Uint8Array.from(JSON.parse(existing) as number[])
     : randomBytes(32);
   if (!existing) {
