@@ -48,6 +48,98 @@ export interface SorobanInvokeResult {
   resultValue?: any;
 }
 
+export type StellarNetworkName = "TESTNET" | "PUBLIC";
+
+/**
+ * Normalises the many ways wallets name a network (Freighter returns
+ * "TESTNET"/"PUBLIC", others return passphrases or "mainnet") to a canonical
+ * name. Unknown values are returned upper-cased so they still count as a mismatch.
+ */
+export function normalizeWalletNetwork(raw: string): string {
+  const value = raw.trim().toUpperCase();
+  if (value === "PUBLIC" || value === "MAINNET" || value.startsWith("PUBLIC GLOBAL STELLAR NETWORK")) {
+    return "PUBLIC";
+  }
+  if (value === "TESTNET" || value.startsWith("TEST SDF NETWORK")) return "TESTNET";
+  return value;
+}
+
+export function describeNetwork(network: string): string {
+  const normalized = normalizeWalletNetwork(network);
+  if (normalized === "PUBLIC") return "Mainnet (Public)";
+  if (normalized === "TESTNET") return "Testnet";
+  return network;
+}
+
+export interface WalletNetworkMismatch {
+  walletNetwork: string;
+  expectedNetwork: string;
+  message: string;
+}
+
+/** Returns mismatch details, or null when the wallet is on the configured network. */
+export function getWalletNetworkMismatch(
+  walletNetwork: string,
+  expectedNetwork: string = STELLAR_CONFIG.network,
+): WalletNetworkMismatch | null {
+  if (normalizeWalletNetwork(walletNetwork) === normalizeWalletNetwork(expectedNetwork)) {
+    return null;
+  }
+  const expected = describeNetwork(expectedNetwork);
+  return {
+    walletNetwork,
+    expectedNetwork,
+    message: `Your wallet is set to ${describeNetwork(walletNetwork)}, but StormSale is running on ${expected}. Open your wallet's network settings and switch to ${expected} to continue.`,
+  };
+}
+
+export class WalletNetworkMismatchError extends Error {
+  readonly mismatch: WalletNetworkMismatch;
+  constructor(mismatch: WalletNetworkMismatch) {
+    super(mismatch.message);
+    this.name = "WalletNetworkMismatchError";
+    this.mismatch = mismatch;
+  }
+}
+
+/**
+ * Reads the network currently selected in the Freighter extension.
+ * Returns the wallet's reported network (e.g. "TESTNET" / "PUBLIC").
+ */
+export async function getCurrentNetwork(): Promise<string> {
+  const { getNetwork } = await import("@stellar/freighter-api");
+  const res = await Promise.race([
+    getNetwork(),
+    new Promise<never>((_, reject) =>
+      setTimeout(
+        () => reject(new Error("Freighter did not respond. Unlock the extension and retry.")),
+        5000,
+      ),
+    ),
+  ]);
+  if (res.error) {
+    throw new Error(
+      typeof res.error === "string" ? res.error : res.error.message || "Unable to read wallet network.",
+    );
+  }
+  return res.network;
+}
+
+/**
+ * Throws WalletNetworkMismatchError when an extension wallet is on a different
+ * network than STELLAR_CONFIG.network. Wallets that sign locally (passkey,
+ * passphrase, demo) or expose no network query are never blocked.
+ */
+export async function assertWalletNetworkMatches(
+  walletType: WalletType,
+  readNetwork: () => Promise<string> = getCurrentNetwork,
+): Promise<void> {
+  // xBull exposes no network query, so only Freighter can be verified.
+  if (walletType !== "freighter") return;
+  const mismatch = getWalletNetworkMismatch(await readNetwork());
+  if (mismatch) throw new WalletNetworkMismatchError(mismatch);
+}
+
 /**
  * Unified cryptographic transaction signing dispatcher (Passkey / Passphrase / Demo).
  */
@@ -55,6 +147,7 @@ export async function signWalletTransaction(
   preparedXdr: string,
   walletType: WalletType,
 ): Promise<string> {
+  await assertWalletNetworkMatches(walletType);
   if (walletType === "passkey") {
     const { signXdrWithPasskey } = await import("./passkeySigner");
     return await signXdrWithPasskey(preparedXdr, STELLAR_CONFIG.networkPassphrase);
@@ -726,6 +819,9 @@ export async function invokeSorobanMethod(
       resultValue: 1,
     };
   }
+
+  // Fail fast with a clear message instead of a confusing simulation error.
+  await assertWalletNetworkMatches(walletType);
 
   const targetContractId = contractIdOverride || STELLAR_CONFIG.contractId;
 

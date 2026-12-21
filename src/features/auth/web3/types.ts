@@ -1,4 +1,4 @@
-import type { WalletType } from "../../../lib/stellar";
+import type { WalletType, WalletNetworkMismatch } from "../../../lib/stellar";
 import type { SupportedEscrowAssetCode } from "../../../config/stellar";
 import type { ClaimableCampaignItem, BatchClaimReceipt } from "../../../lib/batchClaim";
 import type { SplitPlan } from "../../../lib/commissionSplit";
@@ -42,6 +42,8 @@ export interface Web3ContextType {
   isConnected: boolean;
   isStellarNetwork: boolean;
   network: string;
+  /** Set while the connected wallet is on a different network than STELLAR_CONFIG.network. */
+  networkMismatch: WalletNetworkMismatch | null;
   xlmBalance: string;
   assetBalances: Record<SupportedEscrowAssetCode, string>;
   connectorType: WalletType | null;
