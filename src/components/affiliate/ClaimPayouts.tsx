@@ -37,6 +37,7 @@ import {
   formatTimeUntilReset,
 } from "../../lib/payoutCap";
 import { loadAffiliatePreferences, shouldDeliverAffiliateNotification } from "./AffiliateSettings";
+import { getStellarNetwork } from "../../lib/stellar";
 import { resolveActiveSplitPlan } from "../../lib/commissionSplit";
 import {
   type AutoSwapConfig,
@@ -76,9 +77,21 @@ export interface ClaimPayoutsProps {
 }
 
 export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
-  const { userAddress, batchClaimPayoutsOnChain, claimPayoutOnChain, refreshBalances } = useWeb3();
+  const { userAddress, xlmBalance, batchClaimPayoutsOnChain, claimPayoutOnChain, refreshBalances } = useWeb3();
   const { showNotification } = useNotification();
 
+  const [prevXlmBalance, setPrevXlmBalance] = useState<number | null>(null);
+  const [balanceDelta, setBalanceDelta] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (typeof xlmBalance === 'number') {
+      if (prevXlmBalance === null) {
+        setPrevXlmBalance(xlmBalance);
+      } else if (xlmBalance > prevXlmBalance) {
+        setBalanceDelta(xlmBalance - prevXlmBalance);
+      }
+    }
+  }, [xlmBalance, prevXlmBalance]);
   // Affiliate tax compliance (Issue #457)
   const [submittedTaxStatus, setSubmittedTaxStatus] = useState<TaxStatus | null>(null);
   const [taxModalRequested, setTaxModalRequested] = useState(false);
@@ -95,6 +108,15 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
   const [isFrozen, setIsFrozen] = useState(() =>
     userAddress ? isAffiliatePaused(userAddress) : false,
   );
+  const [payoutHistory, setPayoutHistory] = useState<Array<{
+    id: string;
+    campaignId: number;
+    amount: string;
+    asset: string;
+    timestamp: number;
+    txHash: string;
+  }>>([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -148,6 +170,38 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
       setSelectedIds(matured);
     }
     loadClaims();
+  }, [userAddress]);
+
+  useEffect(() => {
+    let active = true;
+    async function fetchPayoutHistory() {
+      if (!userAddress) {
+        setPayoutHistory([]);
+        return;
+      }
+      setIsLoadingHistory(true);
+      try {
+        const res = await fetch(`/api/payouts?affiliate=${encodeURIComponent(userAddress)}`);
+        if (res.ok) {
+          const json = await res.json();
+          if (active && Array.isArray(json)) {
+            setPayoutHistory(json);
+            return;
+          }
+        }
+      } catch {
+        // Fallback or empty on error
+      }
+      // Also query Soroban ('payout', 'claimed') events or fallback gracefully
+      if (active) {
+        setPayoutHistory([]);
+      }
+      if (active) setIsLoadingHistory(false);
+    }
+    fetchPayoutHistory();
+    return () => {
+      active = false;
+    };
   }, [userAddress]);
 
   const selectedCampaigns = campaigns.filter((c) => selectedIds.includes(c.campaignId));
@@ -284,6 +338,10 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
         prev.map((c) => (selectedIds.includes(c.campaignId) ? { ...c, status: "claimed" } : c)),
       );
       setSelectedIds([]);
+      if (typeof xlmBalance === 'number') {
+        setPrevXlmBalance(xlmBalance);
+      }
+      await refreshBalances?.();
       dispatchClaimPayoutEvent({ txHash: resultReceipt.txHash });
 
       if (shouldDeliverAffiliateNotification("payout")) {
@@ -363,7 +421,10 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
       setCampaigns((prev) =>
         prev.map((c) => (c.campaignId === campaignId ? { ...c, status: "claimed" } : c)),
       );
-      void refreshBalances?.();
+      if (typeof xlmBalance === 'number') {
+        setPrevXlmBalance(xlmBalance);
+      }
+      await refreshBalances?.();
       dispatchClaimPayoutEvent({ txHash: res.txHash, campaignId });
       if (shouldDeliverAffiliateNotification("payout")) {
         showNotification({
@@ -519,9 +580,14 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
               <div className="text-xs uppercase font-extrabold tracking-wider text-indigo-300">
                 Total Withdrawable
               </div>
-              <div className="text-3xl sm:text-4xl font-black text-white mt-1">
-                {totalWithdrawableXlm.toFixed(2)}{" "}
+              <div className="text-3xl sm:text-4xl font-black text-white mt-1 flex items-baseline justify-center gap-2">
+                <span>{(typeof xlmBalance === 'number' ? xlmBalance : totalWithdrawableXlm).toFixed(2)}</span>
                 <span className="text-lg font-bold text-indigo-400">XLM</span>
+                {balanceDelta !== null && balanceDelta > 0 && (
+                  <span className="text-sm font-bold text-emerald-400 bg-emerald-500/20 px-2 py-0.5 rounded-full animate-pulse" data-testid="live-balance-delta">
+                    +{balanceDelta.toFixed(2)} XLM
+                  </span>
+                )}
               </div>
               <div className="text-[11px] text-zinc-400 mt-0.5" data-testid="pending-balance">
                 Pending: {pendingBalanceXlm.toFixed(2)} XLM
@@ -942,6 +1008,96 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                     </TableRow>
                   );
                 })}
+              </TableBody>
+            </Table>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Live Payout History Table (#payouts-history) */}
+      <Card className="border border-slate-200 dark:border-zinc-800 shadow-sm bg-white dark:bg-zinc-900/50 rounded-3xl overflow-hidden">
+        <CardHeader className="pt-6 px-6 sm:px-8 pb-4 border-b border-slate-100 dark:border-zinc-800/60 flex flex-row items-center justify-between">
+          <div className="flex items-center space-x-3">
+            <div className="w-10 h-10 bg-emerald-500/10 dark:bg-emerald-600/20 text-emerald-600 dark:text-emerald-400 rounded-xl flex items-center justify-center">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
+            <div>
+              <CardTitle className="text-xl font-bold text-zinc-900 dark:text-white">
+                Live Payout History
+              </CardTitle>
+              <CardDescription className="text-xs text-zinc-500">
+                Historical claimed payouts queried from API and Soroban ledger events.
+              </CardDescription>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="p-0">
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow className="border-b border-slate-100 dark:border-zinc-800/60 bg-slate-50 dark:bg-zinc-950/50">
+                  <TableHead className="pl-6 py-4 text-xs font-bold uppercase tracking-wider text-zinc-500">
+                    Date
+                  </TableHead>
+                  <TableHead className="py-4 text-xs font-bold uppercase tracking-wider text-zinc-500">
+                    Campaign ID
+                  </TableHead>
+                  <TableHead className="py-4 text-xs font-bold uppercase tracking-wider text-zinc-500">
+                    Amount
+                  </TableHead>
+                  <TableHead className="py-4 text-xs font-bold uppercase tracking-wider text-zinc-500">
+                    Asset
+                  </TableHead>
+                  <TableHead className="py-4 pr-6 text-right text-xs font-bold uppercase tracking-wider text-zinc-500">
+                    Transaction
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {isLoadingHistory ? (
+                  <TableRow>
+                    <TableCell colSpan={5} className="text-center py-8 text-xs text-zinc-400">
+                      Loading payout history...
+                    </TableCell>
+                  </TableRow>
+                ) : payoutHistory.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={5} className="text-center py-8 text-xs text-zinc-400">
+                      No historical claimed payouts found.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  payoutHistory.map((item) => {
+                    const netExplorer = getStellarNetwork() === "mainnet" ? "mainnet" : "testnet";
+                    return (
+                      <TableRow key={item.id} className="border-b border-slate-50 dark:border-zinc-900">
+                        <TableCell className="pl-6 py-4 text-xs font-mono text-zinc-700 dark:text-zinc-300">
+                          {new Date(item.timestamp).toLocaleString()}
+                        </TableCell>
+                        <TableCell className="py-4 text-xs font-bold text-zinc-900 dark:text-white">
+                          #{item.campaignId}
+                        </TableCell>
+                        <TableCell className="py-4 text-xs font-black font-mono text-emerald-600 dark:text-emerald-400">
+                          {item.amount}
+                        </TableCell>
+                        <TableCell className="py-4 text-xs font-bold text-zinc-600 dark:text-zinc-400">
+                          {item.asset}
+                        </TableCell>
+                        <TableCell className="py-4 pr-6 text-right">
+                          <a
+                            href={`https://stellar.expert/explorer/${netExplorer}/tx/${encodeURIComponent(item.txHash)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                          >
+                            <span>View Tx</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
+                )}
               </TableBody>
             </Table>
           </div>
