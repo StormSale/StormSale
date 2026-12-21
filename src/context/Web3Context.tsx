@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback, useEffect } from "react";
+import { createContext, useContext, useState, useCallback, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
   fetchXlmBalance,
@@ -8,8 +8,11 @@ import {
   getTokenAllowanceQuery,
   approveTokenContractCall,
   isPausedContractQuery,
+  subscribeToFreighterAccountChanges,
+  subscribeToAlbedoAccountChanges,
   type WalletType,
 } from "../lib/stellar";
+import { fetchOnChainRole } from "../lib/advertiserLive";
 import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
 import type { SupportedEscrowAssetCode } from "../config/stellar";
 import { registerUser } from "../utils/api";
@@ -491,6 +494,77 @@ export function Web3Provider({
     refreshTokenAllowance,
     executeWithOptimismAndQueue: txQueueState.executeWithOptimismAndQueue,
   });
+
+  const userAddressRef = useRef<string | null>(userAddress);
+  useEffect(() => {
+    userAddressRef.current = userAddress;
+  }, [userAddress]);
+
+  useEffect(() => {
+    if (!isConnected || !connectorType) return;
+    if (connectorType !== "freighter" && connectorType !== "albedo") return;
+
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    const activeConnector = connectorType;
+
+    const handleAccountChange = (nextAddress: string, nextNetwork?: string) => {
+      const address = nextAddress.trim();
+      if (!address) return;
+      if (address === userAddressRef.current) {
+        if (nextNetwork) setNetwork(nextNetwork);
+        return;
+      }
+
+      userAddressRef.current = address;
+      setUserAddress(address);
+      setIsConnected(true);
+      if (nextNetwork) setNetwork(nextNetwork);
+      setSep10Session(null);
+      clearSep10Session();
+      txQueueState.clearQueueState();
+
+      if (address.startsWith("GASTORMSALE7")) {
+        return;
+      }
+
+      // Refresh account-scoped live state for the newly selected wallet.
+      void multiSigState.refreshMultiSigInfo(address);
+      void refreshBalance(address, activeConnector);
+      void refreshTokenAllowance(undefined, "XLM", address);
+      void syncUserWithBackend(address);
+      void fetchOnChainRole(address)
+        .then((role) => {
+          if (role) setUserRole(role);
+        })
+        .catch((err) => {
+          console.warn("Could not refresh on-chain role after account change:", err);
+        });
+    };
+
+    try {
+      const subscribe =
+        activeConnector === "freighter"
+          ? subscribeToFreighterAccountChanges
+          : subscribeToAlbedoAccountChanges;
+      const cleanup = subscribe(handleAccountChange);
+      if (cancelled) {
+        cleanup();
+      } else {
+        unsubscribe = cleanup;
+      }
+    } catch (err) {
+      console.warn("Could not subscribe to wallet account changes:", err);
+    }
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+    // Only reconnect the watcher when the active connector changes or the
+    // wallet disconnects; handlers read the latest account via userAddressRef.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectorType, isConnected]);
 
   return (
     <Web3Context.Provider

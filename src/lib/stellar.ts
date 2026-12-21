@@ -48,13 +48,488 @@ export interface SorobanInvokeResult {
   resultValue?: any;
 }
 
+export type AccountChangeCallback = (address: string, network?: string) => void;
+
+const FREIGHTER_EXTENSION_MISSING_MESSAGE =
+  "Freighter wallet extension is not detected. If on mobile, please use Albedo (Web Wallet) or Demo Account.";
+
 /**
- * Unified cryptographic transaction signing dispatcher (Passkey / Passphrase / Demo).
+ * Checks if the Freighter wallet extension is installed and available in the browser.
+ * The API is imported lazily so tests/configurations that only exercise other
+ * connectors do not require every Freighter export at module load time.
+ */
+export async function checkFreighterInstalled(): Promise<boolean> {
+  try {
+    const freighter = await import("@stellar/freighter-api");
+    const result = await freighter.isConnected();
+    return Boolean(result && !result.error);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Requests access from Freighter wallet and returns the active public key.
+ */
+export async function connectFreighterWallet(): Promise<string> {
+  const isInstalled = await checkFreighterInstalled();
+  if (!isInstalled) {
+    throw new Error(FREIGHTER_EXTENSION_MISSING_MESSAGE);
+  }
+
+  const freighter = await import("@stellar/freighter-api");
+  const allowed = await freighter.isAllowed();
+  if (!allowed || allowed.error || !allowed.isAllowed) {
+    await freighter.setAllowed();
+  }
+
+  const access = await freighter.requestAccess();
+  if (access.error) {
+    throw new Error(
+      typeof access.error === "string" ? access.error : access.error.message || "Freighter access failed",
+    );
+  }
+
+  const addressResult = await freighter.getAddress();
+  if (addressResult.error || !addressResult.address) {
+    throw new Error(
+      typeof addressResult.error === "string"
+        ? addressResult.error
+        : addressResult.error?.message || "Failed to retrieve address from Freighter",
+    );
+  }
+
+  return addressResult.address;
+}
+
+/**
+ * Connects to Albedo - Universal Web & Mobile Stellar Wallet.
+ * Works on all iOS, Android, and Desktop browsers without extensions.
+ */
+export async function connectAlbedoWallet(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const width = 500;
+    const height = 700;
+    const left = window.screenLeft + (window.outerWidth - width) / 2;
+    const top = window.screenTop + (window.outerHeight - height) / 2;
+
+    const popup = window.open(
+      "https://albedo.link/confirm?intent=public_key",
+      "albedo_auth",
+      `width=${width},height=${height},top=${top},left=${left},status=no,resizable=yes`,
+    );
+
+    if (!popup) {
+      return reject(
+        new Error(
+          "Albedo window was blocked by your browser popup blocker. Please allow popups for this site.",
+        ),
+      );
+    }
+
+    const handler = (event: MessageEvent) => {
+      if (event.origin !== "https://albedo.link") return;
+      const data = event.data;
+      if (data && data.intent === "public_key") {
+        window.removeEventListener("message", handler);
+        if (data.pubkey) {
+          resolve(data.pubkey);
+        } else if (data.error) {
+          reject(new Error(data.error.message || "Albedo login was canceled."));
+        }
+      }
+    };
+
+    window.addEventListener("message", handler);
+
+    const checkClosed = setInterval(() => {
+      if (popup.closed) {
+        clearInterval(checkClosed);
+        window.removeEventListener("message", handler);
+      }
+    }, 1000);
+  });
+}
+
+/**
+ * Signs a transaction with Freighter. Kept as an exported named helper for
+ * compatibility with callers/tests that stub it at the Stellar boundary.
+ */
+export async function signFreighterTransaction(
+  preparedXdr: string,
+  options: { networkPassphrase?: string } = {},
+): Promise<any> {
+  const freighter = await import("@stellar/freighter-api");
+  if (typeof (freighter as any).signTransaction !== "function") {
+    throw new Error("Freighter signing is not available.");
+  }
+  return await (freighter as any).signTransaction(preparedXdr, {
+    networkPassphrase: options.networkPassphrase || STELLAR_CONFIG.networkPassphrase,
+  });
+}
+
+/**
+ * Signs a transaction with Albedo web popup.
+ */
+export async function signAlbedoTransaction(
+  xdrBase64: string,
+  network: string = "testnet",
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const width = 500;
+    const height = 700;
+    const left = window.screenLeft + (window.outerWidth - width) / 2;
+    const top = window.screenTop + (window.outerHeight - height) / 2;
+
+    const popup = window.open(
+      `https://albedo.link/confirm?intent=tx&xdr=${encodeURIComponent(xdrBase64)}&network=${encodeURIComponent(network)}`,
+      "albedo_tx",
+      `width=${width},height=${height},top=${top},left=${left},status=no,resizable=yes`,
+    );
+
+    if (!popup) {
+      return reject(new Error("Albedo signature popup was blocked."));
+    }
+
+    const handler = (event: MessageEvent) => {
+      if (event.origin !== "https://albedo.link") return;
+      const data = event.data;
+      if (data && data.intent === "tx") {
+        window.removeEventListener("message", handler);
+        if (data.signed_envelope_xdr) {
+          resolve(data.signed_envelope_xdr);
+        } else if (data.error) {
+          reject(new Error(data.error.message || "Transaction signature declined in Albedo."));
+        }
+      }
+    };
+
+    window.addEventListener("message", handler);
+
+    const checkClosed = setInterval(() => {
+      if (popup.closed) {
+        clearInterval(checkClosed);
+        window.removeEventListener("message", handler);
+      }
+    }, 1000);
+  });
+}
+
+/**
+ * Connects to xBull wallet (extension / web).
+ */
+export async function connectXbullWallet(): Promise<string> {
+  const xbull = (window as any).xBullSDK || (window as any).xbull;
+  if (!xbull) {
+    throw new Error(
+      "xBull wallet extension is not installed. Please install xBull from https://xbull.app or use Albedo on mobile.",
+    );
+  }
+  try {
+    const address = await (typeof xbull.getPublicKey === "function"
+      ? xbull.getPublicKey()
+      : xbull.getAddress?.());
+    if (!address || typeof address !== "string") {
+      throw new Error("xBull did not return a public key.");
+    }
+    return address;
+  } catch (err: any) {
+    throw new Error(err.message || "xBull connection failed.", { cause: err });
+  }
+}
+
+/**
+ * Retrieves the current connected network from Freighter.
+ */
+export async function getCurrentNetwork(): Promise<string> {
+  try {
+    const freighter = await import("@stellar/freighter-api");
+    const netResult = await freighter.getNetwork();
+    if (netResult.error) return STELLAR_CONFIG.network;
+    return netResult.network || STELLAR_CONFIG.network;
+  } catch {
+    return STELLAR_CONFIG.network;
+  }
+}
+
+function attachAccountChangeDomListeners(check: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onFocus = () => check();
+  const onVisibilityChange = () => {
+    if (typeof document === "undefined" || document.visibilityState === "visible") {
+      check();
+    }
+  };
+  window.addEventListener("focus", onFocus);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
+  return () => {
+    window.removeEventListener("focus", onFocus);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
+  };
+}
+
+/**
+ * Subscribes to live Freighter account changes.
+ *
+ * Uses Freighter's `WatchWalletChanges` polling watcher in browsers and also
+ * re-checks `getAddress()`/`getNetwork()` when the tab regains focus or becomes
+ * visible again. The returned cleanup stops the watcher and removes DOM
+ * listeners so switching connectors/unmounting never leaks background polls.
+ */
+export function subscribeToFreighterAccountChanges(
+  onChange: AccountChangeCallback,
+): () => void {
+  let stopped = false;
+  let lastAddress = "";
+  let lastNetwork = "";
+  let watcher: { stop?: () => void } | null = null;
+
+  const emit = (rawAddress: unknown, rawNetwork?: unknown) => {
+    if (stopped) return;
+    const address = typeof rawAddress === "string" ? rawAddress.trim() : "";
+    const network = typeof rawNetwork === "string" ? rawNetwork.trim() : "";
+    if (!address) return;
+    const addressChanged = address !== lastAddress;
+    const networkChanged = Boolean(network) && network !== lastNetwork;
+    if (!addressChanged && !networkChanged) return;
+    lastAddress = address;
+    if (network) lastNetwork = network;
+    onChange(address, network || undefined);
+  };
+
+  const checkAddress = async () => {
+    if (stopped) return;
+    try {
+      const freighter = (await import("@stellar/freighter-api")) as any;
+      if (stopped) return;
+      if (typeof freighter.getAddress !== "function") return;
+      const addressResult = await freighter.getAddress();
+      if (stopped || !addressResult) return;
+      if (typeof addressResult === "object" && addressResult.error) return;
+      const address =
+        typeof addressResult === "string" ? addressResult : addressResult.address;
+      if (!address) return;
+
+      let network: string | undefined;
+      if (typeof freighter.getNetwork === "function") {
+        try {
+          const netResult = await freighter.getNetwork();
+          if (typeof netResult === "string") {
+            network = netResult;
+          } else if (netResult && !netResult.error && netResult.network) {
+            network = netResult.network;
+          }
+        } catch {
+          // Network refresh is best-effort; the account change still applies.
+        }
+      }
+      emit(address, network);
+    } catch {
+      // The extension may be temporarily unavailable; focus checks are best-effort.
+    }
+  };
+
+  const removeDomListeners = attachAccountChangeDomListeners(() => {
+    void checkAddress();
+  });
+
+  void (async () => {
+    try {
+      const freighter = (await import("@stellar/freighter-api")) as any;
+      if (stopped) return;
+      const WatchWalletChanges = freighter.WatchWalletChanges;
+      if (typeof WatchWalletChanges !== "function") return;
+      const instance = new WatchWalletChanges();
+      if (stopped) {
+        try {
+          instance.stop?.();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      watcher = instance;
+      const watchResult = instance.watch((params: any) => {
+        if (stopped || !params || params.error) return;
+        emit(params.address, params.network);
+      });
+      if (watchResult?.error) {
+        try {
+          instance.stop?.();
+        } catch {
+          // ignore
+        }
+        watcher = null;
+      }
+    } catch {
+      // Focus/visibility re-checks remain available when the watcher cannot start.
+    }
+  })();
+
+  return () => {
+    stopped = true;
+    removeDomListeners();
+    try {
+      watcher?.stop?.();
+    } catch {
+      // ignore
+    }
+    watcher = null;
+  };
+}
+
+async function resolveAlbedoCurrentAddress(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  const win = window as any;
+  const provider = win.albedo || win.albedoApi;
+  if (provider) {
+    try {
+      const getter = provider.getAddress || provider.getPublicKey || provider.publicKey;
+      if (typeof getter === "function") {
+        const result = await getter.call(provider);
+        if (typeof result === "string" && result.trim()) return result.trim();
+        if (result && typeof result === "object") {
+          const address = result.address || result.pubkey || result.publicKey;
+          if (typeof address === "string" && address.trim()) return address.trim();
+        }
+      } else if (typeof getter === "string" && getter.trim()) {
+        return getter.trim();
+      }
+    } catch {
+      // Provider lookup is best-effort.
+    }
+  }
+
+  // Albedo sessions created by its web intent SDK are stored as
+  // `albedo_session_<id>` with JSON containing { pubkey, valid_until }.
+  const storages: Storage[] = [];
+  try {
+    if (win.sessionStorage) storages.push(win.sessionStorage);
+  } catch {
+    // ignore inaccessible storage
+  }
+  try {
+    if (win.localStorage) storages.push(win.localStorage);
+  } catch {
+    // ignore inaccessible storage
+  }
+  for (const storage of storages) {
+    try {
+      const direct = storage.getItem("albedo_public_key") || storage.getItem("albedo_current_address");
+      if (direct && direct.trim()) return direct.trim();
+      let best: { pubkey: string; validUntil: number } | null = null;
+      for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i);
+        if (!key || !key.startsWith("albedo_session_")) continue;
+        const raw = storage.getItem(key);
+        if (!raw) continue;
+        try {
+          const parsed = JSON.parse(raw);
+          const pubkey = parsed?.pubkey || parsed?.publicKey || parsed?.address;
+          const validUntil = Number(parsed?.valid_until ?? parsed?.validUntil ?? 0);
+          if (typeof pubkey === "string" && pubkey.trim()) {
+            if (!best || validUntil > best.validUntil) {
+              best = { pubkey: pubkey.trim(), validUntil };
+            }
+          }
+        } catch {
+          // Ignore malformed session entries.
+        }
+      }
+      if (best) return best.pubkey;
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return null;
+}
+
+/**
+ * Subscribes to Albedo account changes.
+ *
+ * Albedo's web wallet does not expose an official account-change event API,
+ * so this re-checks the active Albedo account when the tab regains focus or
+ * becomes visible again. The returned cleanup removes those listeners.
+ */
+export function subscribeToAlbedoAccountChanges(
+  onChange: AccountChangeCallback,
+  resolveAddress: () => Promise<string | null> = resolveAlbedoCurrentAddress,
+): () => void {
+  let stopped = false;
+  let lastAddress = "";
+
+  const checkAddress = async () => {
+    if (stopped) return;
+    try {
+      const address = await resolveAddress();
+      if (stopped || !address) return;
+      const normalized = address.trim();
+      if (!normalized || normalized === lastAddress) return;
+      lastAddress = normalized;
+      onChange(normalized);
+    } catch {
+      // Best-effort focus refresh.
+    }
+  };
+
+  const removeDomListeners = attachAccountChangeDomListeners(() => {
+    void checkAddress();
+  });
+
+  return () => {
+    stopped = true;
+    removeDomListeners();
+  };
+}
+
+/**
+ * Unified cryptographic transaction signing dispatcher
+ * (Passkey / Passphrase / Freighter / Albedo / xBull / Ledger / Demo).
  */
 export async function signWalletTransaction(
   preparedXdr: string,
   walletType: WalletType,
 ): Promise<string> {
+  if (walletType === "freighter") {
+    const signResult = await signFreighterTransaction(preparedXdr, {
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    });
+    if (
+      !signResult ||
+      (typeof signResult === "object" && "error" in signResult && signResult.error)
+    ) {
+      const error: any = (signResult as any)?.error;
+      throw new Error(
+        typeof error === "string" ? error : error?.message || "User declined transaction in Freighter.",
+      );
+    }
+    const signedXdr =
+      typeof signResult === "string"
+        ? signResult
+        : (signResult as any).signedTxXdr || (signResult as any).signedXdr;
+    if (!signedXdr) throw new Error("No signed transaction XDR returned from Freighter.");
+    return signedXdr;
+  }
+  if (walletType === "albedo") {
+    const netParam = STELLAR_CONFIG.network.toLowerCase() === "public" ? "public" : "testnet";
+    return await signAlbedoTransaction(preparedXdr, netParam);
+  }
+  if (walletType === "xbull") {
+    const xbull = (window as any).xBullSDK || (window as any).xbull;
+    if (!xbull) throw new Error("xBull extension is not available.");
+    if (typeof xbull.signXDR !== "function") {
+      throw new Error("xBull signing is not available in this build.");
+    }
+    return await xbull.signXDR(preparedXdr);
+  }
+  if (walletType === "ledger") {
+    const { signLedgerTransaction } = await import("./ledgerBridge");
+    return await signLedgerTransaction(preparedXdr);
+  }
   if (walletType === "passkey") {
     const { signXdrWithPasskey } = await import("./passkeySigner");
     return await signXdrWithPasskey(preparedXdr, STELLAR_CONFIG.networkPassphrase);
@@ -81,7 +556,7 @@ export async function signWalletTransaction(
     return preparedXdr;
   }
   throw new Error(
-    `Wallet type "${walletType}" cannot sign in this build. Connect with Passkey or Passphrase and retry.`,
+    `Wallet type "${walletType}" cannot sign. Connect with Freighter, Albedo, xBull, Ledger, Passkey, or Passphrase and retry.`,
   );
 }
 
@@ -201,7 +676,7 @@ export async function approveTokenAllowance(
 ): Promise<{ success: boolean; txHash: string }> {
   const amountStroops = parseUnitsToBigInt(amount, decimals);
 
-  if (walletType === "demo") {
+  if (walletType === "demo" || walletType === "mock") {
     return {
       success: true,
       txHash: "SIM_ALLOWANCE_" + Math.random().toString(36).substring(2, 10).toUpperCase(),
@@ -716,8 +1191,8 @@ export async function invokeSorobanMethod(
   walletType: WalletType = "passkey",
   contractIdOverride?: string,
 ): Promise<SorobanInvokeResult> {
-  // If demo sandbox is active, return simulated success
-  if (walletType === "demo") {
+  // If demo/mock sandbox is active, return simulated success
+  if (walletType === "demo" || walletType === "mock") {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -974,7 +1449,11 @@ export async function logSaleContractCall(
     affiliateAddress,
   );
 
-  if (walletType === "demo" || advertiserAddress.startsWith("GASTORMSALE7")) {
+  if (
+    walletType === "demo" ||
+    walletType === "mock" ||
+    advertiserAddress.startsWith("GASTORMSALE7")
+  ) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1070,7 +1549,12 @@ export async function claimPayoutContractCall(
     : undefined;
 
   // When not explicitly provided by the caller, attempt to query the campaign's settlement asset from contract storage
-  if (!resolvedAssetCode && !affiliateAddress.startsWith("GASTORMSALE7") && walletType !== "demo") {
+  if (
+    !resolvedAssetCode &&
+    !affiliateAddress.startsWith("GASTORMSALE7") &&
+    walletType !== "demo" &&
+    walletType !== "mock"
+  ) {
     try {
       const campaign = await getCampaignContractQuery(campaignId);
       if (campaign && campaign.asset) {
@@ -1087,7 +1571,11 @@ export async function claimPayoutContractCall(
     }
   }
 
-  if (walletType === "demo" || affiliateAddress.startsWith("GASTORMSALE7")) {
+  if (
+    walletType === "demo" ||
+    walletType === "mock" ||
+    affiliateAddress.startsWith("GASTORMSALE7")
+  ) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1689,6 +2177,7 @@ export async function approveTokenContractCall(
 
   if (
     walletType === "demo" ||
+    walletType === "mock" ||
     ownerAddress.startsWith("GASTORMSALE7") ||
     (typeof (globalThis as any).process !== "undefined" &&
       (globalThis as any).process?.env?.NODE_ENV === "test")
@@ -1750,7 +2239,12 @@ export async function refundCampaignEscrowContractCall(
   campaignId: number,
   walletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string; refundedAmount?: number }> {
-  if (walletType === "demo" || advertiserAddress.startsWith("GASTORMSALE7") || !advertiserAddress) {
+  if (
+    walletType === "demo" ||
+    walletType === "mock" ||
+    advertiserAddress.startsWith("GASTORMSALE7") ||
+    !advertiserAddress
+  ) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1782,7 +2276,7 @@ export async function auditSaleContractCall(
   approved: boolean,
   walletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string }> {
-  if (walletType === "demo" || auditorAddress.startsWith("GASTORMSALE7")) {
+  if (walletType === "demo" || walletType === "mock" || auditorAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return { success: true, txHash: mockHash };
@@ -1846,7 +2340,7 @@ export async function executeSplitContractCall(
   const amount = amountOrBpsShares as number;
   const walletType = walletTypeOrTotalAmount as WalletType;
   const decimals = decimalsOrWalletType as number;
-  if (walletType === "demo" || callerAddress.startsWith("GASTORMSALE7")) {
+  if (walletType === "demo" || walletType === "mock" || callerAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return { success: true, txHash: mockHash };
@@ -1872,7 +2366,7 @@ export async function mintMilestoneBadgeContractCall(
   const tokenId = `SBT-STORM-${tierFormatted}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
   // If demo sandbox or automated testing
-  if (walletType === "demo") {
+  if (walletType === "demo" || walletType === "mock") {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
