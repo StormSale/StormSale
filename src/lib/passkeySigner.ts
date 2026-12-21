@@ -1,5 +1,6 @@
 import {
   Keypair,
+  StrKey,
   TransactionBuilder,
   FeeBumpTransaction,
   Transaction,
@@ -52,6 +53,39 @@ export class PasskeyUnsupportedError extends Error {
   ) {
     super(message);
     this.name = "PasskeyUnsupportedError";
+  }
+}
+
+export class PasskeyAuthCancelledError extends Error {
+  public readonly code = "PASSKEY_CANCELLED" as const;
+
+  constructor(
+    message: string = "Biometric Passkey authentication was cancelled.",
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = "PasskeyAuthCancelledError";
+  }
+}
+
+export class PasskeyAuthExpiredError extends Error {
+  public readonly code = "PASSKEY_EXPIRED" as const;
+
+  constructor(
+    message: string = "Biometric Passkey authentication timed out or expired.",
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = "PasskeyAuthExpiredError";
+  }
+}
+
+export class PasskeyVerificationError extends Error {
+  public readonly code = "PASSKEY_VERIFICATION_FAILED" as const;
+
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "PasskeyVerificationError";
   }
 }
 
@@ -497,15 +531,61 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
   let assertion: PublicKeyCredential | null;
   try {
     assertion = (await navigator.credentials.get(getOptions)) as PublicKeyCredential | null;
-  } catch {
-    throw new Error("Biometric Passkey authentication was cancelled.");
+  } catch (err: unknown) {
+    const errName =
+      err && typeof err === "object" && "name" in err ? String((err as { name: unknown }).name) : "";
+    const errMsg = err instanceof Error ? err.message : "";
+    if (errName === "TimeoutError" || /timeout|expired/i.test(errMsg)) {
+      throw new PasskeyAuthExpiredError("Biometric Passkey authentication timed out or expired.", {
+        cause: err,
+      });
+    }
+    if (
+      errName === "AbortError" ||
+      errName === "NotAllowedError" ||
+      /cancel|abort|notallowed/i.test(errMsg)
+    ) {
+      throw new PasskeyAuthCancelledError("Biometric Passkey authentication was cancelled.", {
+        cause: err,
+      });
+    }
+    throw new Error(
+      `Biometric Passkey authentication failed: ${errMsg || "unexpected WebAuthn error"}`,
+      { cause: err },
+    );
   }
 
   if (!assertion) {
-    throw new Error("Biometric Passkey authentication was cancelled.");
+    throw new PasskeyAuthCancelledError();
   }
 
   const authResponse = assertion.response as AuthenticatorAssertionResponse;
+  const expectedChallengeBase64Url = bufferToBase64Url(challenge.slice().buffer);
+
+  // If the authenticator returned a JSON clientDataJSON payload, verify its type and challenge
+  // match the requested transaction/auth challenge so replayed or mismatched assertions fail closed.
+  if (authResponse?.clientDataJSON) {
+    const clientDataText = new TextDecoder().decode(new Uint8Array(authResponse.clientDataJSON));
+    if (clientDataText.trim().startsWith("{")) {
+      let parsedClientData: { type?: unknown; challenge?: unknown };
+      try {
+        parsedClientData = JSON.parse(clientDataText) as { type?: unknown; challenge?: unknown };
+      } catch (err) {
+        throw new PasskeyVerificationError("Malformed WebAuthn clientDataJSON payload.", {
+          cause: err,
+        });
+      }
+      if (parsedClientData.type !== "webauthn.get") {
+        throw new PasskeyVerificationError("Unexpected WebAuthn clientDataJSON ceremony type.");
+      }
+      if (parsedClientData.challenge !== expectedChallengeBase64Url) {
+        throw new PasskeyVerificationError(
+          "WebAuthn assertion challenge does not match the expected transaction payload.",
+        );
+      }
+    }
+  }
+
   const rawId = bufferToBase64Url(assertion.rawId);
 
   let matchedRecord = vault.find((v) => v.credentialId === rawId);
@@ -533,26 +613,121 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
   };
 }
 
+function unwrapXdrBytes(val: unknown): Uint8Array | null {
+  if (val instanceof Uint8Array) return val;
+  if (val && typeof val === "object" && "value" in val) {
+    const inner = (val as { value: unknown }).value;
+    if (inner instanceof Uint8Array) return inner;
+  }
+  return null;
+}
+
+/**
+ * Verifies that a signed Stellar/Soroban transaction XDR carries a valid Ed25519
+ * signature over the network-specific transaction hash.
+ * When `expectedSignerAddress` is supplied, verifies against that exact public key
+ * using `@stellar/stellar-sdk` `Keypair.verify`.
+ */
+export function verifyTransactionSignature(
+  signedXdr: string,
+  networkPassphrase: string = STELLAR_CONFIG.networkPassphrase,
+  expectedSignerAddress?: string,
+): Transaction | FeeBumpTransaction {
+  if (!networkPassphrase || !networkPassphrase.trim()) {
+    throw new PasskeyVerificationError("Network passphrase is required for signature verification.");
+  }
+
+  let parsedTx: Transaction | FeeBumpTransaction;
+  try {
+    parsedTx = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
+  } catch (err: unknown) {
+    throw new PasskeyVerificationError(
+      `Invalid signed transaction XDR: ${err instanceof Error ? err.message : "parse error"}`,
+      { cause: err },
+    );
+  }
+
+  const signatures = parsedTx.signatures ?? [];
+  if (signatures.length === 0) {
+    throw new PasskeyVerificationError("Transaction envelope has no attached signatures.");
+  }
+
+  const payloadHash = Buffer.from(parsedTx.hash());
+
+  if (expectedSignerAddress) {
+    if (!StrKey.isValidEd25519PublicKey(expectedSignerAddress)) {
+      throw new PasskeyVerificationError("Expected signer address is not a valid Stellar G... key.");
+    }
+    const verifier = Keypair.fromPublicKey(expectedSignerAddress);
+    const expectedHint = Buffer.from(verifier.signatureHint());
+
+    const matched = signatures.some((decorated) => {
+      const hintBytes = unwrapXdrBytes(decorated.hint);
+      const sigBytes = unwrapXdrBytes(decorated.signature);
+      if (!hintBytes || !sigBytes || sigBytes.length !== 64) {
+        return false;
+      }
+      if (Buffer.compare(Buffer.from(hintBytes), expectedHint) !== 0) {
+        return false;
+      }
+      return verifier.verify(payloadHash, Buffer.from(sigBytes));
+    });
+
+    if (!matched) {
+      throw new PasskeyVerificationError(
+        "Transaction signature failed Ed25519 verification for the expected Stellar account.",
+      );
+    }
+  } else {
+    const hasWellFormedSig = signatures.some((decorated) => {
+      const sigBytes = unwrapXdrBytes(decorated.signature);
+      return Boolean(sigBytes && sigBytes.length === 64);
+    });
+    if (!hasWellFormedSig) {
+      throw new PasskeyVerificationError("Transaction envelope contains malformed signature bytes.");
+    }
+  }
+
+  return parsedTx;
+}
+
 /**
  * Authenticates via Passkey (binding tx.hash() directly as the WebAuthn challenge)
  * and signs a prepared Stellar/Soroban transaction XDR.
+ * Verifies signer identity, signature attachment, and Ed25519 validity before returning.
  * Raw Ed25519 seed Uint8Array buffers are zeroized in a finally block immediately after signing.
  */
 export async function signXdrWithPasskey(
   preparedXdr: string,
   networkPassphrase: string = STELLAR_CONFIG.networkPassphrase,
 ): Promise<string> {
+  if (!networkPassphrase || !networkPassphrase.trim()) {
+    throw new PasskeyVerificationError("Network passphrase is required for passkey signing.");
+  }
+
   const tx = TransactionBuilder.fromXDR(preparedXdr, networkPassphrase);
   const txHash = new Uint8Array(tx.hash());
 
   const { record } = await authenticateWithPasskey(txHash);
+  if (!StrKey.isValidEd25519PublicKey(record.stellarAddress)) {
+    throw new PasskeyVerificationError("Passkey record does not contain a valid Stellar address.");
+  }
 
   let rawSeed: Uint8Array | null = null;
   let wrappingSecret: Uint8Array | null = null;
+  let signedXdr: string;
   try {
     if (record.encryptedSeed) {
       wrappingSecret = getOrCreateDeviceWrappingSecret();
       rawSeed = await decryptVaultData(record.encryptedSeed, wrappingSecret);
+      const keypair = Keypair.fromRawEd25519Seed(Buffer.from(rawSeed));
+      if (keypair.publicKey() !== record.stellarAddress) {
+        throw new PasskeyVerificationError(
+          "Decrypted passkey seed does not match the account address.",
+        );
+      }
+      tx.sign(keypair);
+      signedXdr = tx.toXDR();
     } else {
       // Records bound without an encrypted seed (e.g. passphrase recovery)
       // sign via the address-checked passphrase vault entry.
@@ -560,30 +735,46 @@ export async function signXdrWithPasskey(
       if (entry) {
         const vaultKeypair = await deriveKeypairFromPassphrase(entry.passphrase);
         if (vaultKeypair.publicKey() !== record.stellarAddress) {
-          throw new Error("Passphrase vault entry does not match the passkey account address.");
+          throw new PasskeyVerificationError(
+            "Passphrase vault entry does not match the passkey account address.",
+          );
         }
         tx.sign(vaultKeypair);
-        return tx.toXDR();
-      }
-      if (!isExplicitMockAllowed()) {
+        signedXdr = tx.toXDR();
+      } else if (isExplicitMockAllowed()) {
+        // Explicit mock/demo sandbox only; never a real signature.
+        rawSeed = deriveLegacyRawSeedFromPasskey(record.publicKeySpki);
+        const keypair = Keypair.fromRawEd25519Seed(Buffer.from(rawSeed));
+        if (keypair.publicKey() !== record.stellarAddress) {
+          throw new PasskeyVerificationError(
+            "Derived passkey keypair does not match the account address.",
+          );
+        }
+        tx.sign(keypair);
+        signedXdr = tx.toXDR();
+      } else {
         throw new Error(
           "This legacy passkey record has no encrypted signing seed. Recover with your 12-word passphrase to bind a signing key.",
         );
       }
-      // Explicit mock/demo sandbox only; never a real signature.
-      rawSeed = deriveLegacyRawSeedFromPasskey(record.publicKeySpki);
     }
-
-    const keypair = Keypair.fromRawEd25519Seed(Buffer.from(rawSeed));
-    if (record.encryptedSeed && keypair.publicKey() !== record.stellarAddress) {
-      throw new Error("Decrypted passkey seed does not match the account address.");
-    }
-    tx.sign(keypair);
-    return tx.toXDR();
   } finally {
     zeroizeBytes(rawSeed);
     zeroizeBytes(wrappingSecret);
   }
+
+  const verifiedTx = verifyTransactionSignature(
+    signedXdr,
+    networkPassphrase,
+    record.stellarAddress,
+  );
+  if (Buffer.compare(Buffer.from(verifiedTx.hash()), Buffer.from(txHash)) !== 0) {
+    throw new PasskeyVerificationError(
+      "Signed transaction hash does not match the original prepared transaction.",
+    );
+  }
+
+  return signedXdr;
 }
 
 /**
