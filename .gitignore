@@ -44,3 +44,12 @@ test-results/
 playwright-report/
 e2e-results.json
 stats.html
+
+# Local env & scratch files (never commit)
+.env
+.env.*
+!.env.example
+*.patch
+*.pacth
+.issue_context.md
+.pr-body.md
