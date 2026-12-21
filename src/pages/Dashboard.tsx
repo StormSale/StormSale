@@ -1,4 +1,6 @@
 import { useState, useEffect } from "react";
+import { getRole } from "../lib/stellar";
+import { Copy, Check } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { ThemeToggle } from "../components/shared/ThemeToggle";
 import { UserMenu } from "../components/shared/UserMenu";
@@ -22,11 +24,56 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
     network,
     xlmBalance,
     connectorType,
+    address,
   } = useWeb3();
   const { hydrated, persistMetrics, invalidateCache } = useDashboardCache();
   const [expandedRole, setExpandedRole] = useState<string | null>(null);
   const [hoveredRole, setHoveredRole] = useState<string | null>(null);
   const [isSigning, setIsSigning] = useState(false);
+  const [onChainRole, setOnChainRole] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [roleWarning, setRoleWarning] = useState<string | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    async function fetchOnChainRole() {
+      if (!isConnected || !address) {
+        if (isMounted) setOnChainRole(null);
+        return;
+      }
+      try {
+        const roleVal = await getRole(address);
+        if (!isMounted) return;
+        const resolved = String(roleVal).toLowerCase();
+        if (resolved.includes("advertiser") || resolved === "1") setOnChainRole("advertiser");
+        else if (resolved.includes("auditor") || resolved === "2") setOnChainRole("auditor");
+        else setOnChainRole(resolved);
+      } catch (err) {
+        console.error("Failed to fetch on-chain role:", err);
+        if (isMounted) setOnChainRole(null);
+      }
+    }
+    fetchOnChainRole();
+    return () => {
+      isMounted = false;
+    };
+  }, [isConnected, address]);
+
+  const handleCopyAddress = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (address) {
+      navigator.clipboard.writeText(address);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  const handleProtectedAction = (roleId: string) => {
+    if ((roleId === "advertiser" || roleId === "auditor") && onChainRole !== roleId && onChainRole !== "Admin") {
+      setRoleWarning(`Warning: Your address lacks the on-chain ${roleId} role. You may hit Error(Contract, #3) during create_campaign or audit_sale.`);
+    }
+    void handleConfirmRole(roleId);
+  };
 
   // Reconcile cached metrics with live network data (background sync, zero layout shift)
   useEffect(() => {
@@ -191,6 +238,29 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             Pick how you want to use StormSale today — launch a campaign as an Advertiser or earn
             commissions as an Affiliate.
           </p>
+          {isConnected && address && (
+            <div className="mt-4 p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
+              <div>
+                <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider block mb-0.5">Connected Testnet Account</span>
+                <span className="font-mono text-xs text-zinc-800 dark:text-zinc-200">{address}</span>
+        </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleCopyAddress}
+                className="rounded-xl gap-2 text-xs font-semibold"
+              >
+                {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? "Copied Address!" : "Copy Address for Admin"}
+              </Button>
+            </div>
+          )}
+          {roleWarning && (
+            <div className="mt-4 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-bold flex items-center justify-between">
+              <span>{roleWarning}</span>
+              <button onClick={() => setRoleWarning(null)} className="ml-3 text-amber-800 dark:text-amber-200 font-black">×</button>
+            </div>
+          )}
         </div>
 
         {/* Role Cards Grid (2x2 balanced layout: primary roles top, compliance/admin bottom) */}
@@ -234,6 +304,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                         <IconComponent className={`w-7 h-7 ${role.iconColor}`} />
                       </div>
 
+                      <div className="flex items-center gap-2">
+                        {(role.id === "advertiser" || role.id === "auditor") && isConnected && (
+                          <span className={`text-[10px] font-extrabold px-2.5 py-1 rounded-full uppercase tracking-wider ${onChainRole === role.id ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30" : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30"}`}>
+                            {onChainRole === role.id ? "Authorized On-Chain" : "Role Approval Needed"}
+                          </span>
+                        )}
                       {isExpanded ? (
                         <div className="bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-xs font-bold px-3 py-1.5 rounded-full flex items-center">
                           Active Selection
@@ -241,6 +317,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                       ) : (
                         <ArrowRight className="w-5 h-5 text-zinc-300 dark:text-zinc-600 group-hover:text-zinc-900 dark:group-hover:text-white transition-colors" />
                       )}
+                    </div>
                     </div>
 
                     <CardTitle className="text-3xl font-black text-zinc-900 dark:text-white mb-3">
@@ -270,7 +347,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                       <Button
                         onClick={(e) => {
                           e.stopPropagation();
-                          void handleConfirmRole(role.id);
+                          handleProtectedAction(role.id);
                         }}
                         disabled={isSigning}
                         className={`w-full h-12 rounded-xl font-bold text-white shadow-lg ${role.colorClasses.bgHover} ${role.colorClasses.shadowBtn}`}
@@ -309,7 +386,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                                 <Button
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    void handleConfirmRole(role.id);
+                                    handleProtectedAction(role.id);
                                   }}
                                   disabled={isSigning}
                                   className={`flex-[2] h-12 rounded-xl font-bold text-white shadow-lg ${role.colorClasses.bgHover} ${role.colorClasses.shadowBtn}`}
