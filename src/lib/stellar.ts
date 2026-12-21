@@ -771,7 +771,15 @@ export async function invokeSorobanMethod(
 
   // 6. Sign transaction via the unified cryptographic signer (Passkey / Passphrase)
   const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType);
-  const signedTx = TransactionBuilder.fromXDR(signedXdr, STELLAR_CONFIG.networkPassphrase);
+  const { verifyTransactionSignature } = await import("./passkeySigner");
+  const signedTx = verifyTransactionSignature(
+    signedXdr,
+    STELLAR_CONFIG.networkPassphrase,
+    callerAddress,
+  );
+  if (Buffer.compare(Buffer.from(signedTx.hash()), Buffer.from(preparedTx.hash())) !== 0) {
+    throw new Error("Signed transaction hash mismatch; aborting submission.");
+  }
 
   // 7. Submit transaction to Soroban RPC with silent fallback
   const sendResponse = await rpcFallbackManager.executeWithFallback(async (activeServer) => {
