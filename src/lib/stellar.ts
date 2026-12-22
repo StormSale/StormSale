@@ -655,6 +655,9 @@ export const stellarOperations = {
 
 const ALLOWANCE_LEDGER_OFFSET = 100_000;
 
+/**
+ * Queries the token allowance granted to the contract for a given owner and asset.
+ */
 async function getAllowanceExpirationLedger(server: rpc.Server): Promise<number> {
   const latest = await server.getLatestLedger();
   if (typeof latest?.sequence !== "number") {
