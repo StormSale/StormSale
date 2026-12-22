@@ -22,7 +22,9 @@ import {
   PasskeyAuthExpiredError,
   PasskeyVerificationError,
   bufferToBase64Url,
+  deriveStellarKeypairFromPasskey,
   registerPasskey,
+  saveEncryptedPasskeyVault,
   signXdrWithPasskey,
   verifyTransactionSignature,
 } from "../lib/passkeySigner";
@@ -144,6 +146,7 @@ describe("Live WebAuthn Passkey XDR Signature Verification (#646)", () => {
       configurable: true,
     });
     delete (window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__;
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -347,7 +350,7 @@ describe("Live WebAuthn Passkey XDR Signature Verification (#646)", () => {
 
     vi.spyOn(rpcFallbackManager, "executeWithFallback").mockImplementation(async (fn) => {
       const fakeServer = {
-        getAccount: async () => new Account(record.stellarAddress, "99"),
+        getAccount: async (address: string) => new Account(address, "99"),
         simulateTransaction: async () => ({
           id: "sim-1",
           latestLedger: 100,
@@ -378,7 +381,22 @@ describe("Live WebAuthn Passkey XDR Signature Verification (#646)", () => {
     ).rejects.toBeInstanceOf(PasskeyAuthCancelledError);
     expect(sendTransactionMock).not.toHaveBeenCalled();
 
-    // 2. When WebAuthn succeeds and signature verifies, sendTransaction IS called with valid signature.
+    // 2. When WebAuthn signing succeeds for signer B while caller is account A,
+    // invokeSorobanMethod's submission guard must reject and never call sendTransaction.
+    const callerA = Keypair.random().publicKey();
+    installMockWebAuthn();
+    await expect(
+      invokeSorobanMethod(
+        callerA,
+        "record_sale",
+        [nativeToScVal(1000n, { type: "i128" })],
+        "passkey",
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+      ),
+    ).rejects.toBeInstanceOf(PasskeyVerificationError);
+    expect(sendTransactionMock).not.toHaveBeenCalled();
+
+    // 3. Control: when WebAuthn succeeds for the caller account and signature verifies, sendTransaction IS called.
     installMockWebAuthn();
     const res = await invokeSorobanMethod(
       record.stellarAddress,
@@ -390,5 +408,26 @@ describe("Live WebAuthn Passkey XDR Signature Verification (#646)", () => {
     expect(res.success).toBe(true);
     expect(res.txHash).toBe("f".repeat(64));
     expect(sendTransactionMock).toHaveBeenCalledOnce();
+  });
+
+  it("F. rejects legacy mock-derived passkey signing outside test mode even with __MOCK_PASSKEY__", async () => {
+    const publicKeySpki = bufferToBase64Url(new Uint8Array(32).fill(9).buffer);
+    const derived = deriveStellarKeypairFromPasskey(publicKeySpki);
+    await saveEncryptedPasskeyVault([
+      {
+        credentialId: "legacy-cred-no-seed",
+        publicKeySpki,
+        stellarAddress: derived.publicKey(),
+        userName: "Legacy Mock User",
+        createdAt: Date.now(),
+      },
+    ]);
+    (window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__ = true;
+    vi.stubEnv("MODE", "development");
+
+    const tx = buildClassicPaymentTx(derived.publicKey(), STELLAR_CONFIG.networkPassphrase);
+    await expect(
+      signXdrWithPasskey(tx.toXDR(), STELLAR_CONFIG.networkPassphrase),
+    ).rejects.toThrow(/no encrypted signing seed/i);
   });
 });
