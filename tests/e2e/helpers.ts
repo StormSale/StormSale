@@ -154,44 +154,11 @@ export function visible(locator: Locator) {
   return locator.filter({ visible: true }).first();
 }
 
-export async function openAuthModal(page: Page) {
+export async function openExternalWalletModal(page: Page) {
   await visible(page.getByRole("button", { name: /Sign Up \/ Log In|Sign In/i })).click();
   await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeVisible();
-}
-
-export async function mockPasskeyAuthenticator(page: Page) {
-  await page.addInitScript(() => {
-    const rawId = new ArrayBuffer(16);
-    new Uint8Array(rawId).set(Array.from({ length: 16 }, (_, index) => index + 1));
-    const publicKey = new ArrayBuffer(65);
-    new Uint8Array(publicKey).fill(4);
-
-    const makeCredential = () => ({
-      id: "stormsale-e2e-passkey",
-      rawId,
-      type: "public-key",
-      response: {
-        clientDataJSON: new Uint8Array([1, 2, 3]).buffer,
-        attestationObject: new Uint8Array([4, 5, 6]).buffer,
-        authenticatorData: new Uint8Array([7, 8, 9]).buffer,
-        signature: new Uint8Array([10, 11, 12]).buffer,
-        getPublicKey: () => publicKey,
-        getTransports: () => ["internal"],
-      },
-    });
-
-    Object.defineProperty(window, "PublicKeyCredential", {
-      configurable: true,
-      value: function PublicKeyCredential() {},
-    });
-    Object.defineProperty(navigator, "credentials", {
-      configurable: true,
-      value: {
-        create: async () => makeCredential(),
-        get: async () => makeCredential(),
-      },
-    });
-  });
+  await page.getByRole("button", { name: /Use external wallet/i }).click();
+  await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeVisible();
 }
 
 export async function connectWithDemoAccount(page: Page) {

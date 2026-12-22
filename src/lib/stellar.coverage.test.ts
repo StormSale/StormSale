@@ -377,19 +377,15 @@ describe("Soroban invocation engine", () => {
 });
 
 describe("contract call wrappers", () => {
-  it("creates campaigns through the mock wallet and the live path", async () => {
-    const mocked = await stellar.createCampaignContractCall(PUBKEY, 10, 3600, 100, "mock");
-    expect(mocked).toMatchObject({ success: true, asset: "XLM" });
-
-    const demo = await stellar.createCampaignContractCall(
-      "GASTORMSALE7DEMO",
-      10,
-      3600,
-      100,
-      "freighter",
-      "USDC",
-    );
-    expect(demo.asset).toBe("USDC");
+  it("rejects simulated campaign creation and creates through the live path", async () => {
+    // A simulated/mock invocation returns no on-chain campaign id; inventing
+    // one would bind live metadata to a campaign that does not exist.
+    await expect(
+      stellar.createCampaignContractCall(PUBKEY, 10, 3600, 100, "mock"),
+    ).rejects.toThrow(/signing wallet|did not return a numeric campaign ID/);
+    await expect(
+      stellar.createCampaignContractCall("GASTORMSALE7DEMO", 10, 3600, 100, "freighter", "USDC"),
+    ).rejects.toThrow(/signing wallet|did not return a numeric campaign ID/);
 
     const invoke = vi
       .spyOn(stellar.stellarOperations, "invokeSorobanMethod")

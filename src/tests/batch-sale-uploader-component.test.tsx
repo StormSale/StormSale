@@ -418,7 +418,7 @@ describe("BatchSaleUploader component", () => {
     expect(within(rowFor("ORD-A")).queryByTitle("View on Stellar Expert")).toBeNull();
     // Decoded Soroban contract error surfaced per row
     expect(
-      within(rowFor("ORD-B")).getByText("Campaign escrow has insufficient remaining budget."),
+      within(rowFor("ORD-B")).getByText("Campaign escrow has insufficient remaining budget. Use Top Up Budget to add funds, then retry."),
     ).toBeDefined();
     expect(screen.getByText("Retry Failed Rows (2)")).toBeDefined();
   });
@@ -434,7 +434,7 @@ describe("BatchSaleUploader component", () => {
     expect(
       await screen.findByText("On-Chain Batch Logging Complete", {}, { timeout: 3000 }),
     ).toBeDefined();
-    expect(within(rowFor("ORD-A")).getByText("Campaign not found on-chain.")).toBeDefined();
+    expect(within(rowFor("ORD-A")).getByText("Campaign not found on-chain. Verify the campaign ID and try again.")).toBeDefined();
     expect(within(rowFor("ORD-B")).getByText("Confirmed")).toBeDefined();
   });
 

@@ -41,7 +41,7 @@ function randomBytes(length: number): Uint8Array<ArrayBuffer> {
 
 async function loadOrCreateDeviceKey(): Promise<CryptoKey> {
   const existing = globalThis.localStorage?.getItem(DEVICE_KEY_STORAGE);
-  const raw = existing
+  const raw: Uint8Array<ArrayBuffer> = existing
     ? Uint8Array.from(JSON.parse(existing) as number[])
     : randomBytes(32);
   if (!existing) {
@@ -58,9 +58,9 @@ export async function encryptTempReceiveSeed(seed: string): Promise<TempReceiveV
   const key = await loadOrCreateDeviceKey();
   const iv = randomBytes(12);
   const ciphertext = await getSubtle().encrypt(
-    { name: "AES-GCM", iv: iv.slice().buffer },
+    { name: "AES-GCM", iv },
     key,
-    new TextEncoder().encode(seed).slice().buffer,
+    new TextEncoder().encode(seed),
   );
   return {
     publicKey: keypair.publicKey(),
@@ -72,9 +72,9 @@ export async function encryptTempReceiveSeed(seed: string): Promise<TempReceiveV
 export async function decryptTempReceiveSeed(record: TempReceiveVaultRecord): Promise<string> {
   const key = await loadOrCreateDeviceKey();
   const plaintext = await getSubtle().decrypt(
-    { name: "AES-GCM", iv: new Uint8Array(record.iv).slice().buffer },
+    { name: "AES-GCM", iv: new Uint8Array(record.iv) },
     key,
-    new Uint8Array(record.ciphertext).slice().buffer,
+    new Uint8Array(record.ciphertext),
   );
   return new TextDecoder().decode(plaintext);
 }

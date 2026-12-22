@@ -6,7 +6,17 @@ import logo from "../assets/logo2.png";
 import { Button } from "../components/ui/button";
 import { useWeb3 } from "../hooks/useWeb3";
 import { useDashboardCache } from "../hooks/useDashboardCache";
-import { Megaphone, Users, Eye, ArrowRight, Shield, CheckCircle2, ShieldAlert } from "lucide-react";
+import {
+  Megaphone,
+  Users,
+  Eye,
+  ArrowRight,
+  Shield,
+  CheckCircle2,
+  ShieldAlert,
+  Loader2,
+  RefreshCw,
+} from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 interface DashboardProps {
@@ -15,13 +25,18 @@ interface DashboardProps {
 
 export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   const {
+    userAddress,
     userRole,
     updateUserRole,
     isConnected,
     disconnectWallet,
     network,
     xlmBalance,
+    assetBalances,
     connectorType,
+    isFundingTestnet,
+    fundingError,
+    requestFriendbotFunding,
   } = useWeb3();
   const { hydrated, persistMetrics, invalidateCache } = useDashboardCache();
   const [expandedRole, setExpandedRole] = useState<string | null>(null);
@@ -32,14 +47,26 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   useEffect(() => {
     if (!hydrated) return;
     const liveMetrics = {
+      userAddress,
       ...(userRole ? { userRole } : {}),
       xlmBalance,
+      assetBalances,
       network,
       isConnected,
       connectorType,
     };
     persistMetrics(liveMetrics);
-  }, [hydrated, isConnected, network, xlmBalance, connectorType, userRole, persistMetrics]);
+  }, [
+    hydrated,
+    isConnected,
+    network,
+    xlmBalance,
+    assetBalances,
+    connectorType,
+    userAddress,
+    userRole,
+    persistMetrics,
+  ]);
 
   // Invalidate cache on wallet disconnect
   useEffect(() => {
@@ -182,6 +209,44 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       </div>
 
       <div className="container mx-auto px-4 pt-10 sm:pt-14 max-w-5xl">
+        {(isFundingTestnet || fundingError) && (
+          <div
+            data-testid="friendbot-funding-banner"
+            role={fundingError ? "alert" : "status"}
+            className={`mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs sm:text-sm ${
+              fundingError
+                ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
+                : "border-indigo-200 bg-indigo-50 text-indigo-900 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-200"
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              {isFundingTestnet ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+              ) : (
+                <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+              )}
+              <span className="font-medium">
+                {isFundingTestnet
+                  ? "Funding your Testnet account via Friendbot and waiting for Horizon to confirm your XLM balance..."
+                  : fundingError}
+              </span>
+            </div>
+            {fundingError && !isFundingTestnet && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="dashboard-retry-friendbot"
+                onClick={() => void requestFriendbotFunding()}
+                className="h-8 rounded-lg border-amber-400/60 bg-white/80 px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-zinc-900 dark:text-amber-200 dark:hover:bg-amber-900/40"
+              >
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                Retry Friendbot
+              </Button>
+            )}
+          </div>
+        )}
+
         {/* Title */}
         <div className="mb-8 sm:mb-10">
           <h1 className="text-3xl sm:text-4xl font-black tracking-tighter mb-2 text-zinc-900 dark:text-white">

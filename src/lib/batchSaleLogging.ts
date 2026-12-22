@@ -550,7 +550,7 @@ async function processBatchChunk(
   stats: FootprintOptimizationStats;
 }> {
   // Mock mode strictly for tests or when "mock" connector is explicitly selected
-  const isMock = walletType === "demo" || walletType === "mock";
+  const isMock = walletType === "demo";
 
   if (isMock) {
     onProgress?.("simulating", undefined, "Simulating Soroban batch operations...");

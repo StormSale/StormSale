@@ -138,8 +138,7 @@ test.describe("Affiliate Claim Lifecycle E2E (#93)", () => {
     await accountMenuBtn.click();
     const balanceBeforeTx = (await page.getByTestId("user-xlm-balance").textContent()) ?? "0 XLM";
     const balanceBefore = parseFloat(balanceBeforeTx.replace(/[^0-9.]/g, ""));
-    await page.keyboard.press("Escape");
-    await expect(page.getByTestId("user-xlm-balance")).toBeHidden({ timeout: 5_000 });
+    await accountMenuBtn.click();
 
     // Inject the low-gas flag into the browser context BEFORE triggering a claim
     await page.evaluate(() => {

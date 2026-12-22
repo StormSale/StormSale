@@ -45,19 +45,22 @@ export interface Web3ContextType {
   xlmBalance: string;
   assetBalances: Record<SupportedEscrowAssetCode, string>;
   connectorType: WalletType | null;
-  isWalletModalOpen: boolean;
-  ledgerBipPath: string;
-  setLedgerBipPath: (path: string) => void;
-  openWalletModal: () => void;
-  closeWalletModal: () => void;
   connectWallet: (
     connectorType?: WalletType,
     customAddress?: string,
-    derivationPath?: string,
   ) => Promise<void>;
   disconnectWallet: () => void;
+  isWalletModalOpen: boolean;
+  openWalletModal: () => void;
+  closeWalletModal: () => void;
+  isContractPaused: boolean;
+  refreshContractPaused: () => Promise<void>;
+  ledgerBipPath: string;
+  setLedgerBipPath: (path: string) => void;
   updateUserRole: (role: string) => Promise<void>;
   requestFriendbotFunding: () => Promise<boolean>;
+  isFundingTestnet: boolean;
+  fundingError: string | null;
   refreshBalances: () => Promise<void>;
   approveAllowance: (
     tokenAddress: string,
@@ -179,9 +182,8 @@ export interface Web3ContextType {
   walletLabel: string;
   switchToStellarNetwork: () => Promise<boolean>;
 
-  // Stellar SEP-0010 Challenge-Response Authentication (#112)
+  // Stellar SEP-0010 Challenge-Response Authentication (#112, #649)
   sep10Session: Sep10AuthSession | null;
+  sep10AuthRequired: boolean;
   authenticateSep10: (role?: string) => Promise<Sep10AuthResult>;
-  isContractPaused: boolean;
-  refreshContractPaused: () => Promise<void>;
 }

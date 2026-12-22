@@ -437,7 +437,7 @@ export async function coSignTransaction(
   requiredWeight: number;
 }> {
   // If in mock mode, generate a mock signature from a registered pending signer
-  if (signerWalletType === "demo" || signerWalletType === "mock") {
+  if (signerWalletType === "demo") {
     const progress = analyzeTransactionSignatures(transactionXdr, accountInfo, networkPassphrase);
     const nextPending = progress.pendingSigners[0];
     const mockKeypair = nextPending ? Keypair.fromPublicKey(nextPending.key) : Keypair.random();
