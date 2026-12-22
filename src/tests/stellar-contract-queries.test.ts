@@ -114,4 +114,29 @@ describe("Stellar Contract Queries & Read-Only Failover Helpers", () => {
     const paused = await isPausedContractQuery();
     expect(paused).toBeDefined();
   });
+
+  it("queries and decodes SplitRecord via getSplitContractQuery", async () => {
+    const mockServer = {
+      getAccount: vi.fn().mockResolvedValue({}),
+      simulateTransaction: vi.fn().mockResolvedValue({
+        result: {
+          retval: {
+            split_id: "split-123",
+            recipients: ["GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"],
+            shares: [10000],
+            total_amount: 50000000n,
+          },
+        },
+      }),
+    };
+
+    vi.spyOn(rpc.Api, "isSimulationSuccess").mockReturnValue(true);
+    (rpcFallbackManager.executeWithFallback as any).mockImplementation(async (cb: any) => cb(mockServer));
+
+    const split = await getSplitContractQuery("split-123");
+    expect(split).toBeDefined();
+    expect(split?.recipients).toEqual(["GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"]);
+    expect(split?.shares).toEqual([10000]);
+    expect(split?.totalAmount).toBe(50000000n);
+  });
 });
