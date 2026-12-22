@@ -135,6 +135,10 @@ describe("Stellar Contract Queries & Read-Only Failover Helpers", () => {
     (rpcFallbackManager.executeWithFallback as any).mockImplementation(async (cb: any) => cb(mockServer));
 
     const split = await getSplitContractQuery(123);
+    expect(split).toBeDefined();
+    expect(split?.recipients).toEqual(["GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"]);
+    expect(split?.shares).toEqual([10000]);
+    expect(split?.totalAmount).toBe(50000000n); await getSplitContractQuery(123);
     expect(split).toMatchObject({
       splitId: "split-123",
       recipients: ["GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"],
