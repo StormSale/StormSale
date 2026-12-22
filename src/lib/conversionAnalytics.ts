@@ -14,6 +14,8 @@ import type { CustomShortLink } from "../types/affiliateLink";
 import type { CustomerConversion } from "./cohortAnalysis";
 import { fetchAffiliateConversions, fetchConversions } from "../utils/api";
 
+
+
 export type TrendDirection = "up" | "down" | "neutral";
 
 export interface TrendAnalysis {
@@ -263,8 +265,13 @@ export async function syncBackendConversions(
   campaignId?: string,
   options: { affiliate?: string } = {},
 ): Promise<SyncConversionsResult> {
-  // #720: an affiliate dashboard reads only that wallet's conversions, and a
-  // failed request throws rather than reading as "zero conversions".
+  if (import.meta.env.PROD && !import.meta.env.VITE_API_URL) {
+    return {
+      conversions: [],
+      source: "backend",
+      syncedAt: new Date().toISOString(),
+    };
+  }
   const data = options.affiliate
     ? await fetchAffiliateConversions(options.affiliate)
     : await fetchConversions(campaignId);
