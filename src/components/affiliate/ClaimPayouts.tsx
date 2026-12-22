@@ -1,7 +1,13 @@
 import { useState, useEffect } from "react";
 import { Button } from "../ui/button";
 import { useWeb3 } from "../../hooks/useWeb3";
-import { decodeSorobanContractError } from "../../lib/stellar";
+import {
+  checkContractEscrowSolvency,
+  decodeSorobanContractError,
+  parseUnitsToBigInt,
+  type EscrowSolvencyCheck,
+} from "../../lib/stellar";
+import { SUPPORTED_ESCROW_ASSETS } from "../../config/stellar";
 import { dispatchClaimPayoutEvent } from "../../lib/affiliateKpis";
 import { useNotification } from "../../context/NotificationContext";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
@@ -92,6 +98,8 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
   const [claimingId, setClaimingId] = useState<number | null>(null);
   const [claimedTxHashes, setClaimedTxHashes] = useState<Record<number, string>>({});
   const [receipt, setReceipt] = useState<BatchClaimReceipt | null>(null);
+  const [escrowSolvency, setEscrowSolvency] = useState<EscrowSolvencyCheck | null>(null);
+  const [isCheckingEscrow, setIsCheckingEscrow] = useState(false);
 
   const [isFrozen, setIsFrozen] = useState(() =>
     userAddress ? isAffiliatePaused(userAddress) : false,
@@ -160,6 +168,45 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
     .reduce((acc, c) => acc + c.claimableXlm, 0);
   const isBatchBelowMin = isBelowMinClaimThreshold(totalWithdrawableXlm, "XLM");
   const maturedCount = campaigns.filter((c) => c.status === "matured").length;
+
+  const settlementAssetCode = selectedCampaigns[0]?.assetCode ?? "XLM";
+
+  useEffect(() => {
+    let active = true;
+    if (totalWithdrawableXlm <= 0) {
+      setEscrowSolvency(null);
+      setIsCheckingEscrow(false);
+      return;
+    }
+
+    const assetConfig =
+      SUPPORTED_ESCROW_ASSETS[settlementAssetCode as keyof typeof SUPPORTED_ESCROW_ASSETS] ??
+      SUPPORTED_ESCROW_ASSETS.XLM;
+    let requiredAmount: bigint;
+    try {
+      requiredAmount = parseUnitsToBigInt(totalWithdrawableXlm, assetConfig.decimals);
+    } catch {
+      setEscrowSolvency(null);
+      setIsCheckingEscrow(false);
+      return;
+    }
+
+    setIsCheckingEscrow(true);
+    checkContractEscrowSolvency({
+      tokenAddress: assetConfig.contractAddress,
+      requiredAmount,
+    })
+      .then((result) => {
+        if (active) setEscrowSolvency(result);
+      })
+      .finally(() => {
+        if (active) setIsCheckingEscrow(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [totalWithdrawableXlm, settlementAssetCode]);
 
   const earningsUsd =
     cumulativeEarningsUsd ??
@@ -546,6 +593,35 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                 </div>
               )}
             </div>
+
+            {(isCheckingEscrow || escrowSolvency || totalWithdrawableXlm > 0) && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border ${
+                  escrowSolvency?.status === "verified"
+                    ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-300"
+                    : escrowSolvency?.status === "insufficient"
+                      ? "bg-rose-500/20 border-rose-400/40 text-rose-300"
+                      : "bg-amber-500/20 border-amber-400/40 text-amber-300"
+                }`}
+                data-testid="escrow-solvency-badge"
+                data-solvency-status={
+                  isCheckingEscrow ? "loading" : (escrowSolvency?.status ?? "unavailable")
+                }
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>
+                  {isCheckingEscrow
+                    ? "Verifying Escrow On-Chain..."
+                    : escrowSolvency?.status === "verified"
+                      ? "Escrow Verified On-Chain"
+                      : escrowSolvency?.status === "insufficient"
+                        ? "Escrow Insufficient On-Chain"
+                        : "Escrow Check Unavailable"}
+                </span>
+              </div>
+            )}
 
             <Button
               size="lg"
