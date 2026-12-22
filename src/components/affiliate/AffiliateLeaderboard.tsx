@@ -134,7 +134,7 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
     if (!userAddress) {
       showNotification({
         type: "info",
-        title: "Connect Wallet",
+        title: "Sign in with Passkey",
         message: "Connect your Stellar wallet to customize your leaderboard privacy.",
       });
       return;

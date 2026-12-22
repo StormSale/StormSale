@@ -258,6 +258,34 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
           </p>
         </div>
 
+        {/* Team & Hackathon Split Pay Quick-Launch */}
+        <div className="mb-8">
+          <Card className="border-indigo-500/30 bg-gradient-to-r from-indigo-500/10 via-violet-500/5 to-transparent">
+            <CardContent className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-5">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-indigo-500/15 text-indigo-500">
+                  <Users className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-zinc-900 dark:text-white">
+                    Team Split Pay
+                  </h2>
+                  <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
+                    Distribute XLM, USDC, or EURC hackathon prizes &amp; team payouts in 1 click.
+                  </p>
+                </div>
+              </div>
+              <Button
+                onClick={() => onNavigate("split")}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white gap-2 shrink-0"
+              >
+                Open Split Pay
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+
         {/* Role Cards Grid (2x2 balanced layout: primary roles top, compliance/admin bottom) */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-5xl">
           {roles.map((role, index) => {

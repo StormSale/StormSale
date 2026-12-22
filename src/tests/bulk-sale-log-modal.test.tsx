@@ -135,7 +135,7 @@ describe("BulkSaleLogModal Component Suite (#133)", () => {
       <BulkSaleLogModal defaultCampaignId={101} initialSalesList={dummySalesList} />,
     );
 
-    expect(html).toContain("Connect Wallet to Execute Bulk Log");
+    expect(html).toContain("Sign in with Passkey to Execute Bulk Log");
     expect(html).toContain("disabled");
   });
 
@@ -148,7 +148,7 @@ describe("BulkSaleLogModal Component Suite (#133)", () => {
     );
 
     expect(html).toMatch(/Execute Bulk Log.*2.*Sales in.*1.*Envelopes/);
-    expect(html).not.toContain("Connect Wallet to Execute Bulk Log");
+    expect(html).not.toContain("Sign in with Passkey to Execute Bulk Log");
   });
 
   it("should render queue edit form controls inside fieldset", () => {
