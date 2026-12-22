@@ -14,6 +14,7 @@ describe("escrow solvency", () => {
 
   it("rejects non-integer or non-finite required amounts", () => {
     expect(() => normalizeEscrowAmount("12.5")).toThrow(/Invalid required escrow amount/);
+    expect(() => normalizeEscrowAmount(12.5)).toThrow(/Invalid required escrow amount/);
     expect(() => normalizeEscrowAmount(Number.NaN)).toThrow(/Invalid required escrow amount/);
   });
 

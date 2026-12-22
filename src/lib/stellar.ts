@@ -2696,7 +2696,10 @@ export function normalizeEscrowAmount(amount: bigint | number | string): bigint 
     if (!Number.isFinite(amount)) {
       throw new Error("Invalid required escrow amount: value must be finite.");
     }
-    return BigInt(Math.trunc(amount));
+    if (!Number.isInteger(amount)) {
+      throw new Error(`Invalid required escrow amount: ${amount}`);
+  }
+    return BigInt(amount);
   }
   const trimmed = amount.trim();
   if (!/^-?\d+$/.test(trimmed)) {
@@ -2731,6 +2734,12 @@ export async function fetchContractTokenBalance({
   }
 
   const resolvedNetwork = (network ?? STELLAR_CONFIG.network ?? "").trim();
+  const configuredNetwork = (STELLAR_CONFIG.network ?? "").trim();
+  if (resolvedNetwork && resolvedNetwork.toUpperCase() !== configuredNetwork.toUpperCase()) {
+    throw new Error(
+      `Escrow solvency query requested network ${resolvedNetwork}, but the configured network is ${STELLAR_CONFIG.network}.`,
+    );
+  }
   if (!STELLAR_CONFIG.networkPassphrase) {
     throw new Error(
       `Missing Stellar network passphrase for escrow solvency query (${resolvedNetwork || "unknown network"}).`,
