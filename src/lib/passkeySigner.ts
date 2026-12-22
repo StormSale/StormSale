@@ -43,6 +43,52 @@ export interface WebAuthnAuthSignature {
   challengeBase64Url?: string;
 }
 
+/**
+ * WebAuthn creation options as JSON, as issued by the StormSale backend
+ * (`POST /api/auth/passkey/register/options`). Binary fields are base64url.
+ */
+export interface ServerPasskeyCreationOptions {
+  challenge: string;
+  rp: { name: string; id?: string };
+  user: { id: string; name: string; displayName: string };
+  pubKeyCredParams: Array<{ type: "public-key"; alg: number }>;
+  timeout?: number;
+  excludeCredentials?: Array<{ id: string; type?: "public-key"; transports?: string[] }>;
+  authenticatorSelection?: AuthenticatorSelectionCriteria;
+  attestation?: AttestationConveyancePreference;
+}
+
+/** PublicKeyCredential (registration) serialized to JSON for the backend. */
+export interface PasskeyRegistrationJSON {
+  id: string;
+  rawId: string;
+  type: "public-key";
+  response: { clientDataJSON: string; attestationObject: string; transports?: string[] };
+  authenticatorAttachment?: "platform" | "cross-platform";
+  clientExtensionResults: Record<string, unknown>;
+}
+
+/** PublicKeyCredential (assertion) serialized to JSON for the backend. */
+export interface PasskeyAssertionJSON {
+  id: string;
+  rawId: string;
+  type: "public-key";
+  response: {
+    clientDataJSON: string;
+    authenticatorData: string;
+    signature: string;
+    userHandle?: string;
+  };
+  authenticatorAttachment?: "platform" | "cross-platform";
+  clientExtensionResults: Record<string, unknown>;
+}
+
+function attachmentOf(credential: PublicKeyCredential): "platform" | "cross-platform" | undefined {
+  const value = (credential as PublicKeyCredential & { authenticatorAttachment?: string | null })
+    .authenticatorAttachment;
+  return value === "platform" || value === "cross-platform" ? value : undefined;
+}
+
 export class PasskeyUnsupportedError extends Error {
   public readonly code = "PASSKEY_UNSUPPORTED";
   public readonly fallbackFlow = "passphrase" as const;
@@ -447,9 +493,14 @@ export async function registerPasskey(
  * Enforces userVerification: 'required' and uses either the supplied 32-byte transaction hash
  * or a fresh cryptographically random 32-byte challenge.
  */
-export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Promise<{
+export async function authenticateWithPasskey(
+  challengeBytes?: Uint8Array,
+  requestOptions?: { allowCredentialIds?: string[] },
+): Promise<{
   record: PasskeyCredentialRecord;
   signatureData: WebAuthnAuthSignature;
+  /** Full assertion for server-side verification (absent in mock mode). */
+  assertion?: PasskeyAssertionJSON;
 }> {
   const vault = await loadEncryptedPasskeyVault();
   const supported = isPasskeySupported();
@@ -480,10 +531,15 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
     throw new PasskeyUnsupportedError();
   }
 
-  const allowList = vault.map((v) => ({
-    type: "public-key" as const,
-    id: base64UrlToBuffer(v.credentialId).slice().buffer,
-  }));
+  const allowIds = requestOptions?.allowCredentialIds?.length
+    ? requestOptions.allowCredentialIds
+    : vault.map((v) => v.credentialId);
+  const allowList = allowIds
+    .filter((id) => /^[A-Za-z0-9_-]+$/.test(id))
+    .map((id) => ({
+      type: "public-key" as const,
+      id: base64UrlToBuffer(id).slice().buffer,
+    }));
 
   const getOptions: CredentialRequestOptions = {
     publicKey: {
@@ -522,13 +578,31 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
     await saveEncryptedPasskeyVault(vault);
   }
 
+  const clientDataJSON = bufferToBase64Url(authResponse.clientDataJSON);
+  const authenticatorData = bufferToBase64Url(authResponse.authenticatorData);
+  const signature = bufferToBase64Url(authResponse.signature);
   return {
     record: matchedRecord,
     signatureData: {
-      clientDataJSON: bufferToBase64Url(authResponse.clientDataJSON),
-      authenticatorData: bufferToBase64Url(authResponse.authenticatorData),
-      signature: bufferToBase64Url(authResponse.signature),
+      clientDataJSON,
+      authenticatorData,
+      signature,
       challengeBase64Url: bufferToBase64Url(challenge.slice().buffer),
+    },
+    assertion: {
+      id: rawId,
+      rawId,
+      type: "public-key",
+      response: {
+        clientDataJSON,
+        authenticatorData,
+        signature,
+        ...(authResponse.userHandle
+          ? { userHandle: bufferToBase64Url(authResponse.userHandle) }
+          : {}),
+      },
+      authenticatorAttachment: attachmentOf(assertion),
+      clientExtensionResults: {},
     },
   };
 }
@@ -637,38 +711,66 @@ export async function bindPasskeyToAddress(
   stellarAddress: string,
   userName: string = "StormSale User",
   deviceLabel: string = "Primary Device Passkey",
-): Promise<PasskeyCredentialRecord> {
+  serverOptions?: ServerPasskeyCreationOptions,
+): Promise<PasskeyCredentialRecord & { registrationResponse?: PasskeyRegistrationJSON }> {
   const supported = isPasskeySupported();
   let credentialId = `passkey_cred_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   let publicKeySpki = btoa(`bound_p256_${stellarAddress}_${Date.now()}`);
+  let registrationResponse: PasskeyRegistrationJSON | undefined;
 
   if (supported && !(typeof window !== "undefined" && (window as any).__MOCK_PASSKEY__)) {
     const challenge = window.crypto.getRandomValues(new Uint8Array(32));
     const userId = window.crypto.getRandomValues(new Uint8Array(16));
-    const createOptions: CredentialCreationOptions = {
-      publicKey: {
-        challenge: challenge.buffer as ArrayBuffer,
-        rp: {
-          name: "StormSale Protocol",
-          id: window.location.hostname || "localhost",
-        },
-        user: {
-          id: userId.buffer as ArrayBuffer,
-          name: userName.toLowerCase().replace(/\s+/g, "."),
-          displayName: `${userName} (${deviceLabel})`,
-        },
-        pubKeyCredParams: [
-          { type: "public-key", alg: -7 },
-          { type: "public-key", alg: -257 },
-        ],
-        authenticatorSelection: {
-          residentKey: "preferred",
-          userVerification: "preferred",
-        },
-        timeout: 60000,
-        attestation: "none",
-      },
-    };
+    const createOptions: CredentialCreationOptions = serverOptions
+      ? {
+          // Backend-issued ceremony: the same biometric prompt also links this
+          // passkey to the StormSale backend.
+          publicKey: {
+            challenge: base64UrlToBuffer(serverOptions.challenge).slice().buffer,
+            rp: serverOptions.rp,
+            user: {
+              id: base64UrlToBuffer(serverOptions.user.id).slice().buffer,
+              name: userName.toLowerCase().replace(/\s+/g, ".") || serverOptions.user.name,
+              displayName: `${userName} (${deviceLabel})`,
+            },
+            pubKeyCredParams: serverOptions.pubKeyCredParams,
+            excludeCredentials: (serverOptions.excludeCredentials ?? []).map((c) => ({
+              type: "public-key" as const,
+              id: base64UrlToBuffer(c.id).slice().buffer,
+              transports: c.transports as AuthenticatorTransport[] | undefined,
+            })),
+            authenticatorSelection: serverOptions.authenticatorSelection ?? {
+              residentKey: "preferred",
+              userVerification: "required",
+            },
+            timeout: serverOptions.timeout ?? 60000,
+            attestation: serverOptions.attestation ?? "none",
+          },
+        }
+      : {
+          publicKey: {
+            challenge: challenge.buffer as ArrayBuffer,
+            rp: {
+              name: "StormSale Protocol",
+              id: window.location.hostname || "localhost",
+            },
+            user: {
+              id: userId.buffer as ArrayBuffer,
+              name: userName.toLowerCase().replace(/\s+/g, "."),
+              displayName: `${userName} (${deviceLabel})`,
+            },
+            pubKeyCredParams: [
+              { type: "public-key", alg: -7 },
+              { type: "public-key", alg: -257 },
+            ],
+            authenticatorSelection: {
+              residentKey: "preferred",
+              userVerification: "preferred",
+            },
+            timeout: 60000,
+            attestation: "none",
+          },
+        };
 
     const credential = (await navigator.credentials.create(
       createOptions,
@@ -680,6 +782,22 @@ export async function bindPasskeyToAddress(
 
     credentialId = bufferToBase64Url(credential.rawId);
     const response = credential.response as AuthenticatorAttestationResponse;
+    const transports =
+      typeof (response as any).getTransports === "function"
+        ? ((response as any).getTransports() as string[])
+        : undefined;
+    registrationResponse = {
+      id: credentialId,
+      rawId: credentialId,
+      type: "public-key",
+      response: {
+        clientDataJSON: bufferToBase64Url(response.clientDataJSON),
+        attestationObject: bufferToBase64Url(response.attestationObject),
+        ...(transports ? { transports } : {}),
+      },
+      authenticatorAttachment: attachmentOf(credential),
+      clientExtensionResults: {},
+    };
     if (typeof (response as any).getPublicKey === "function") {
       const pkBuffer = (response as any).getPublicKey();
       if (pkBuffer) {
@@ -703,7 +821,7 @@ export async function bindPasskeyToAddress(
   const vault = await loadEncryptedPasskeyVault();
   vault.push(record);
   await saveEncryptedPasskeyVault(vault);
-  return record;
+  return { ...record, registrationResponse };
 }
 
 /**

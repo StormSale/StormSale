@@ -13,6 +13,8 @@
  * delivery }` envelopes are accepted, as are common field-name variants.
  */
 
+import { backendAuthHeaders } from "./backendSession";
+
 export function normalizeApiBase(raw: string | undefined | null): string {
   const trimmed = (raw ?? "").trim().replace(/\/+$/, "");
   if (!trimmed) return "/api";
@@ -148,7 +150,7 @@ export async function postCampaignMetadata(
 ): Promise<CampaignMetadata> {
   const res = await fetchFn(apiUrl("/campaigns", baseUrl), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...backendAuthHeaders() },
     signal: timeoutSignal(),
     body: JSON.stringify({
       campaignId: input.campaignId,
@@ -273,7 +275,7 @@ export async function registerWebhook(
   const secretHash = await hashWebhookSecret(input.secret);
   const res = await fetchFn(apiUrl("/webhooks", baseUrl), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...backendAuthHeaders() },
     signal: timeoutSignal(),
     body: JSON.stringify({
       id: input.id,
@@ -432,7 +434,7 @@ export async function dispatchWebhookViaBackend(
     apiUrl(`/webhooks/${encodeURIComponent(input.webhookId)}/${action}`, baseUrl),
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...backendAuthHeaders() },
       signal: timeoutSignal(),
       body: JSON.stringify({
         event: input.event,
@@ -473,7 +475,7 @@ export async function updateWebhookRegistration(
 ): Promise<void> {
   const res = await fetchFn(apiUrl(`/webhooks/${encodeURIComponent(backendId)}`, baseUrl), {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...backendAuthHeaders() },
     signal: timeoutSignal(),
     body: JSON.stringify(patch),
   });
@@ -494,6 +496,7 @@ export async function deleteWebhookRegistration(
 ): Promise<void> {
   const res = await fetchFn(apiUrl(`/webhooks/${encodeURIComponent(backendId)}`, baseUrl), {
     method: "DELETE",
+    headers: backendAuthHeaders(),
     signal: timeoutSignal(),
   });
   if (!res.ok && res.status !== 404) {

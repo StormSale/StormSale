@@ -8,7 +8,12 @@ import { buildSep10ChallengeTransaction, verifySep10SignedChallenge } from "../l
 
 export const API_URL = import.meta.env.VITE_API_URL || "/api";
 
-export const registerUser = async (walletAddress: string, role: string = "AFFILIATE") => {
+/**
+ * Registers the account with the backend. Pass `role` only when the user picks
+ * a workspace; omitting it keeps their saved preference (it used to be reset
+ * to AFFILIATE on every sign-in).
+ */
+export const registerUser = async (walletAddress: string, role?: string) => {
   // Validate outgoing request
   const validatedPayload = registerUserRequestSchema.parse({ walletAddress, role });
 

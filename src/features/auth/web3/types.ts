@@ -45,10 +45,7 @@ export interface Web3ContextType {
   xlmBalance: string;
   assetBalances: Record<SupportedEscrowAssetCode, string>;
   connectorType: WalletType | null;
-  connectWallet: (
-    connectorType?: WalletType,
-    customAddress?: string,
-  ) => Promise<void>;
+  connectWallet: (connectorType?: WalletType, customAddress?: string) => Promise<void>;
   disconnectWallet: () => void;
   isWalletModalOpen: boolean;
   openWalletModal: () => void;
@@ -111,10 +108,10 @@ export interface Web3ContextType {
     autoSwap?: AutoSwapConfig | null,
   ) => Promise<BatchClaimReceipt>;
 
+  /** Approves the affiliate's pending sale on a campaign (`audit_sale`, Auditor or Admin). */
   auditSaleOnChain: (
     campaignId: number,
-    saleId: string,
-    approved: boolean,
+    affiliateAddress: string,
   ) => Promise<{ success: boolean; txHash?: string }>;
 
   executeSplitOnChain: (

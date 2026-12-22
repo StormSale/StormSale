@@ -302,11 +302,8 @@ export function Web3Provider({
         address = info.address;
         setNetwork(STELLAR_CONFIG.network);
       } else if (type === "passkey") {
-        const {
-          authenticateWithPasskey,
-          bindPasskeyToAddress,
-          loadEncryptedPasskeyVault,
-        } = await import("../lib/passkeySigner");
+        const { authenticateWithPasskey, base64UrlToBuffer, loadEncryptedPasskeyVault } =
+          await import("../lib/passkeySigner");
         const {
           deriveKeypairFromPassphrase,
           generatePassphrase,
@@ -323,17 +320,41 @@ export function Web3Provider({
           // Passphrase recovery or explicit restored G... address
           address = customAddressOrPassphrase;
         } else {
+          const backend = await import("../lib/backendSession");
           const vault = await loadEncryptedPasskeyVault();
           if (vault.length === 0) {
             const passphrase = generatePassphrase();
             const keypair = await deriveKeypairFromPassphrase(passphrase);
             address = keypair.publicKey();
             const userName = customAddressOrPassphrase || "StormSale User";
-            await bindPasskeyToAddress(address, userName, "Primary Device Passkey");
+            // One biometric prompt creates the passkey and, when the backend is
+            // available, links it there too (falls back to local-only).
+            await backend.createAndLinkPasskey(keypair, userName, "Primary Device Passkey");
             await savePassphraseToVault(passphrase, address, false);
           } else {
-            const authResult = await authenticateWithPasskey();
+            // Answer a backend-issued challenge with the same passkey prompt so
+            // the user is signed in to the API with no extra step.
+            let serverChallenge: Uint8Array | undefined;
+            if (backend.isBackendConfigured()) {
+              try {
+                const { options } = await backend.startBackendPasskeyLogin();
+                serverChallenge = base64UrlToBuffer(options.challenge);
+              } catch (err) {
+                console.warn("[backend] sign-in unavailable, continuing offline:", err);
+              }
+            }
+            const authResult = await authenticateWithPasskey(serverChallenge);
             address = authResult.record.stellarAddress;
+            if (serverChallenge && authResult.assertion) {
+              try {
+                const session = await backend.finishBackendPasskeyLogin(authResult.assertion);
+                address = session.address; // the backend's record of this passkey is authoritative
+              } catch (err) {
+                // PASSKEY_NOT_REGISTERED: created before backend linking; the
+                // user can link it later (e.g. from the Admin or Settings screens).
+                console.warn("[backend] passkey sign-in not completed:", err);
+              }
+            }
           }
         }
         // Unlock the passphrase signing session when a matching vault entry
@@ -363,7 +384,10 @@ export function Web3Provider({
         setNetwork(STELLAR_CONFIG.network);
       } else if (type === "readonly") {
         const { StrKey } = await import("@stellar/stellar-sdk");
-        if (!customAddressOrPassphrase || !StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)) {
+        if (
+          !customAddressOrPassphrase ||
+          !StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)
+        ) {
           throw new Error("A valid Stellar G... address is required for read-only mode.");
         }
         address = customAddressOrPassphrase;
@@ -431,6 +455,7 @@ export function Web3Provider({
     txQueueState.clearQueueState();
     setSep10Session(null);
     clearSep10Session();
+    void import("../lib/backendSession").then((m) => m.clearBackendSession());
     void import("../lib/passphraseVault").then((m) => m.clearActivePassphraseSession());
     void purgeOnLogout();
   };

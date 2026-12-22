@@ -27,13 +27,7 @@ export type AuthMode = "passkey" | "passphrase" | "demo";
  * passkey/passphrase can actually sign; see signWalletTransaction.
  */
 export type LegacyWalletType =
-  | "freighter"
-  | "albedo"
-  | "xbull"
-  | "ledger"
-  | "mock"
-  | "readonly"
-  | "walletconnect";
+  "freighter" | "albedo" | "xbull" | "ledger" | "mock" | "readonly" | "walletconnect";
 export type WalletType = AuthMode | LegacyWalletType;
 
 export interface StellarAccountInfo {
@@ -1494,7 +1488,13 @@ export function normalizeSaleContractData(
     "approved",
     "is_approved",
   ]);
-  const claimedValue = campaignField(raw, ["claimed", "is_claimed", "isClaimed", "paid", "is_paid"]);
+  const claimedValue = campaignField(raw, [
+    "claimed",
+    "is_claimed",
+    "isClaimed",
+    "paid",
+    "is_paid",
+  ]);
   const rawCampaignId = campaignIntegerToNumber(campaignField(raw, ["campaign_id", "campaignId"]));
 
   return {
@@ -1772,27 +1772,27 @@ export async function refundCampaignEscrowContractCall(
 }
 
 /**
- * Mints an on-chain non-transferable soulbound achievement badge on Soroban / Stellar.
- * Badges cannot be transferred and cryptographically verify affiliate milestone sales volume.
+ * Approves an affiliate's pending sale on a campaign (`audit_sale`).
+ * Contract signature: audit_sale(auditor: Address, campaign_id: u32, affiliate: Address).
+ * The caller must hold the Auditor or Admin role on-chain.
  */
 export async function auditSaleContractCall(
   auditorAddress: string,
   campaignId: number,
-  saleId: string,
-  approved: boolean,
+  affiliateAddress: string,
   walletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string }> {
   if (walletType === "demo" || auditorAddress.startsWith("GASTORMSALE7")) {
-    const mockHash =
-      "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    const mockHash = Array.from({ length: 64 }, () =>
+      Math.floor(Math.random() * 16).toString(16),
+    ).join("");
     return { success: true, txHash: mockHash };
   }
 
   const args: xdr.ScVal[] = [
-    new Address(auditorAddress).toScVal(),
+    new Address(auditorAddress.trim()).toScVal(),
     nativeToScVal(campaignId, { type: "u32" }),
-    nativeToScVal(saleId, { type: "string" }),
-    nativeToScVal(approved, { type: "bool" }),
+    new Address(affiliateAddress.trim()).toScVal(),
   ];
 
   const result = await invokeSorobanMethod(auditorAddress, "audit_sale", args, walletType);
@@ -1824,14 +1824,19 @@ export async function executeSplitContractCall(
     const recipients = campaignIdOrRecipients;
     const bpsShares = amountOrBpsShares as number[];
     const totalAmountXlm = walletTypeOrTotalAmount as number;
-    const walletType = (typeof decimalsOrWalletType === "string"
-      ? decimalsOrWalletType
-      : "passkey") as WalletType;
+    const walletType = (
+      typeof decimalsOrWalletType === "string" ? decimalsOrWalletType : "passkey"
+    ) as WalletType;
     // Validation first: invalid configs reject before any signing/sandbox.
     validateSplitConfig(recipients, bpsShares);
-    if (walletType === "demo" || walletType === "mock" || callerAddress.startsWith("GASTORMSALE7")) {
+    if (
+      walletType === "demo" ||
+      walletType === "mock" ||
+      callerAddress.startsWith("GASTORMSALE7")
+    ) {
       const mockHash =
-        "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+        "0x" +
+        Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
       return { success: true, txHash: mockHash };
     }
     return executeBatchSplitContractCall(
@@ -2073,7 +2078,6 @@ export async function isOperatorContractQuery(
   }
 }
 
-
 /**
  * Queries an address's on-chain role (`get_role`).
  */
@@ -2098,11 +2102,25 @@ export async function getRoleContractQuery(targetAddress: string): Promise<strin
 
     const sim = await server.simulateTransaction(tx);
     if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+      // A unit enum variant decodes as ["Advertiser"] (a vec holding one symbol).
       const val = scValToNative(sim.result.retval);
-      return val != null ? String(val) : null;
+      const name = Array.isArray(val) ? val[0] : val;
+      return typeof name === "string" ? name : null;
     }
     return null;
   });
+}
+
+/** On-chain RoleType variants, exactly as declared in the contract. */
+export const CONTRACT_ROLES = ["Admin", "Advertiser", "Affiliate", "Auditor"] as const;
+export type ContractRole = (typeof CONTRACT_ROLES)[number];
+
+/** Encodes a RoleType unit variant the way Soroban expects: Vec[Symbol(name)]. */
+export function encodeRoleTypeScVal(role: string): xdr.ScVal {
+  const match = CONTRACT_ROLES.find((r) => r.toLowerCase() === role.trim().toLowerCase());
+  if (!match)
+    throw new Error(`Unknown role "${role}". Expected one of ${CONTRACT_ROLES.join(", ")}.`);
+  return xdr.ScVal.scvVec([nativeToScVal(match, { type: "symbol" })]);
 }
 
 /**
@@ -2117,7 +2135,7 @@ export async function grantRoleContractCall(
   const args: xdr.ScVal[] = [
     new Address(adminAddress.trim()).toScVal(),
     new Address(targetAddress.trim()).toScVal(),
-    nativeToScVal(role, { type: "symbol" }),
+    encodeRoleTypeScVal(role),
   ];
   const result = await invokeSorobanMethod(adminAddress, "grant_role", args, walletType);
   return { txHash: result.txHash };

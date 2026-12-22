@@ -19,7 +19,7 @@ import {
   savePassphraseToVault,
   validatePassphrase,
 } from "../../lib/passphraseVault";
-import { bindPasskeyToAddress } from "../../lib/passkeySigner";
+import { createAndLinkPasskey } from "../../lib/backendSession";
 
 interface CryptoAuthModalProps {
   isOpen: boolean;
@@ -118,7 +118,8 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
     try {
       const keypair = await deriveKeypairFromPassphrase(phrase);
       const recoveredAddress = keypair.publicKey();
-      await bindPasskeyToAddress(recoveredAddress, "Recovered Passkey", "Recovered Device Passkey");
+      // One prompt: new device passkey, linked to the backend when available.
+      await createAndLinkPasskey(keypair, "Recovered Passkey", "Recovered Device Passkey");
       await savePassphraseToVault(phrase, recoveredAddress, true);
       await connectWallet("passkey", recoveredAddress);
       onClose();
