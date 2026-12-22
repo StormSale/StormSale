@@ -1,5 +1,33 @@
 # Changelog
 
+# [1.13.0](https://github.com/StormSale/StormSale/compare/v1.12.0...v1.13.0) (2026-12-22)
+
+
+### Bug Fixes
+
+* address CodeRabbit review, merge dev, repair CI ([2c66394](https://github.com/StormSale/StormSale/commit/2c66394ef8d351ce98aee94e4b1d7b3f84f54d13))
+* **discord:** Resolve webhook validation and test issues ([2288d29](https://github.com/StormSale/StormSale/commit/2288d294cad9698c7a1a89fdf3c01b983ec7460f))
+* resolve rebase conflicts and TypeScript/test compatibility after dev rebase ([dcc51db](https://github.com/StormSale/StormSale/commit/dcc51db3e8a47bd21f129949388903d81448ffc9))
+* restore feature and main changes after merge ([c93693a](https://github.com/StormSale/StormSale/commit/c93693af494577da9d21ee37603fa56f540d5b7f))
+* **stellar:** resolve duplicate executeSplitContractCall and isPausedContractQuery exports ([b34bd1b](https://github.com/StormSale/StormSale/commit/b34bd1b6ba6bcc5de736f83a97887314eae0bf3c))
+
+
+### Features
+
+* **advertiser:** wire live Soroban state, escrow monitor, and 0s clearing period ([eb38274](https://github.com/StormSale/StormSale/commit/eb38274b41682ec354d71d091022e7d273c92d38))
+* **affiliate:** live campaigns, referral attribution, log_sale and sales list ([#706](https://github.com/StormSale/StormSale/issues/706), [#707](https://github.com/StormSale/StormSale/issues/707), [#708](https://github.com/StormSale/StormSale/issues/708), [#709](https://github.com/StormSale/StormSale/issues/709)) ([09d2bf7](https://github.com/StormSale/StormSale/commit/09d2bf7ed69c826cc5c6d64c27e370414ce4314b))
+* **auth,web3:** harden Passkey/Passphrase cryptographic signer, AES-256-GCM vault, and Soroban signing ([2c66667](https://github.com/StormSale/StormSale/commit/2c66667131a2c7f055c80d6a4024f98b268393a2))
+* **auth,web3:** harden Passkey/Passphrase cryptographic signer, AES-256-GCM vault, and Soroban signing ([32d90c4](https://github.com/StormSale/StormSale/commit/32d90c4fa93b36a99c80501a8532d6309c294e0e))
+* **auth:** add live Freighter and Albedo account change listener ([a077df4](https://github.com/StormSale/StormSale/commit/a077df46e675c8865fd3a49f603344dec2fa212c))
+* **auth:** add passkey-only passphrase backup onboarding, recovery flow, security settings, and tests ([c92b0ac](https://github.com/StormSale/StormSale/commit/c92b0ac3ee7bdb7b516c2ed0f8692a44a6d173ec))
+* **auth:** add passkey-only passphrase backup onboarding, recovery flow, security settings, and tests ([ab0ef5e](https://github.com/StormSale/StormSale/commit/ab0ef5ee48445b16175013cdc6b57070e852c249))
+* **discord:** Discord webhook integration for campaign announcements ([#198](https://github.com/StormSale/StormSale/issues/198)) ([0901363](https://github.com/StormSale/StormSale/commit/0901363e0d9052aa139460046c970ec1df7297a9))
+* **payouts,admin:** wire live Soroban queries and admin controls ([#721](https://github.com/StormSale/StormSale/issues/721), [#723](https://github.com/StormSale/StormSale/issues/723), [#724](https://github.com/StormSale/StormSale/issues/724), [#725](https://github.com/StormSale/StormSale/issues/725)) ([4b674eb](https://github.com/StormSale/StormSale/commit/4b674eba2b2ec183e8f2c78c00857d623a1aafbf))
+* **split:** add live Equal Split, Hackathon Prize Tiers, and Weighted Role presets ([#678](https://github.com/StormSale/StormSale/issues/678)) ([8ce8a7a](https://github.com/StormSale/StormSale/commit/8ce8a7a5fbeadf317dbedb9facafbc61413ca016))
+* **split:** allow generating a Temporary Receive Account inline ([#684](https://github.com/StormSale/StormSale/issues/684)) ([3f850c7](https://github.com/StormSale/StormSale/commit/3f850c773a2a71205b0424ec21c6452e5a2f28ed))
+* **split:** save reusable Team Roster templates locally (encrypted) ([#688](https://github.com/StormSale/StormSale/issues/688)) ([d084645](https://github.com/StormSale/StormSale/commit/d0846451b67142315071ddcdfde3737c5e311955))
+* **split:** support Stellar Federation addresses in Split Pay recipient rows ([#685](https://github.com/StormSale/StormSale/issues/685)) ([2735c4b](https://github.com/StormSale/StormSale/commit/2735c4b0cbd3a5d52a5375810c6ff71ad5f083e4))
+
 # [1.12.0](https://github.com/StormSale/StormSale/compare/v1.11.0...v1.12.0) (2026-12-19)
 
 
