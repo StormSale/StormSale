@@ -128,9 +128,10 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
 
   const refreshQuota = () => {
     if (!userAddress) return;
-    const vol = getRolling24HourClaimVolume(userAddress);
+    getRolling24HourClaimVolume(userAddress).then((vol) => {
     setCurrent24hVolume(vol);
     setResetTimeMs(getNextResetTimeMs(userAddress));
+    });
   };
 
   useEffect(() => {
@@ -284,7 +285,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
     }
 
     // Verify rolling 24-hour payout cap constraint (Issue #156)
-    const capCheck = checkDailyPayoutCap(
+    const capCheck = await checkDailyPayoutCap(
       userAddress || "",
       totalWithdrawableXlm,
       DAILY_PAYOUT_CAP_XLM,
@@ -391,7 +392,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
     }
 
     // Verify rolling 24-hour payout cap constraint (Issue #156)
-    const capCheck = checkDailyPayoutCap(userAddress || "", claimAmount, DAILY_PAYOUT_CAP_XLM);
+    const capCheck = await checkDailyPayoutCap(userAddress || "", claimAmount, DAILY_PAYOUT_CAP_XLM);
     if (!capCheck.allowed) {
       showNotification({
         type: "error",
