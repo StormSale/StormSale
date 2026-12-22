@@ -115,6 +115,14 @@ function isProductionBuild(): boolean {
   }
 }
 
+function isTestModeBuild(): boolean {
+  try {
+    return import.meta.env?.MODE === "test";
+  } catch {
+    return false;
+  }
+}
+
 function isExplicitMockAllowed(): boolean {
   if (isProductionBuild()) return false;
   return (
@@ -741,8 +749,8 @@ export async function signXdrWithPasskey(
         }
         tx.sign(vaultKeypair);
         signedXdr = tx.toXDR();
-      } else if (isExplicitMockAllowed()) {
-        // Explicit mock/demo sandbox only; never a real signature.
+      } else if (isTestModeBuild() && isExplicitMockAllowed()) {
+        // Explicit unit-test sandbox only; disabled in development and production builds.
         rawSeed = deriveLegacyRawSeedFromPasskey(record.publicKeySpki);
         const keypair = Keypair.fromRawEd25519Seed(Buffer.from(rawSeed));
         if (keypair.publicKey() !== record.stellarAddress) {
