@@ -143,7 +143,7 @@ export function buildDefaultRpcNodes(): RpcEndpoint[] {
       (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) ||
     (typeof process !== "undefined" && process.env?.NODE_ENV === "test");
 
-  if (isDevEnvironment) {
+  if (isDevEnvironment && Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV)) {
     testnetNodes.push({
       id: "local-node",
       name: "Local Node RPC (Standalone)",
@@ -175,7 +175,7 @@ export function buildDefaultHorizonNodes(): string[] {
       Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) ||
       (typeof window !== "undefined" &&
         (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"));
-    if (isDev) {
+    if (isDev && Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV)) {
       nodes.push("http://localhost:8000");
     }
   }

@@ -25,7 +25,18 @@ export const STELLAR_CONFIG = {
   federationTimeoutMs: 8000,
 };
 
-import { Asset, Networks } from "@stellar/stellar-sdk";
+/**
+ * Validates whether the configured Soroban contract ID is a valid Stellar contract StrKey.
+ */
+export function isSorobanContractHealthy(): boolean {
+  try {
+    return StrKey.isValidContract(STELLAR_CONFIG.contractId);
+  } catch {
+    return false;
+  }
+}
+
+import { Asset, Networks, StrKey } from "@stellar/stellar-sdk";
 
 export interface EscrowAsset {
   code: "XLM" | "USDC" | "EURC";
