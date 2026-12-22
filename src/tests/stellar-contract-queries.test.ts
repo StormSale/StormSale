@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { rpc, nativeToScVal } from "@stellar/stellar-sdk";
 import {
   simulateContractRead,
   getCampaignContractQuery,
@@ -97,7 +98,7 @@ describe("Stellar Contract Queries & Read-Only Failover Helpers", () => {
     });
   });
 
-  it("queries Role, Pause status, and SplitRecord with failover handling", async () => {
+  it("queries Role and Pause status with failover handling", async () => {
     const mockServer = {
       getAccount: vi.fn().mockResolvedValue({}),
       simulateTransaction: vi.fn().mockResolvedValue({
@@ -120,12 +121,12 @@ describe("Stellar Contract Queries & Read-Only Failover Helpers", () => {
       getAccount: vi.fn().mockResolvedValue({}),
       simulateTransaction: vi.fn().mockResolvedValue({
         result: {
-          retval: {
+          retval: nativeToScVal({
             split_id: "split-123",
             recipients: ["GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"],
             shares: [10000],
             total_amount: 50000000n,
-          },
+          }),
         },
       }),
     };
@@ -133,8 +134,13 @@ describe("Stellar Contract Queries & Read-Only Failover Helpers", () => {
     vi.spyOn(rpc.Api, "isSimulationSuccess").mockReturnValue(true);
     (rpcFallbackManager.executeWithFallback as any).mockImplementation(async (cb: any) => cb(mockServer));
 
-    const split = await getSplitContractQuery("split-123");
-    expect(split).toBeDefined();
+    const split = await getSplitContractQuery(123);
+    expect(split).toMatchObject({
+      splitId: "split-123",
+      recipients: ["GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"],
+      shares: [10000],
+      totalAmount: 50000000n,
+    });
     expect(split?.recipients).toEqual(["GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"]);
     expect(split?.shares).toEqual([10000]);
     expect(split?.totalAmount).toBe(50000000n);
