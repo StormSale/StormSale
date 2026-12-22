@@ -1,4 +1,4 @@
-import type { WalletType } from "../../../lib/stellar";
+import type { ExecuteSplitResult, SplitRecipientInput, WalletType } from "../../../lib/stellar";
 import type { SupportedEscrowAssetCode } from "../../../config/stellar";
 import type { ClaimableCampaignItem, BatchClaimReceipt } from "../../../lib/batchClaim";
 import type { SplitPlan } from "../../../lib/commissionSplit";
@@ -120,9 +120,10 @@ export interface Web3ContextType {
   ) => Promise<{ success: boolean; txHash?: string }>;
 
   executeSplitOnChain: (
-    campaignId: number,
-    amount: number,
-  ) => Promise<{ success: boolean; txHash?: string }>;
+    assetCode: SupportedEscrowAssetCode,
+    totalAmount: number,
+    recipients: SplitRecipientInput[],
+  ) => Promise<ExecuteSplitResult>;
 
   registerPasskeyAccount: (userName?: string) => Promise<PasskeyCredentialRecord>;
 

@@ -6,6 +6,7 @@ import {
   claimPayoutContractCall,
   refundCampaignEscrowContractCall,
   decodeSorobanContractError,
+  auditSaleContractCall,
   executeSplitContractCall,
   getSplitContractQuery,
   type SplitRecipientInput,
@@ -573,6 +574,26 @@ export function useSorobanOperations({
     },
   });
 
+  const auditSaleOnChain = async (campaignId: number, saleId: string, approved: boolean) => {
+    if (!userAddress) throw new Error("Wallet not connected");
+    return executeWithOptimismAndQueue(
+      "audit_sale",
+      `Audit sale ${saleId} on Campaign #${campaignId}`,
+      () => ({
+        previousSnapshot: {
+          xlmBalance,
+          assetBalances: { ...assetBalances },
+          tokenAllowance,
+        },
+      }),
+      async () => {
+        if (!connectorType) throw new Error("Wallet not connected");
+        const signerMode: WalletType = isSandboxConnector(connectorType) ? "demo" : connectorType;
+        return auditSaleContractCall(userAddress, campaignId, saleId, approved, signerMode);
+      },
+    );
+  };
+
   const executeSplitOnChain = async (
     assetCode: SupportedEscrowAssetCode,
     totalAmount: number,
@@ -591,6 +612,7 @@ export function useSorobanOperations({
     refundCampaignEscrow,
     topUpCampaignEscrow,
     batchClaimPayoutsOnChain,
+    auditSaleOnChain,
     executeSplitOnChain,
     getSplitContractQuery,
     factoryContract,

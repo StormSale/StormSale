@@ -353,6 +353,7 @@ export function calculateSpendableBalance(
 /** Minimal shape of a Horizon account balance entry. */
 interface HorizonAccountBalance {
   asset_type?: string;
+  asset_code?: string;
   balance?: string;
   selling_liabilities?: string;
 }
@@ -1814,12 +1815,29 @@ export async function executeSplitContractCall(
   walletType?: WalletType,
 ): Promise<{ success: boolean; txHash: string }>;
 export async function executeSplitContractCall(
+  payerAddress: string,
+  assetCode: SupportedEscrowAssetCode,
+  totalAmount: number,
+  recipients: SplitRecipientInput[],
+  walletType?: WalletType,
+): Promise<ExecuteSplitResult>;
+export async function executeSplitContractCall(
   callerAddress: string,
-  campaignIdOrRecipients: number | string[],
+  campaignIdOrRecipients: number | string[] | SupportedEscrowAssetCode,
   amountOrBpsShares: number | number[],
-  walletTypeOrTotalAmount: WalletType | number = "passkey",
+  walletTypeOrTotalAmount: WalletType | number | SplitRecipientInput[] = "passkey",
   decimalsOrWalletType: number | WalletType = 7,
-): Promise<{ success: boolean; txHash: string }> {
+): Promise<{ success: boolean; txHash: string } | ExecuteSplitResult> {
+  // Asset-code form from #778: (payer, assetCode, totalAmount, recipients, walletType).
+  if (typeof campaignIdOrRecipients === "string") {
+    return executeAssetSplitContractCall(
+      callerAddress,
+      campaignIdOrRecipients,
+      amountOrBpsShares as number,
+      walletTypeOrTotalAmount as SplitRecipientInput[],
+      typeof decimalsOrWalletType === "string" ? decimalsOrWalletType : undefined,
+    );
+  }
   if (Array.isArray(campaignIdOrRecipients)) {
     const recipients = campaignIdOrRecipients;
     const bpsShares = amountOrBpsShares as number[];
@@ -2073,6 +2091,119 @@ export async function isOperatorContractQuery(
   }
 }
 
+
+/**
+ * Queries an address's on-chain role (`get_role`).
+ */
+export async function getRoleContractQuery(targetAddress: string): Promise<string | null> {
+  if (!targetAddress || !/^G[A-Z0-9]{55}$/.test(targetAddress.trim())) {
+    return null;
+  }
+  return rpcFallbackManager.executeWithFallback(async (server) => {
+    const contract = new Contract(STELLAR_CONFIG.contractId);
+    const dummyAccount = new Account(
+      "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "0",
+    );
+
+    const tx = new TransactionBuilder(dummyAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+      .addOperation(contract.call("get_role", new Address(targetAddress.trim()).toScVal()))
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+      const val = scValToNative(sim.result.retval);
+      return val != null ? String(val) : null;
+    }
+    return null;
+  });
+}
+
+/**
+ * Grants an on-chain role to a target address (`grant_role`).
+ */
+export async function grantRoleContractCall(
+  adminAddress: string,
+  targetAddress: string,
+  role: string,
+  walletType: WalletType,
+): Promise<{ txHash: string }> {
+  const args: xdr.ScVal[] = [
+    new Address(adminAddress.trim()).toScVal(),
+    new Address(targetAddress.trim()).toScVal(),
+    nativeToScVal(role, { type: "symbol" }),
+  ];
+  const result = await invokeSorobanMethod(adminAddress, "grant_role", args, walletType);
+  return { txHash: result.txHash };
+}
+
+/**
+ * Revokes an on-chain role from a target address (`revoke_role`).
+ */
+export async function revokeRoleContractCall(
+  adminAddress: string,
+  targetAddress: string,
+  walletType: WalletType,
+): Promise<{ txHash: string }> {
+  const args: xdr.ScVal[] = [
+    new Address(adminAddress.trim()).toScVal(),
+    new Address(targetAddress.trim()).toScVal(),
+  ];
+  const result = await invokeSorobanMethod(adminAddress, "revoke_role", args, walletType);
+  return { txHash: result.txHash };
+}
+
+/**
+ * Toggles the on-chain emergency pause state (`set_paused`).
+ */
+export async function setPausedContractCall(
+  adminAddress: string,
+  paused: boolean,
+  walletType: WalletType,
+): Promise<{ txHash: string }> {
+  const args: xdr.ScVal[] = [
+    new Address(adminAddress.trim()).toScVal(),
+    nativeToScVal(paused, { type: "bool" }),
+  ];
+  const result = await invokeSorobanMethod(adminAddress, "set_paused", args, walletType);
+  return { txHash: result.txHash };
+}
+
+/**
+ * Transfers on-chain Admin ownership to a new address (`transfer_admin`).
+ */
+export async function transferAdminContractCall(
+  currentAdmin: string,
+  newAdmin: string,
+  walletType: WalletType,
+): Promise<{ txHash: string }> {
+  const args: xdr.ScVal[] = [
+    new Address(currentAdmin.trim()).toScVal(),
+    new Address(newAdmin.trim()).toScVal(),
+  ];
+  const result = await invokeSorobanMethod(currentAdmin, "transfer_admin", args, walletType);
+  return { txHash: result.txHash };
+}
+
+/**
+ * Verifies whether a Stellar G... address is funded on Horizon.
+ */
+export async function isAccountFundedOnHorizon(address: string): Promise<boolean> {
+  if (!address || !/^G[A-Z0-9]{55}$/.test(address.trim())) {
+    return false;
+  }
+  try {
+    const res = await fetch(`${STELLAR_CONFIG.horizonUrl}/accounts/${address.trim()}`);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export interface SplitRecipientInput {
   recipient: string;
   shareBps: number;
@@ -2111,8 +2242,9 @@ export function encodeSplitRecipientsScVal(recipients: SplitRecipientInput[]): x
 
 /**
  * Invokes `execute_split(payer, token, total_amount, recipients)` on Soroban.
+ * Reached through the asset-code overload of {@link executeSplitContractCall}.
  */
-export async function executeSplitContractCall(
+async function executeAssetSplitContractCall(
   payerAddress: string,
   assetCode: SupportedEscrowAssetCode,
   totalAmount: number,
