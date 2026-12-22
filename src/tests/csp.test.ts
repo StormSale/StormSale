@@ -110,6 +110,31 @@ describe("Content Security Policy (CSP) & Subresource Integrity (SRI) Suite - Is
       );
     });
 
+    it("verifies vercel.json and index.html connect-src headers are consistent and valid JSON", () => {
+      const vercelConfig = JSON.parse(vercelConfigRaw);
+      const rootHeaders = vercelConfig.headers?.[0]?.headers || [];
+      const cspEntry = rootHeaders.find(
+        (h: { key: string; value: string }) => h.key === "Content-Security-Policy",
+      );
+      expect(cspEntry).toBeDefined();
+      
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(indexHtmlContent, "text/html");
+      const metaTag = doc.querySelector("meta[http-equiv='Content-Security-Policy']");
+      expect(metaTag).toBeDefined();
+      const metaContent = metaTag?.getAttribute("content") || "";
+
+      const extractConnectSrc = (csp: string) => {
+        const match = csp.match(/connect-src\s+([^;]+)/);
+        return match ? match[1].split(/\s+/).filter(Boolean).sort() : [];
+      };
+
+      const vercelConnect = extractConnectSrc(cspEntry.value);
+      const htmlConnect = extractConnectSrc(metaContent);
+      expect(vercelConnect.length).toBeGreaterThan(0);
+      expect(htmlConnect).toEqual(vercelConnect);
+    });
+
     it("verifies vercel.json exactly matches STATIC_CSP_HEADER", () => {
       const vercelConfig = JSON.parse(vercelConfigRaw);
       const rootHeaders = vercelConfig.headers?.[0]?.headers || [];
