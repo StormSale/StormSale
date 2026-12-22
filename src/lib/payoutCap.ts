@@ -32,6 +32,51 @@ export interface StorageBackend {
   setItem(key: string, value: string): void;
 }
 
+/**
+ * Fetches live on-chain or backend `payout/claimed` timestamps and volumes for an affiliate
+ * across devices, reconciling with local storage records.
+ */
+export async function fetchAndReconcileLiveClaims(
+  affiliateAddress: string,
+  storage?: StorageBackend,
+): Promise<AffiliateClaimRecord[]> {
+  const store = resolveStorage(storage);
+  const localRecords = loadAffiliateClaimRecords(store);
+  const trimmedAddress = affiliateAddress.trim();
+
+  try {
+    const response = await fetch(`/api/affiliate/payout-claims?wallet=${encodeURIComponent(trimmedAddress)}`);
+    if (response.ok) {
+      const data = await response.json();
+      if (Array.isArray(data?.claims)) {
+        const remoteRecords: AffiliateClaimRecord[] = data.claims.map((c: any) => ({
+          affiliateAddress: trimmedAddress,
+          campaignId: Number(c.campaignId ?? c.campaign_id ?? 0),
+          amountXlm: Number(c.amountXlm ?? c.amount_xlm ?? c.amount ?? 0),
+          timestamp: Number(c.timestamp ?? Date.now()),
+        }));
+
+        // Merge local and remote records avoiding duplicates by timestamp & campaign & amount
+        const mergedMap = new Map<string, AffiliateClaimRecord>();
+        [...localRecords, ...remoteRecords].forEach((rec) => {
+          if (rec.affiliateAddress.toLowerCase() === trimmedAddress.toLowerCase()) {
+            const key = `${rec.campaignId}-${rec.amountXlm}-${rec.timestamp}`;
+            mergedMap.set(key, rec);
+          }
+        });
+
+        const merged = Array.from(mergedMap.values());
+        store.setItem(AFFILIATE_CLAIMS_STORAGE_KEY, JSON.stringify(merged));
+        return merged;
+      }
+    }
+  } catch {
+    // Fallback to local storage records if live fetch fails or endpoint is unreachable
+  }
+
+  return localRecords;
+}
+
 function resolveStorage(storage?: StorageBackend): StorageBackend {
   if (storage) return storage;
   if (typeof localStorage !== "undefined") return localStorage;
@@ -85,22 +130,22 @@ export function recordAffiliateClaim(
 }
 
 /**
- * Calculates the affiliate's rolling 24-hour claimed volume.
+ * Calculates the affiliate's rolling 24-hour claimed volume, reconciling with live backend records.
  */
-export function getRolling24HourClaimVolume(
+export async function getRolling24HourClaimVolume(
   affiliateAddress: string,
   campaignId?: number,
   referenceTimeMs: number = Date.now(),
   storage?: StorageBackend,
 ): number {
   if (!affiliateAddress) return 0;
-  const records = loadAffiliateClaimRecords(storage);
+  const records = await fetchAndReconcileLiveClaims(affiliateAddress, storage);
   const windowStart = referenceTimeMs - ROLLING_WINDOW_MS;
   const targetAffiliate = affiliateAddress.trim();
 
   return records
     .filter((r) => {
-      const matchesAffiliate = r.affiliateAddress === targetAffiliate;
+      const matchesAffiliate = r.affiliateAddress.toLowerCase() === targetAffiliate.toLowerCase();
       const matchesCampaign = campaignId === undefined || r.campaignId === campaignId;
       const withinWindow = r.timestamp >= windowStart && r.timestamp <= referenceTimeMs;
       return matchesAffiliate && matchesCampaign && withinWindow;
@@ -142,14 +187,14 @@ export function getNextResetTimeMs(
 /**
  * Enforces the daily payout cap constraint before signing claim payouts.
  */
-export function checkDailyPayoutCap(
+export async function checkDailyPayoutCap(
   affiliateAddress: string,
   requestedAmount: number,
   dailyPayoutCap?: number | null,
   campaignId?: number,
   referenceTimeMs: number = Date.now(),
   storage?: StorageBackend,
-): PayoutCapCheckResult {
+): Promise<PayoutCapCheckResult> {
   // If no cap is defined or cap <= 0, no limitation is imposed
   if (dailyPayoutCap === undefined || dailyPayoutCap === null || dailyPayoutCap <= 0) {
     return {
@@ -161,7 +206,7 @@ export function checkDailyPayoutCap(
     };
   }
 
-  const current24hVolume = getRolling24HourClaimVolume(
+  const current24hVolume = await getRolling24HourClaimVolume(
     affiliateAddress,
     campaignId,
     referenceTimeMs,
