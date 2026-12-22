@@ -23,7 +23,8 @@ const ADDRESS = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
 function makeWeb3(overrides: Record<string, unknown> = {}) {
   return {
-    createCampaignOnChain: vi.fn().mockResolvedValue({ campaignId: 7, txHash: "0xabc" }),
+    createCampaignOnChain: vi.fn().mockResolvedValue({ campaignId: 7, txHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }),
+    connectorType: "freighter",
     isConnected: true,
     userAddress: ADDRESS,
     xlmBalance: "100",
@@ -111,6 +112,18 @@ async function fillValidForm(budget = "5") {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Campaign metadata POST (#702) goes to the live backend; stub it here.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ campaignId: 7 }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        }),
+    ),
+  );
+
   web3.current = makeWeb3();
   reserve.current = makeReserve();
 });

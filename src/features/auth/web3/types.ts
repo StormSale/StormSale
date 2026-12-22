@@ -50,6 +50,13 @@ export interface Web3ContextType {
     customAddress?: string,
   ) => Promise<void>;
   disconnectWallet: () => void;
+  isWalletModalOpen: boolean;
+  openWalletModal: () => void;
+  closeWalletModal: () => void;
+  isContractPaused: boolean;
+  refreshContractPaused: () => Promise<void>;
+  ledgerBipPath: string;
+  setLedgerBipPath: (path: string) => void;
   updateUserRole: (role: string) => Promise<void>;
   requestFriendbotFunding: () => Promise<boolean>;
   refreshBalances: () => Promise<void>;
@@ -160,6 +167,7 @@ export interface Web3ContextType {
   simulateRpcFailover: (reason?: string) => void;
   checkRpcHealth: () => Promise<void>;
   addCustomRpcEndpoint: (name: string, url: string, isLocal?: boolean) => void;
+  backendStatus: "online" | "offline" | "unconfigured";
 
   // Compatibility helpers for legacy form callers
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

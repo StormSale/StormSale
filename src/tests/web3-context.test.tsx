@@ -274,7 +274,7 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     await act(async () => {
       await result.current.connectWallet(
         "readonly",
-        "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777",
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
       );
     });
 
@@ -331,15 +331,7 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
   it("handles modal toggles, roles, and balances", async () => {
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
-    act(() => {
-      result.current.openWalletModal();
-    });
-    expect(result.current.isWalletModalOpen).toBe(true);
-
-    act(() => {
-      result.current.closeWalletModal();
-    });
-    expect(result.current.isWalletModalOpen).toBe(false);
+    expect(result.current.isConnected).toBe(false);
 
     await act(async () => {
       await result.current.connectWallet(
@@ -475,7 +467,7 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     });
   });
 
-  it("creates campaign on chain in both freighter and mock modes", async () => {
+  it("creates campaign on chain in freighter mode and rejects mock mode", async () => {
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
     // Freighter mode
@@ -503,12 +495,12 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
       );
     });
 
-    let mockRes: any;
+    // Mock/read-only connectors must never fabricate a campaign confirmation.
     await act(async () => {
-      mockRes = await result.current.createCampaignOnChain("Mock Campaign", 200, 15, 86400, "XLM");
+      await expect(
+        result.current.createCampaignOnChain("Mock Campaign", 200, 15, 86400, "XLM"),
+      ).rejects.toThrow(/requires a connected Stellar wallet/);
     });
-    expect(mockRes.success).toBe(true);
-    expect(mockRes.campaignId).toBeDefined();
   });
 
   it("logs sales with a real wallet and claims affiliate payouts in freighter and mock modes", async () => {

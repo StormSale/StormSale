@@ -21,7 +21,12 @@ export interface WebhookEndpoint {
   isActive: boolean;
   createdAt: string;
   description?: string;
+  /** @deprecated Simulation modes are ignored; dispatch is always live via the backend (#705). */
   simulationMode?: SimulationMode;
+  /** Id returned by backend registration (POST /api/webhooks). */
+  backendId?: string;
+  /** SHA-256 hash of the secret registered with the backend. */
+  secretHash?: string;
   failureCount: number;
   totalDeliveries: number;
   lastDeliveryStatus?: "delivered" | "retrying" | "failed";
@@ -55,6 +60,10 @@ export interface WebhookDelivery {
   payload: Record<string, unknown>;
   logs: WebhookDeliveryAttempt[];
   signatureHeader: string;
+  /** Test deliveries must retry through the backend /test route. */
+  isTest?: boolean;
+  /** Backend registration this delivery was created against. */
+  backendId?: string;
 }
 
 export interface ConversionPayloadData {

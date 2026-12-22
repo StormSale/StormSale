@@ -8,7 +8,13 @@ import {
   BASE_FEE,
 } from "@stellar/stellar-sdk";
 import { STELLAR_CONFIG, type SupportedEscrowAssetCode } from "../config/stellar";
-import { signWalletTransaction, getSorobanRpcServer, type WalletType } from "./stellar";
+import {
+  signWalletTransaction,
+  getSorobanRpcServer,
+  getCampaignContractQuery,
+  getSaleContractQuery,
+  type WalletType,
+} from "./stellar";
 import {
   type SplitPlan,
   type SplitAllocationReceipt,
@@ -94,7 +100,7 @@ export interface ClaimableCampaignItem {
   claimableXlm: number;
   clearingPeriodDays: number;
   lastSaleDate: string;
-  status: "matured" | "clearing" | "claimed";
+  status: "matured" | "clearing" | "in_clearing" | "pending_audit" | "claimed";
   assetCode?: SupportedEscrowAssetCode;
 }
 
@@ -123,44 +129,106 @@ export interface BatchClaimReceipt {
 }
 
 /**
- * Mock/Query active campaigns where the affiliate has cleared matured commission payouts.
+ * Query active campaigns where the affiliate has on-chain sales.
+ * Mock fixtures are strictly scoped to `connectorType === "mock"`.
  */
 export async function fetchAffiliateMaturedClaims(
-  _affiliateAddress: string,
+  affiliateAddress: string,
+  options?: { connectorType?: string; campaignIds?: number[] },
 ): Promise<ClaimableCampaignItem[]> {
-  // In production, queries Soroban contract and Horizon ledger events for cleared sales
-  return [
-    {
-      campaignId: 101,
-      campaignName: "Apex Alpha Performance Tech",
-      advertiserAddress: "GA7QW5KXGPTR4N2K9J2M3N4P5Q6R7S8T9U0V1W2X3Y4Z5A6B7C8D",
-      maturedSalesCount: 4,
-      claimableXlm: 45.5,
-      clearingPeriodDays: 7,
-      lastSaleDate: "2026-10-01",
-      status: "matured",
-    },
-    {
-      campaignId: 204,
-      campaignName: "Nova Quantum Cloud Services",
-      advertiserAddress: "GB4RN8XJLP8M1K3V6P7Q8R9S0T1U2V3W4X5Y6Z7A8B9C0D1E2F3G",
-      maturedSalesCount: 7,
-      claimableXlm: 78.0,
-      clearingPeriodDays: 14,
-      lastSaleDate: "2026-09-28",
-      status: "matured",
-    },
-    {
-      campaignId: 309,
-      campaignName: "Stellar Horizon SaaS Hub",
-      advertiserAddress: "GC1M2N3P4Q5R6S7T8U9V0W1X2Y3Z4A5B6C7D8E9F0G1H2I3J4K5L",
-      maturedSalesCount: 3,
-      claimableXlm: 32.25,
-      clearingPeriodDays: 3,
-      lastSaleDate: "2026-10-08",
-      status: "matured",
-    },
-  ];
+  if (options?.connectorType === "mock") {
+    return [
+      {
+        campaignId: 101,
+        campaignName: "Apex Alpha Performance Tech",
+        advertiserAddress: "GA7QW5KXGPTR4N2K9J2M3N4P5Q6R7S8T9U0V1W2X3Y4Z5A6B7C8D",
+        maturedSalesCount: 4,
+        claimableXlm: 45.5,
+        clearingPeriodDays: 7,
+        lastSaleDate: "2026-10-01",
+        status: "matured",
+      },
+      {
+        campaignId: 204,
+        campaignName: "Nova Quantum Cloud Services",
+        advertiserAddress: "GB4RN8XJLP8M1K3V6P7Q8R9S0T1U2V3W4X5Y6Z7A8B9C0D1E2F3G",
+        maturedSalesCount: 7,
+        claimableXlm: 78.0,
+        clearingPeriodDays: 14,
+        lastSaleDate: "2026-09-28",
+        status: "matured",
+      },
+      {
+        campaignId: 309,
+        campaignName: "Stellar Horizon SaaS Hub",
+        advertiserAddress: "GC1M2N3P4Q5R6S7T8U9V0W1X2Y3Z4A5B6C7D8E9F0G1H2I3J4K5L",
+        maturedSalesCount: 3,
+        claimableXlm: 32.25,
+        clearingPeriodDays: 3,
+        lastSaleDate: "2026-10-08",
+        status: "matured",
+      },
+    ];
+  }
+
+  if (!affiliateAddress || !/^G[A-Z0-9]{55}$/.test(affiliateAddress.trim())) {
+    return [];
+  }
+
+  const campaignIds = options?.campaignIds ?? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const nowSec = Math.floor(Date.now() / 1000);
+  const results: ClaimableCampaignItem[] = [];
+
+  await Promise.all(
+    campaignIds.map(async (campaignId) => {
+      try {
+        const [campaign, sale] = await Promise.all([
+          getCampaignContractQuery(campaignId),
+          getSaleContractQuery(campaignId, affiliateAddress),
+        ]);
+        if (!campaign || !sale) return;
+
+        const clearingPeriodSec = Number(campaign.clearing_period ?? 0);
+        const saleTimestamp = Number(sale.timestamp ?? 0);
+        const approvedByAuditor = sale.approvedByAuditor;
+        const claimed = Boolean(sale.claimed);
+
+        let status: ClaimableCampaignItem["status"];
+        if (claimed) {
+          status = "claimed";
+        } else if (!approvedByAuditor) {
+          status = "pending_audit";
+        } else if (nowSec >= saleTimestamp + clearingPeriodSec) {
+          status = "matured";
+        } else {
+          status = "in_clearing";
+        }
+
+        const rawAmount = Number(sale.commissionStroops ?? sale.amountStroops ?? 0n);
+        const claimableXlm = rawAmount > 0 ? rawAmount / 10_000_000 : 0;
+
+        results.push({
+          campaignId,
+          campaignName:
+            typeof campaign.raw.name === "string" && campaign.raw.name
+              ? campaign.raw.name
+              : `Campaign #${campaignId}`,
+          advertiserAddress: String(campaign.advertiser ?? ""),
+          maturedSalesCount: Number(sale.raw.sales_count ?? sale.raw.salesCount ?? 1),
+          claimableXlm,
+          clearingPeriodDays: Math.max(0, Math.round(clearingPeriodSec / 86400)),
+          lastSaleDate: saleTimestamp
+            ? new Date(saleTimestamp * 1000).toISOString().slice(0, 10)
+            : new Date().toISOString().slice(0, 10),
+          status,
+        });
+      } catch {
+        // Ignore individual campaign query failures on live Testnet
+      }
+    }),
+  );
+
+  return results.sort((a, b) => a.campaignId - b.campaignId);
 }
 
 /**
@@ -262,7 +330,11 @@ export async function executeBatchCommissionClaim(
   if (walletType === "readonly") {
     throw new Error("Readonly wallet cannot sign a batch claim transaction.");
   }
-  if (walletType === "demo" || (typeof window !== "undefined" && window.__MOCK_BATCH__)) {
+  if (
+    walletType === "demo" ||
+    walletType === "mock" ||
+    (typeof window !== "undefined" && window.__MOCK_BATCH__)
+  ) {
     const mockHash = "0x" + randomHex64();
 
     return {

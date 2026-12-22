@@ -22,10 +22,12 @@ import {
 import { CONTRACT_ADDRESSES } from "../../config/contracts";
 import {
   createTargetedCampaignContractCall,
+  decodeSorobanContractError,
   formatStellarAddress,
   parseUnitsToBigInt,
   type AudienceType,
 } from "../../lib/stellar";
+import { postCampaignMetadata } from "../../lib/api";
 import {
   announceCampaignsChanged,
   canCreateCampaigns,
@@ -99,6 +101,9 @@ export const CreateCampaignForm = () => {
   const [commissionRate, setCommissionRate] = useState("");
   const [clearingPeriod, setClearingPeriod] = useState("");
   const [campaignName, setCampaignName] = useState("");
+  const [campaignDescription, setCampaignDescription] = useState("");
+  const [productUrl, setProductUrl] = useState("");
+  const [brand, setBrand] = useState("");
   const [budget, setBudget] = useState("");
   const [dailyPayoutCap, setDailyPayoutCap] = useState("");
   const [attributionModel, setAttributionModel] = useState<"last_click" | "first_click">(
@@ -142,9 +147,13 @@ export const CreateCampaignForm = () => {
     isMultiSigAccount,
     openMultiSigModal,
   } = useWeb3();
-  const isLiveWallet = Boolean(
-    isConnected && userAddress && connectorType && connectorType !== "mock",
-  );
+  const isSigningWallet =
+    connectorType === "freighter" ||
+    connectorType === "albedo" ||
+    connectorType === "xbull" ||
+    connectorType === "ledger" ||
+    connectorType === "passkey";
+  const isLiveWallet = Boolean(isConnected && userAddress && isSigningWallet);
   const { showNotification } = useNotification();
   const { hasCapability, currentRole } = useOrganization();
   const canCreateCampaign = hasCapability("campaign:create");
@@ -348,7 +357,7 @@ export const CreateCampaignForm = () => {
       showNotification({
         type: "error",
         title: "Approval Failed",
-        message: error.message || "Failed to approve token allowance",
+        message: decodeSorobanContractError(error) || "Failed to approve token allowance",
       });
       setFlowStep("error");
     }
@@ -394,6 +403,16 @@ export const CreateCampaignForm = () => {
         type: "error",
         title: "Wallet Not Connected",
         message: "Please connect your Freighter wallet first",
+      });
+      return;
+    }
+
+    if (!isSigningWallet) {
+      showNotification({
+        type: "error",
+        title: "Signing Wallet Required",
+        message:
+          "Campaign creation requires a signing wallet (Freighter, Albedo, xBull, Ledger, or Passkey). Read-only and demo connections cannot create campaigns.",
       });
       return;
     }
@@ -459,7 +478,9 @@ export const CreateCampaignForm = () => {
         showNotification({
           type: "error",
           title: "Step 1 Failed (Approval)",
-          message: error.message || "Failed to approve token allowance. Sequence aborted.",
+          message:
+            decodeSorobanContractError(error) ||
+            "Failed to approve token allowance. Sequence aborted.",
         });
         setFlowStep("error");
         return;
@@ -527,6 +548,41 @@ export const CreateCampaignForm = () => {
         });
       }
 
+      // Persist display metadata to the live backend keyed by
+      // (campaignId, txHash) so title/description survive across
+      // browsers/devices (#702). Non-fatal: the campaign is already live.
+      try {
+        if (
+          campaignResult.campaignId === null ||
+          !Number.isInteger(campaignResult.campaignId) ||
+          campaignResult.campaignId <= 0 ||
+          !/^[0-9a-f]{64}$/i.test(campaignResult.txHash ?? "")
+        ) {
+          throw new Error(
+            "No confirmed on-chain campaign ID/transaction hash; metadata was not saved.",
+          );
+        }
+        await postCampaignMetadata({
+          campaignId: campaignResult.campaignId,
+          txHash: campaignResult.txHash ?? "",
+          name: result.data.campaignName,
+          description: campaignDescription.trim() || undefined,
+          productUrl: productUrl.trim() || undefined,
+          brand: brand.trim() || undefined,
+          advertiserAddress: userAddress ?? undefined,
+        });
+      } catch (metadataError) {
+        console.error("Campaign created, but metadata was not saved:", metadataError);
+        showNotification({
+          type: "warning",
+          title: "Campaign Created — Metadata Not Saved",
+          message:
+            campaignResult.campaignId === null
+              ? "The campaign is live on-chain, but the contract did not report its id, so its name/description could not be saved to the backend. Do not create it again."
+              : `Campaign #${campaignResult.campaignId} is live on-chain, but its name/description could not be saved to the backend and will show as "Campaign #${campaignResult.campaignId}" until saved. Do not create it again.`,
+        });
+      }
+
       showNotification({
         type: "success",
         title:
@@ -552,6 +608,9 @@ export const CreateCampaignForm = () => {
       setCommissionRate("");
       setClearingPeriod("");
       setCampaignName("");
+      setCampaignDescription("");
+      setProductUrl("");
+      setBrand("");
       setBudget("");
       setErrors({});
       setIsPrivate(false);
@@ -560,17 +619,20 @@ export const CreateCampaignForm = () => {
       showNotification({
         type: "error",
         title: "Failed to Create Campaign",
-        message: error.message || "An error occurred while creating the campaign on Stellar",
+        message:
+          decodeSorobanContractError(error) ||
+          "An error occurred while creating the campaign on Stellar",
       });
       setFlowStep("error");
     }
   };
 
   const presetPeriods = [
+    { label: "Instant (0s — Testnet / Fast Payout)", value: "0" },
     { label: "1 Hour", value: "3600" },
     { label: "24 Hours", value: "86400" },
     { label: "7 Days", value: "604800" },
-    { label: "30 Days", value: "2592000" },
+    { label: "14 Days", value: "1209600" },
   ];
 
   return (
@@ -672,6 +734,44 @@ export const CreateCampaignForm = () => {
                   </button>
                 </div>
               </InputField>
+
+              <InputField
+                label="Campaign Description"
+                htmlFor="campaign-description"
+                description="Shown to affiliates; saved to the backend after on-chain confirmation"
+              >
+                <Input
+                  id="campaign-description"
+                  aria-label="Campaign Description"
+                  value={campaignDescription}
+                  onChange={(e) => setCampaignDescription(e.target.value)}
+                  placeholder="e.g., 20% commission on premium subscriptions"
+                  className="h-12 border-slate-200 dark:border-zinc-800 focus:ring-indigo-600 dark:focus:ring-indigo-500 rounded-xl bg-slate-50 dark:bg-zinc-950"
+                />
+              </InputField>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                <InputField label="Product URL" htmlFor="campaign-product-url" description="Landing page affiliates promote">
+                  <Input
+                    id="campaign-product-url"
+                    aria-label="Product URL"
+                    value={productUrl}
+                    onChange={(e) => setProductUrl(e.target.value)}
+                    placeholder="https://example.com/product"
+                    className="h-12 border-slate-200 dark:border-zinc-800 focus:ring-indigo-600 dark:focus:ring-indigo-500 rounded-xl bg-slate-50 dark:bg-zinc-950"
+                  />
+                </InputField>
+                <InputField label="Brand" htmlFor="campaign-brand" description="Brand name shown with the campaign">
+                  <Input
+                    id="campaign-brand"
+                    aria-label="Brand"
+                    value={brand}
+                    onChange={(e) => setBrand(e.target.value)}
+                    placeholder="e.g., Acme"
+                    className="h-12 border-slate-200 dark:border-zinc-800 focus:ring-indigo-600 dark:focus:ring-indigo-500 rounded-xl bg-slate-50 dark:bg-zinc-950"
+                  />
+                </InputField>
+              </div>
 
               <InputField
                 label="Escrow Settlement Currency"
@@ -930,12 +1030,12 @@ export const CreateCampaignForm = () => {
                     <TerminologyTooltip term="clearing_period" iconOnly />
                   </span>
                 }
-                description="Time before affiliates can claim commissions (min 1 hour)"
+                description="Time before affiliates can claim commissions (0s for instant payout)"
                 error={errors.clearingPeriod}
                 required
               >
                 <div className="space-y-4">
-                  <div className="flex gap-3">
+                  <div className="flex flex-wrap gap-3">
                     {presetPeriods.map((period) => (
                       <Button
                         key={period.value}

@@ -17,8 +17,10 @@ const mockBatchClaimPayoutsOnChain = vi.fn().mockResolvedValue({
 const mockWeb3 = {
   userAddress: AFFILIATE_ADDRESS,
   isConnected: true,
+  connectorType: "mock",
   claimPayoutOnChain: mockClaimPayoutOnChain,
   batchClaimPayoutsOnChain: mockBatchClaimPayoutsOnChain,
+  refreshBalances: vi.fn().mockResolvedValue(undefined),
 };
 
 vi.mock("../hooks/useWeb3", () => ({
