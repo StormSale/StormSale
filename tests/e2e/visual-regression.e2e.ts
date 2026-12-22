@@ -154,14 +154,15 @@ test.describe("Multi-Resolution Visual Regression: 375px vs 1440px (#94)", () =>
     });
   });
 
-  test("Passkey Auth Modal: 375px Mobile vs 1440px Desktop modal containment", async ({
+  test("Connect Wallet Modal: 375px Mobile vs 1440px Desktop modal containment", async ({
     page,
   }) => {
     // 1. Mobile Viewport (375px)
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/");
     await visible(page.getByRole("button", { name: /Sign Up \/ Log In/i })).click();
-    await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeVisible();
+    await page.getByRole("button", { name: /Use external wallet/i }).click();
+    await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeVisible();
     await stabilizePage(page);
 
     const mobileMetrics = await inspectViewportMetrics(page);
@@ -174,34 +175,35 @@ test.describe("Multi-Resolution Visual Regression: 375px vs 1440px (#94)", () =>
       )
       .toBe(false);
 
-    // Ensure all auth options fit cleanly without clipping
-    await expect(page.getByRole("tab", { name: /Passkey Sign In/i })).toBeVisible();
-    await expect(page.getByRole("tab", { name: /Recover with Passphrase/i })).toBeVisible();
-    await expect(page.getByRole("button", { name: /Continue with Passkey/i })).toBeVisible();
-    await expect(page.getByRole("button", { name: /Try Instant Demo Account/i })).toBeVisible();
+    // Ensure all wallet connector options fit cleanly without clipping
+    await expect(page.getByText("Freighter", { exact: true })).toBeVisible();
+    await expect(page.getByText("Albedo", { exact: true })).toBeVisible();
+    await expect(page.getByText("xBull Wallet", { exact: true })).toBeVisible();
+    await expect(page.getByText("1-Tap Demo Account", { exact: true })).toBeVisible();
 
-    // Close modal via close button
-    await page.getByRole("button", { name: "Close sign in dialog" }).click();
-    await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeHidden();
+    // Close modal via close button (modal does not handle Escape key natively)
+    await page.getByRole("button", { name: "Close modal" }).click();
+    await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeHidden();
 
     // 2. Desktop Viewport (1440px)
     await page.setViewportSize({ width: 1440, height: 900 });
     await visible(page.getByRole("button", { name: /Sign Up \/ Log In/i })).click();
-    await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeVisible();
+    await page.getByRole("button", { name: /Use external wallet/i }).click();
+    await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeVisible();
     await stabilizePage(page);
 
     const desktopMetrics = await inspectViewportMetrics(page);
     expect(desktopMetrics.hasHorizontalOverflow).toBe(false);
 
     // Close desktop modal via close button
-    await page.getByRole("button", { name: "Close sign in dialog" }).click();
-    await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeHidden();
+    await page.getByRole("button", { name: "Close modal" }).click();
+    await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeHidden();
 
     diffReporter.addComparison({
       id: "wallet-modal",
-      title: "Passkey Auth Modal",
+      title: "Connect Stellar Wallet Modal",
       description:
-        "Validates auth modal width bounding box, backdrop containment, and passkey/recovery tab rendering at 375px and 1440px.",
+        "Validates modal width bounding box, backdrop containment, and connector button stacking at 375px and 1440px.",
       passed: !mobileMetrics.hasHorizontalOverflow && !desktopMetrics.hasHorizontalOverflow,
       mobileMetrics,
       desktopMetrics,
@@ -213,11 +215,11 @@ test.describe("Multi-Resolution Visual Regression: 375px vs 1440px (#94)", () =>
           notes: "Modal adapts to narrow screen widths without horizontal clipping.",
         },
         {
-          property: "Auth Options Stacking",
+          property: "Connector List Stacking",
           mobileValue: "Full-width touch buttons",
           desktopValue: "Desktop interactive items with hover states",
           notes:
-            "Asserted passkey sign-in, passphrase recovery, and instant demo options across both resolutions.",
+            "Asserted 4 wallet connectors (Freighter, Albedo, xBull, Demo) across both resolutions.",
         },
       ],
       timestamp: new Date().toISOString(),

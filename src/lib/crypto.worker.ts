@@ -17,10 +17,10 @@ function base64Encode(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function base64Decode(input: string): Uint8Array {
+function base64Decode(input: string): Uint8Array<ArrayBuffer> {
   const normalized = input.replace(/-/g, "+").replace(/_/g, "/");
   const binary = atob(normalized);
-  const bytes = new Uint8Array(binary.length);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
 }
@@ -39,7 +39,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     if (op === "encrypt") {
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const plaintext = TEXT_ENCODER.encode(JSON.stringify(event.data.payload ?? {}));
-      const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv.slice().buffer }, key, plaintext.slice().buffer);
+      const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext);
       const envelope = base64Encode(
         TEXT_ENCODER.encode(
           JSON.stringify({
@@ -56,9 +56,9 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 
     const env = JSON.parse(TEXT_DECODER.decode(base64Decode(event.data.envelope ?? "")));
     const pt = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: base64Decode(env.iv).slice().buffer },
+      { name: "AES-GCM", iv: base64Decode(env.iv) },
       key,
-      base64Decode(env.data).slice().buffer,
+      base64Decode(env.data),
     );
     self.postMessage({
       id,

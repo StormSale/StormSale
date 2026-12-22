@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { StrKey } from "@stellar/stellar-sdk";
 import Papa from "papaparse";
 import { AlertTriangle, CheckCircle2, Loader2, Split } from "lucide-react";
 import { useWeb3 } from "../context/Web3Context";
@@ -7,285 +6,44 @@ import {
   decodeSorobanContractError,
   executeSplitContractCall,
   isPausedContractQuery,
-  resolveRecipient,
-  type RecipientResolution,
 } from "../lib/stellar";
 
-export const TOTAL_BPS = 10_000;
+// Split Pay helpers (presets, bps math, federation, encrypted rosters)
+// live in ../lib/splitPay; re-exported here for existing imports/tests.
+export {
+  ROSTERS_STORAGE_KEY,
+  SPLIT_PRESETS,
+  TOTAL_BPS,
+  applyEqualSplit,
+  applySplitPreset,
+  buildExecuteSplitPayload,
+  calculateTokenPayouts,
+  computeEqualSplitBps,
+  loadTeamRosters,
+  resolveSplitRecipientInput,
+  saveTeamRosters,
+  validateRosterRecipients,
+} from "../lib/splitPay";
+export type {
+  SplitPreset,
+  SplitRecipient,
+  TeamRoster,
+  TeamRosterRecipient,
+} from "../lib/splitPay";
 
-export interface SplitRecipient {
-  id: string;
-  address: string;
-  label: string;
-  bps: number;
-  resolvedAddress?: string;
-  resolutionStatus?: "idle" | "resolving" | "raw" | "federated" | "invalid" | "unresolved";
-  resolutionError?: string;
-}
-
-/**
- * Resolves a single recipient's address input (raw G... or name*domain) using `resolveRecipient`.
- */
-export async function resolveSplitRecipientInput(
-  input: string,
-  resolver: (value: string) => Promise<RecipientResolution> = resolveRecipient,
-): Promise<Pick<SplitRecipient, "resolvedAddress" | "resolutionStatus" | "resolutionError">> {
-  const trimmed = input.trim();
-  if (!trimmed) {
-    return { resolvedAddress: undefined, resolutionStatus: "idle", resolutionError: undefined };
-  }
-  const result = await resolver(trimmed);
-  if (result.status === "raw" || result.status === "federated") {
-    return {
-      resolvedAddress: result.address,
-      resolutionStatus: result.status,
-      resolutionError: undefined,
-    };
-  }
-  return {
-    resolvedAddress: undefined,
-    resolutionStatus: result.status,
-    resolutionError:
-      "error" in result && result.error
-        ? result.error
-        : "Could not resolve federation address.",
-  };
-}
-
-/**
- * Builds the `execute_split` payload using each recipient's resolved G... public key.
- */
-export function buildExecuteSplitPayload(
-  recipients: SplitRecipient[],
-): Array<{ address: string; bps: number }> {
-  return recipients.map((r) => ({
-    address: r.resolvedAddress ?? r.address.trim(),
-    bps: r.bps,
-  }));
-}
-
-export const ROSTERS_STORAGE_KEY = "stormsale.splitpay.rosters.v1";
-const ROSTER_KEY_STORAGE = "stormsale.splitpay.roster_key.v1";
-
-export interface TeamRosterRecipient {
-  address: string;
-  label: string;
-  bps: number;
-}
-
-export interface TeamRoster {
-  id: string;
-  name: string;
-  recipients: TeamRosterRecipient[];
-  updatedAt: string;
-}
-
-function toBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
-}
-
-function fromBase64(value: string): Uint8Array {
-  const binary = atob(value);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-async function getOrCreateRosterKey(storage: Storage): Promise<CryptoKey> {
-  const existing = storage.getItem(ROSTER_KEY_STORAGE);
-  let rawKey: Uint8Array;
-  if (existing) {
-    rawKey = fromBase64(existing);
-  } else {
-    rawKey = globalThis.crypto.getRandomValues(new Uint8Array(32));
-    storage.setItem(ROSTER_KEY_STORAGE, toBase64(rawKey));
-  }
-  return globalThis.crypto.subtle.importKey(
-    "raw",
-    rawKey.buffer as ArrayBuffer,
-    { name: "AES-GCM" },
-    false,
-    ["encrypt", "decrypt"],
-  );
-}
-
-/**
- * Encrypts and saves team rosters to localStorage using AES-GCM.
- */
-export async function saveTeamRosters(
-  rosters: TeamRoster[],
-  storage: Storage = globalThis.localStorage,
-): Promise<void> {
-  const key = await getOrCreateRosterKey(storage);
-  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-  const encoded = new TextEncoder().encode(JSON.stringify(rosters));
-  const ciphertext = await globalThis.crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: iv.buffer as ArrayBuffer },
-    key,
-    encoded,
-  );
-  const payload = JSON.stringify({
-    iv: toBase64(iv),
-    data: toBase64(new Uint8Array(ciphertext)),
-  });
-  storage.setItem(ROSTERS_STORAGE_KEY, payload);
-}
-
-/**
- * Loads and decrypts team rosters from localStorage.
- */
-export async function loadTeamRosters(
-  storage: Storage = globalThis.localStorage,
-): Promise<TeamRoster[]> {
-  const raw = storage.getItem(ROSTERS_STORAGE_KEY);
-  if (!raw) return [];
-  const parsed = JSON.parse(raw) as { iv: string; data: string };
-  const key = await getOrCreateRosterKey(storage);
-  const iv = fromBase64(parsed.iv);
-  const data = fromBase64(parsed.data);
-  const decrypted = await globalThis.crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: iv.buffer as ArrayBuffer },
-    key,
-    data.buffer as ArrayBuffer,
-  );
-  return JSON.parse(new TextDecoder().decode(decrypted)) as TeamRoster[];
-}
-
-/**
- * Validates saved roster recipient addresses on load.
- */
-export function validateRosterRecipients(
-  recipients: TeamRosterRecipient[],
-): { valid: boolean; invalidIndices: number[] } {
-  const invalidIndices: number[] = [];
-  recipients.forEach((r, idx) => {
-    const addr = r.address.trim();
-    const isValidRaw = StrKey.isValidEd25519PublicKey(addr);
-    const isFederation = /^[^*\s]+\*[^*\s]+\.[^*\s]+$/.test(addr);
-    if (!isValidRaw && !isFederation) {
-      invalidIndices.push(idx);
-    }
-  });
-  return { valid: invalidIndices.length === 0, invalidIndices };
-}
-
-export interface SplitPreset {
-  id: "hackathon-top-3" | "lead-contributors";
-  name: string;
-  description: string;
-  weightsBps: readonly number[];
-  defaultLabels: readonly string[];
-}
-
-export const SPLIT_PRESETS: Record<SplitPreset["id"], SplitPreset> = {
-  "hackathon-top-3": {
-    id: "hackathon-top-3",
-    name: "Hackathon Top 3 (50/30/20)",
-    description: "1st 50%, 2nd 30%, 3rd 20%",
-    weightsBps: [5000, 3000, 2000],
-    defaultLabels: ["1st Place", "2nd Place", "3rd Place"],
-  },
-  "lead-contributors": {
-    id: "lead-contributors",
-    name: "Lead + Contributors (40/30/30)",
-    description: "Lead 40%, Contributor A 30%, Contributor B 30%",
-    weightsBps: [4000, 3000, 3000],
-    defaultLabels: ["Team Lead", "Contributor 1", "Contributor 2"],
-  },
-};
-
-/**
- * Distributes 10,000 basis points evenly across `count` recipients,
- * assigning any remainder basis points to the last recipient to match contract dust math.
- */
-export function computeEqualSplitBps(count: number): number[] {
-  if (count <= 0) {
-    return [];
-  }
-  const base = Math.floor(TOTAL_BPS / count);
-  const remainder = TOTAL_BPS - base * count;
-  return Array.from({ length: count }, (_, index) =>
-    index === count - 1 ? base + remainder : base,
-  );
-}
-
-/**
- * Applies an Equal Split across the current recipients, preserving addresses and labels.
- */
-export function applyEqualSplit(recipients: SplitRecipient[]): SplitRecipient[] {
-  const bpsList = computeEqualSplitBps(recipients.length);
-  return recipients.map((recipient, index) => ({
-    ...recipient,
-    bps: bpsList[index] ?? 0,
-  }));
-}
-
-/**
- * Applies a fixed-weight preset (e.g. Hackathon Top 3 or Lead + Contributors)
- * to the recipient list, resizing to match the preset's recipient count while
- * preserving existing addresses where available.
- */
-export function applySplitPreset(
-  recipients: SplitRecipient[],
-  preset: SplitPreset,
-): SplitRecipient[] {
-  return preset.weightsBps.map((bps, index) => {
-    const existing = recipients[index];
-    return {
-      id: existing?.id ?? `recipient-${index + 1}`,
-      address: existing?.address ?? "",
-      label: existing?.label || preset.defaultLabels[index] || `Recipient ${index + 1}`,
-      bps,
-    };
-  });
-}
-
-/**
- * Calculates each recipient's token payout from `totalAmount` using integer-safe
- * basis-point math, assigning any rounding dust to the last recipient.
- */
-export function calculateTokenPayouts(
-  recipients: SplitRecipient[],
-  totalAmount: number,
-  decimals = 7,
-): number[] {
-  if (recipients.length === 0 || !Number.isFinite(totalAmount) || totalAmount <= 0) {
-    return recipients.map(() => 0);
-  }
-  const factor = 10 ** decimals;
-  const totalUnits = Math.round(totalAmount * factor);
-  let allocatedUnits = 0;
-
-  return recipients.map((recipient, index) => {
-    if (index === recipients.length - 1) {
-      const remainingUnits = Math.max(0, totalUnits - allocatedUnits);
-      return remainingUnits / factor;
-    }
-    const units = Math.floor((totalUnits * recipient.bps) / TOTAL_BPS);
-    allocatedUnits += units;
-    return units / factor;
-  });
-}
-
-
-interface SplitPayFormRecipient {
+/** Editable form row (percent-based); converted to bps on submit. */
+interface SplitPayRow {
   address: string;
   sharePercent: string;
 }
 
-const DEFAULT_TEAMMATES: SplitPayFormRecipient[] = [
+export const DEFAULT_TEAMMATES: SplitPayRow[] = [
   { address: "", sharePercent: "33.34" },
   { address: "", sharePercent: "33.33" },
   { address: "", sharePercent: "33.33" },
 ];
 
-function equalShares(count: number): string[] {
+export function equalShares(count: number): string[] {
   if (count <= 0) return [];
   const base = Math.floor(10000 / count);
   const remainder = 10000 - base * count;
@@ -294,12 +52,15 @@ function equalShares(count: number): string[] {
   );
 }
 
+// Named export for upstream tests/imports; default export below for
+// App.tsx's lazy route (m.default). Keep both.
 export function SplitPay() {
-  const { userAddress: publicKey, connectorType: walletType, isConnected } = useWeb3();
+  const { userAddress: publicKey, connectorType, isConnected } = useWeb3();
+  const walletType = connectorType ?? "freighter";
   const [isPaused, setIsPaused] = useState(false);
   const [checkingPause, setCheckingPause] = useState(true);
   const [totalAmount, setTotalAmount] = useState("100");
-  const [recipients, setRecipients] = useState<SplitPayFormRecipient[]>(DEFAULT_TEAMMATES);
+  const [recipients, setRecipients] = useState<SplitPayRow[]>(DEFAULT_TEAMMATES);
   const [csvText, setCsvText] = useState("");
   const [reviewing, setReviewing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -326,13 +87,13 @@ export function SplitPay() {
     [recipients],
   );
 
-  const handleRecipientChange = (index: number, field: keyof SplitPayFormRecipient, value: string) => {
+  const handleRecipientChange = (index: number, field: keyof SplitPayRow, value: string) => {
     setRecipients((prev) =>
       prev.map((item, idx) => (idx === index ? { ...item, [field]: value } : item)),
     );
   };
 
-  const applyEqualSplit = () => {
+  const handleEqualSplit = () => {
     const shares = equalShares(recipients.length);
     setRecipients((prev) => prev.map((item, index) => ({ ...item, sharePercent: shares[index] })));
   };
@@ -512,7 +273,7 @@ export function SplitPay() {
           <div className="flex gap-3">
             <button
               type="button"
-              onClick={applyEqualSplit}
+              onClick={handleEqualSplit}
               className="px-3 py-2 rounded-lg border border-slate-700"
             >
               Equal Split
@@ -564,7 +325,6 @@ export function SplitPay() {
                   type="number"
                   min="0"
                   max="100"
-                  step="any"
                   placeholder="Share %"
                   value={recipient.sharePercent}
                   onChange={(e) => handleRecipientChange(idx, "sharePercent", e.target.value)}

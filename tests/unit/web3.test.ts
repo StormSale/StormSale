@@ -117,10 +117,6 @@ vi.mock("../../src/lib/passkeySigner", () => ({
       stellarAddress: "GPASSKEYAUTH47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
     },
   }),
-  bindPasskeyToAddress: vi.fn().mockResolvedValue({
-    id: "cred-existing-456",
-    stellarAddress: "GPASSKEYAUTH47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
-  }),
 }));
 
 // Mock multisig
@@ -555,12 +551,10 @@ describe("Mock Web3 Connection & Chain-Switch Logic Suite (#89)", () => {
         result.current.simulateRpcFailover("Simulated high latency outage");
       });
 
-      expect(result.current.rpcFailoverHistory.length).toBeGreaterThan(0);
-      expect(
-        result.current.rpcFailoverHistory.some(
-          (event) => event.reason === "Simulated high latency outage",
-        ),
-      ).toBe(true);
+      expect(result.current.rpcFailoverHistory.length).toBeGreaterThan(historyCountBefore);
+      const latestEvent =
+        result.current.rpcFailoverHistory[result.current.rpcFailoverHistory.length - 1];
+      expect(latestEvent.reason).toBe("Simulated high latency outage");
     });
 
     it("adds a custom RPC endpoint to the available endpoint pool", () => {
@@ -583,13 +577,29 @@ describe("Mock Web3 Connection & Chain-Switch Logic Suite (#89)", () => {
     });
 
     it("performs RPC health checks across endpoints", async () => {
-      const { result } = renderHook(() => useWeb3(), { wrapper });
+      // Stub the JSON-RPC getHealth probe: unit tests must not depend on
+      // live RPC endpoints being reachable.
+      const fetchStub = vi.fn(
+        async () =>
+          new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { status: "healthy" } }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+      );
+      vi.stubGlobal("fetch", fetchStub);
+      try {
+        const { result } = renderHook(() => useWeb3(), { wrapper });
 
-      await act(async () => {
-        await result.current.checkRpcHealth();
-      });
+        await act(async () => {
+          await result.current.checkRpcHealth();
+        });
 
-      expect(result.current.rpcEndpoints.length).toBeGreaterThan(0);
+        expect(fetchStub).toHaveBeenCalled();
+        expect(result.current.rpcEndpoints.length).toBeGreaterThan(0);
+        expect(result.current.rpcEndpoints.some((ep) => ep.status === "healthy")).toBe(true);
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
   });
 

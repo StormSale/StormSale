@@ -53,6 +53,7 @@ describe("passkeySigner & unified cryptographic signer (#768, #772, #773)", () =
       value: originalCredentials,
       configurable: true,
     });
+    delete (window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__;
     vi.restoreAllMocks();
   });
 
@@ -196,11 +197,30 @@ describe("passkeySigner & unified cryptographic signer (#768, #772, #773)", () =
 });
 
 describe("Passkey & WebAuthn Smart Signer (#128, #771, #774, #775)", () => {
+  const originalPublicKeyCredential = (window as unknown as { PublicKeyCredential?: unknown })
+    .PublicKeyCredential;
+  const originalCredentials = navigator.credentials;
+
   beforeEach(() => {
-    if (typeof localStorage !== "undefined") {
-      localStorage.clear();
-    }
+    localStorage.clear();
     delete (window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__;
+  });
+
+  afterEach(() => {
+    if (originalPublicKeyCredential === undefined) {
+      delete (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential;
+    } else {
+      Object.defineProperty(window, "PublicKeyCredential", {
+        value: originalPublicKeyCredential,
+        configurable: true,
+      });
+    }
+    Object.defineProperty(navigator, "credentials", {
+      value: originalCredentials,
+      configurable: true,
+    });
+    delete (window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__;
+    vi.restoreAllMocks();
   });
 
   describe("Base64URL Buffer Conversions", () => {
@@ -275,6 +295,12 @@ describe("Passkey & WebAuthn Smart Signer (#128, #771, #774, #775)", () => {
   });
 
   describe("Multi-Device Passkey Binding & Biometric Re-Verification (#771, #774)", () => {
+    beforeEach(() => {
+      // jsdom has no WebAuthn; opt into the explicit mock path (#768 hardening
+      // otherwise throws PasskeyUnsupportedError instead of mocking keys).
+      (window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__ = true;
+    });
+
     it("binds multiple device passkeys to the same Stellar G... address", async () => {
       const targetAddress = Keypair.random().publicKey();
       const first = await bindPasskeyToAddress(targetAddress, "Alice", "Laptop Touch ID");
@@ -292,7 +318,6 @@ describe("Passkey & WebAuthn Smart Signer (#128, #771, #774, #775)", () => {
     it("verifies biometric passkey presence for sensitive security actions", async () => {
       const targetAddress = Keypair.random().publicKey();
       await bindPasskeyToAddress(targetAddress, "Alice", "Primary Device");
-      (window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__ = true;
       const ok = await verifyPasskeyBiometric(targetAddress);
       expect(ok).toBe(true);
     });

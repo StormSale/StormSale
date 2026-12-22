@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
 import {
+  VALID_WATCH_KEY,
   connectWithDemoAccount,
   mockBackend,
-  mockPasskeyAuthenticator,
-  openAuthModal,
+  openExternalWalletModal,
   visible,
 } from "./helpers";
 
@@ -12,16 +12,14 @@ test.describe("Journey: wallet connection", () => {
     await mockBackend(page);
   });
 
-  test("visitor opens the auth modal and closes it again", async ({ page }) => {
+  test("visitor opens the wallet modal and closes it again", async ({ page }) => {
     await page.goto("/");
-    await openAuthModal(page);
-    await expect(page.getByRole("tab", { name: /Passkey Sign In/i })).toBeVisible();
-    await expect(page.getByRole("tab", { name: /Recover with Passphrase/i })).toBeVisible();
-    await expect(page.getByRole("button", { name: /Continue with Passkey/i })).toBeVisible();
-    await expect(page.getByRole("button", { name: /Try Instant Demo Account/i })).toBeVisible();
+    await openExternalWalletModal(page);
+    await expect(page.getByText("Freighter", { exact: true })).toBeVisible();
+    await expect(page.getByText("Albedo", { exact: true })).toBeVisible();
 
     await page.mouse.click(5, 5); // backdrop
-    await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeHidden();
+    await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeHidden();
   });
 
   test("visitor connects with the demo account and disconnects", async ({ page }) => {
@@ -33,29 +31,27 @@ test.describe("Journey: wallet connection", () => {
     await expect(visible(page.getByRole("button", { name: /Sign Up \/ Log In/i }))).toBeVisible();
   });
 
-  test("recover with passphrase rejects an invalid recovery passphrase", async ({ page }) => {
+  test("read-only mode rejects a malformed Stellar key", async ({ page }) => {
     await page.goto("/");
-    await openAuthModal(page);
-    await page.getByRole("tab", { name: /Recover with Passphrase/i }).click();
-    await page.getByLabel("Word 1", { exact: true }).fill("not a valid passphrase");
-    await page.getByRole("button", { name: /Restore Identity & Bind Passkey/i }).click();
+    await openExternalWalletModal(page);
+    await page.getByRole("button", { name: /Read-Only Watch Mode/ }).click();
+    await page.getByPlaceholder(/^GXXXX/).fill("not-a-key");
+    await page.getByRole("button", { name: "Connect Watch Key" }).click();
 
-    await expect(
-      page.getByRole("alert").filter({ hasText: /12 words|Unrecognized recovery word/i }),
-    ).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Recover with Passphrase" })).toBeVisible();
+    const notice = page.getByText("Connection Notice");
+    await expect(notice).toBeVisible();
+    await expect(notice.locator("..")).toContainText(
+      /Invalid Stellar public key format|Enter a valid G\.\.\. public key/,
+    );
     await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeHidden();
   });
 
-  test("recover with passphrase restores identity and binds a passkey", async ({ page }) => {
-    await mockPasskeyAuthenticator(page);
+  test("read-only mode accepts a well-formed Stellar key", async ({ page }) => {
     await page.goto("/");
-    await openAuthModal(page);
-    await page.getByRole("tab", { name: /Recover with Passphrase/i }).click();
-    await page
-      .getByLabel("Word 1", { exact: true })
-      .fill(Array.from({ length: 12 }, () => "able").join(" "));
-    await page.getByRole("button", { name: /Restore Identity & Bind Passkey/i }).click();
+    await openExternalWalletModal(page);
+    await page.getByRole("button", { name: /Read-Only Watch Mode/ }).click();
+    await page.getByPlaceholder(/^GXXXX/).fill(VALID_WATCH_KEY);
+    await page.getByRole("button", { name: "Connect Watch Key" }).click();
 
     await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible();

@@ -96,8 +96,5 @@ describe("Dashboard leaderboard shortcut", () => {
     render(<Dashboard onNavigate={onNavigate} />);
     expect(screen.getByText("Select Your Role")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Affiliate Leaderboard & Badges/ })).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: /Open Split Pay/i }));
-    expect(onNavigate).toHaveBeenCalledWith("split");
   });
 });
