@@ -4,9 +4,7 @@
  * Soroban RPC Event Streaming Engine with automatic cursor polling,
  * ledger bounds starting from latestLedger - 100, ScVal decoding, and backoff.
  */
-import { rpc, xdr } from "@stellar/stellar-sdk";
 import { STELLAR_CONFIG } from "../config/stellar";
-
 import { scValToNative, rpc, xdr } from "@stellar/stellar-sdk";
 
 export type StreamingStatus = "Connected" | "Polling" | "Reconnecting";
