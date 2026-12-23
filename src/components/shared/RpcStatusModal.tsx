@@ -449,7 +449,7 @@ export const RpcStatusModal: React.FC = () => {
                   <input
                     type="text"
                     required
-                    placeholder="http://localhost:8000/soroban/rpc"
+                    placeholder="https://soroban-testnet.stellar.org"
                     value={customUrl}
                     onChange={(e) => setCustomUrl(e.target.value)}
                     className="w-full px-3 py-1.5 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl text-xs font-mono text-zinc-900 dark:text-white"
