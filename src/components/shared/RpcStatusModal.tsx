@@ -41,7 +41,7 @@ export const RpcStatusModal: React.FC = () => {
 
   const allUnreachable =
     rpcEndpoints.length > 0 && rpcEndpoints.every((ep) => ep.status === "unreachable");
-  const _anyHealthy = rpcEndpoints.some((ep) => ep.status === "healthy");
+  const anyHealthy = rpcEndpoints.some((ep) => ep.status === "healthy");
   const contractHealthy = isSorobanContractHealthy();
 
   const dialogRef = useRef<HTMLDivElement>(null);
