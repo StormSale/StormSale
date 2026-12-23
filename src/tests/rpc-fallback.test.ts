@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   RpcFallbackManager,
-  DEFAULT_RPC_NODES,
+  buildDefaultRpcNodes,
   DEFAULT_HORIZON_NODES,
   type RpcEndpoint,
 } from "../lib/rpcFallback";
@@ -49,12 +49,10 @@ describe("RpcFallbackManager & Silent Node Redundancy (#109)", () => {
 
   describe("Initialization & Default Pools", () => {
     it("loads default endpoints including Local Node and Backup nodes", () => {
-      expect(DEFAULT_RPC_NODES.length).toBeGreaterThanOrEqual(4);
       const defaultMgr = new RpcFallbackManager();
       const endpoints = defaultMgr.getAllEndpoints();
 
-      expect(endpoints.length).toBeGreaterThanOrEqual(4);
-      expect(endpoints.some((e) => e.isLocal && e.url.includes("localhost:8000"))).toBe(true);
+      expect(endpoints.length).toBeGreaterThanOrEqual(3);
       expect(endpoints.some((e) => e.type === "backup")).toBe(true);
       expect(endpoints.some((e) => e.type === "primary")).toBe(true);
     });
@@ -182,7 +180,6 @@ describe("RpcFallbackManager & Silent Node Redundancy (#109)", () => {
       expect(callCount).toBe(2);
       expect(manager.getActiveEndpoint().id).toBe("local-node");
 
-      // Verify failover event was recorded silently
       const history = manager.getFailoverHistory();
       expect(history.length).toBe(1);
       expect(history[0].fromEndpointId).toBe("primary-sdf");
@@ -239,6 +236,18 @@ describe("RpcFallbackManager & Silent Node Redundancy (#109)", () => {
       expect(ep.consecutiveFailures).toBe(0);
     });
 
+    it("marks endpoint unreachable after consecutive failures exceed threshold", async () => {
+      const mockFetch = vi.fn().mockRejectedValue(new Error("Connection refused"));
+      vi.stubGlobal("fetch", mockFetch);
+
+      await manager.checkEndpointHealth("local-node");
+      const epUnreachable = await manager.checkEndpointHealth("local-node");
+
+      expect(epUnreachable.status).toBe("unreachable");
+      expect(epUnreachable.consecutiveFailures).toBeGreaterThanOrEqual(2);
+      expect(epUnreachable.latencyMs).toBeNull();
+    });
+
     it("marks endpoint degraded on non-healthy JSON-RPC result or HTTP error", async () => {
       const mockFetch = vi.fn().mockResolvedValue(
         new Response(
@@ -255,18 +264,6 @@ describe("RpcFallbackManager & Silent Node Redundancy (#109)", () => {
       const ep = await manager.checkEndpointHealth("local-node");
       expect(ep.status).toBe("degraded");
       expect(ep.consecutiveFailures).toBe(1);
-    });
-
-    it("marks endpoint unreachable after consecutive failures exceed threshold", async () => {
-      const mockFetch = vi.fn().mockRejectedValue(new Error("Connection refused"));
-      vi.stubGlobal("fetch", mockFetch);
-
-      await manager.checkEndpointHealth("local-node");
-      const epUnreachable = await manager.checkEndpointHealth("local-node");
-
-      expect(epUnreachable.status).toBe("unreachable");
-      expect(epUnreachable.consecutiveFailures).toBeGreaterThanOrEqual(2);
-      expect(epUnreachable.latencyMs).toBeNull();
     });
 
     it("checks all endpoints health in parallel with mocked fetch", async () => {
@@ -333,6 +330,20 @@ describe("RpcFallbackManager & Silent Node Redundancy (#109)", () => {
       const res = await manager.executeHorizonFetchWithFallback((base) => `${base}/accounts/test`);
       expect(res.ok).toBe(true);
       expect(callCount).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  describe("Production RPC Fallback Exclusion Guard (#fix-csp)", () => {
+    it("excludes localhost:8000 node when import.meta.env.DEV is false (production build)", () => {
+      vi.stubGlobal("import.meta", { env: { DEV: false } });
+      const nodes = buildDefaultRpcNodes();
+      expect(nodes.some((e) => e.url.includes("localhost:8000"))).toBe(false);
+      });
+
+    it("includes localhost:8000 node when import.meta.env.DEV is true (dev build)", () => {
+      vi.stubGlobal("import.meta", { env: { DEV: true } });
+      const nodes = buildDefaultRpcNodes();
+      expect(nodes.some((e) => e.url.includes("localhost:8000"))).toBe(true);
     });
   });
 });
