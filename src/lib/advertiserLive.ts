@@ -29,6 +29,11 @@ export function canCreateCampaigns(role: OnChainRole): boolean {
   return role === "Advertiser" || role === "Admin";
 }
 
+/** `audit_sale` calls `check_role(.., Auditor)`, which also admits Admin. */
+export function canAuditSales(role: OnChainRole): boolean {
+  return role === "Auditor" || role === "Admin";
+}
+
 const READ_ONLY_SOURCE = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 const STROOPS_PER_XLM = 10_000_000;
 
