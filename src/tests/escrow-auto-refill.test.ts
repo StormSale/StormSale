@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
   clampThreshold,
   calculateEscrowReserveStatus,
@@ -9,6 +9,7 @@ import {
   MAX_REFILL_THRESHOLD_PERCENT,
   DEFAULT_REFILL_THRESHOLD_PERCENT,
 } from "../lib/escrowAutoRefill";
+import * as stellarModule from "../lib/stellar";
 
 describe("Escrow Auto-Refill Triggers & Low-Balance Thresholds (#139)", () => {
   beforeEach(() => {
@@ -125,6 +126,62 @@ describe("Escrow Auto-Refill Triggers & Low-Balance Thresholds (#139)", () => {
       expect(result.txHash.startsWith("0x")).toBe(true);
       expect(result.newBalanceXlm).toBeGreaterThanOrEqual(500);
       expect(result.timestamp).toBeGreaterThan(0);
+    });
+
+    it("throws instead of falling back to mock sandbox when a live wallet deposit fails", async () => {
+      const invokeSpy = vi
+        .spyOn(stellarModule, "invokeSorobanMethod")
+        .mockRejectedValueOnce(new Error("Soroban RPC simulation rejected"));
+
+      try {
+        await expect(
+          depositEscrowRefillContractCall({
+            campaignId: "7",
+            amountXlm: 250,
+            callerAddress: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+            walletType: "passkey",
+          }),
+        ).rejects.toThrow("Soroban RPC simulation rejected");
+        expect(invokeSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        invokeSpy.mockRestore();
+      }
+    });
+
+    it("rejects empty caller addresses for live wallets", async () => {
+      await expect(
+        depositEscrowRefillContractCall({
+          campaignId: "7",
+          amountXlm: 100,
+          callerAddress: "",
+          walletType: "freighter",
+        }),
+      ).rejects.toThrow("Connected wallet address is required");
+    });
+
+    it("returns the real on-chain transaction hash when a live wallet deposit succeeds", async () => {
+      const realTxHash = "a".repeat(64);
+      const invokeSpy = vi.spyOn(stellarModule, "invokeSorobanMethod").mockResolvedValueOnce({
+        success: true,
+        txHash: realTxHash,
+        resultValue: 1,
+      });
+
+      try {
+        const result = await depositEscrowRefillContractCall({
+          campaignId: "42",
+          amountXlm: 300,
+          callerAddress: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+          walletType: "passkey",
+          currentBalanceXlm: 1000,
+        });
+
+        expect(result.success).toBe(true);
+        expect(result.txHash).toBe(realTxHash);
+        expect(result.newBalanceXlm).toBe(1300);
+      } finally {
+        invokeSpy.mockRestore();
+      }
     });
   });
 });

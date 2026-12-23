@@ -153,8 +153,15 @@ export async function depositEscrowRefillContractCall(params: {
   amountXlm: number;
   callerAddress: string;
   walletType?: WalletType;
+  currentBalanceXlm?: number;
 }): Promise<RefillDepositResult> {
-  const { campaignId, amountXlm, callerAddress, walletType = "freighter" } = params;
+  const {
+    campaignId,
+    amountXlm,
+    callerAddress,
+    walletType = "freighter",
+    currentBalanceXlm,
+  } = params;
 
   if (amountXlm <= 0) {
     throw new Error("Deposit amount must be greater than 0 XLM.");
@@ -163,8 +170,8 @@ export async function depositEscrowRefillContractCall(params: {
   const numericCampaignId = parseInt(campaignId.replace(/\D/g, ""), 10) || 1;
   const amountStroops = BigInt(Math.floor(amountXlm * 1e7));
 
-  // If mock wallet or sandbox, execute local state update
-  if (walletType === "demo" || !callerAddress) {
+  // Explicit demo/mock connectors only; live wallets never fall back to sandbox state.
+  if (walletType === "demo" || walletType === "mock") {
     const prev = mockCampaignBalances.get(campaignId) || {
       current: 120, // Low balance default in mock
       initial: 2480,
@@ -197,52 +204,40 @@ export async function depositEscrowRefillContractCall(params: {
     };
   }
 
-  try {
-    const args: xdr.ScVal[] = [
-      nativeToScVal(numericCampaignId, { type: "u32" }),
-      new Address(callerAddress).toScVal(),
-      nativeToScVal(amountStroops, { type: "i128" }),
-    ];
-
-    const result = await invokeSorobanMethod(callerAddress, "deposit_commission", args, walletType);
-
-    const prev = mockCampaignBalances.get(campaignId) || { current: 120, initial: 2480 };
-    const newBalance = prev.current + amountXlm;
-    mockCampaignBalances.set(campaignId, { current: newBalance, initial: prev.initial });
-
-    const existingConfig = getAutoRefillConfig(campaignId);
-    saveAutoRefillConfig({
-      ...existingConfig,
-      lastRefillTimestamp: Date.now(),
-      lastRefillTxHash: result.txHash,
-    });
-
-    return {
-      success: true,
-      txHash: result.txHash,
-      campaignId,
-      depositedAmountXlm: amountXlm,
-      newBalanceXlm: newBalance,
-      timestamp: Date.now(),
-      message: `Successfully deposited ${amountXlm.toLocaleString()} XLM to campaign escrow on-chain.`,
-    };
-  } catch (error: any) {
-    console.warn("[AutoRefill] On-chain deposit falling back to sandbox:", error?.message);
-    const prev = mockCampaignBalances.get(campaignId) || { current: 120, initial: 2480 };
-    const newBalance = prev.current + amountXlm;
-    mockCampaignBalances.set(campaignId, { current: newBalance, initial: prev.initial });
-
-    const mockHash =
-      "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-
-    return {
-      success: true,
-      txHash: mockHash,
-      campaignId,
-      depositedAmountXlm: amountXlm,
-      newBalanceXlm: newBalance,
-      timestamp: Date.now(),
-      message: `Successfully deposited ${amountXlm.toLocaleString()} XLM to campaign escrow.`,
-    };
+  if (!callerAddress || !callerAddress.trim()) {
+    throw new Error("Connected wallet address is required for on-chain escrow deposit.");
   }
+
+  const args: xdr.ScVal[] = [
+    nativeToScVal(numericCampaignId, { type: "u32" }),
+    new Address(callerAddress).toScVal(),
+    nativeToScVal(amountStroops, { type: "i128" }),
+  ];
+
+  const result = await invokeSorobanMethod(callerAddress, "deposit_commission", args, walletType);
+
+  const prev = mockCampaignBalances.get(campaignId);
+  const baseBalance = currentBalanceXlm ?? prev?.current ?? 0;
+  const newBalance = baseBalance + amountXlm;
+  mockCampaignBalances.set(campaignId, {
+    current: newBalance,
+    initial: prev?.initial ?? baseBalance,
+  });
+
+  const existingConfig = getAutoRefillConfig(campaignId);
+  saveAutoRefillConfig({
+    ...existingConfig,
+    lastRefillTimestamp: Date.now(),
+    lastRefillTxHash: result.txHash,
+  });
+
+  return {
+    success: true,
+    txHash: result.txHash,
+    campaignId,
+    depositedAmountXlm: amountXlm,
+    newBalanceXlm: newBalance,
+    timestamp: Date.now(),
+    message: `Successfully deposited ${amountXlm.toLocaleString()} XLM to campaign escrow on-chain.`,
+  };
 }
