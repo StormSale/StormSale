@@ -23,6 +23,15 @@ const mockWeb3 = {
   refreshBalances: vi.fn().mockResolvedValue(undefined),
 };
 
+// Issue #733: the off-ramp is gated on the anchor's live /info check. These tests
+// are about caps, so the anchor reports available; the gate itself is covered in
+// anchor-health.test.ts and sep24-withdrawal.test.tsx.
+vi.mock("../lib/anchorHealth", () => ({
+  resolveAnchorDomain: () => "testanchor.stellar.org",
+  checkSep24WithdrawAvailability: vi.fn().mockResolvedValue({ status: "available" }),
+  getAutoSwapAvailability: () => ({ status: "available", preview: true }),
+}));
+
 vi.mock("../hooks/useWeb3", () => ({
   useWeb3: () => mockWeb3,
   useSafeWeb3: () => mockWeb3,
@@ -250,7 +259,9 @@ describe("ClaimPayouts Daily Payout Cap & Quota Banner (#156)", () => {
   it("opens Sep24WithdrawModal when SEP-0024 button is clicked", async () => {
     renderComponent();
 
-    await waitFor(() => screen.getByTestId("btn-sep24-withdraw"));
+    await waitFor(() =>
+      expect((screen.getByTestId("btn-sep24-withdraw") as HTMLButtonElement).disabled).toBe(false),
+    );
     fireEvent.click(screen.getByTestId("btn-sep24-withdraw"));
 
     await waitFor(() => {
