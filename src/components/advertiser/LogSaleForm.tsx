@@ -228,7 +228,8 @@ export const LogSaleForm = () => {
     }
   };
 
-  const { logSaleOnChain, userAddress, connectorType } = useWeb3();
+  const { logSaleOnChain, userAddress, connectorType, isContractPaused } = useWeb3();
+  const isPaused = Boolean(isContractPaused);
   const isMockWallet = connectorType === "mock" || Boolean(userAddress?.startsWith("GASTORMSALE7"));
   const isLiveWallet = Boolean(connectorType && LIVE_WALLET_TYPES.includes(connectorType));
   const { showNotification } = useNotification();
@@ -410,6 +411,15 @@ export const LogSaleForm = () => {
   const handleLogSale = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErrors({});
+
+    if (isPaused) {
+      showNotification({
+        type: "error",
+        title: "Protocol Paused",
+        message: "Sale logging is disabled while the contract is paused.",
+      });
+      return;
+    }
 
     if (!canLogSale) {
       showNotification({
@@ -1236,11 +1246,16 @@ export const LogSaleForm = () => {
                 type="submit"
                 loading={isLoading}
                 cooldown
-                disabled={isLoading || !canLogSale}
+                disabled={isLoading || !canLogSale || isPaused}
                 className="w-full h-14 bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white text-lg font-bold shadow-lg rounded-xl transition-all disabled:opacity-50"
                 data-testid="btn-log-sale"
               >
-                {!canLogSale ? (
+                {isPaused ? (
+                  <div className="flex items-center space-x-2">
+                    <Lock className="w-5 h-5" />
+                    <span>Paused — Log Sale Disabled</span>
+                  </div>
+                ) : !canLogSale ? (
                   <div className="flex items-center space-x-2">
                     <Lock className="w-5 h-5" />
                     <span>Action Locked ({currentRole} Restricted)</span>

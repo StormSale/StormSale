@@ -76,8 +76,15 @@ export interface ClaimPayoutsProps {
 }
 
 export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
-  const { userAddress, connectorType, batchClaimPayoutsOnChain, claimPayoutOnChain, refreshBalances } =
-    useWeb3();
+  const {
+    userAddress,
+    connectorType,
+    batchClaimPayoutsOnChain,
+    claimPayoutOnChain,
+    refreshBalances,
+    isContractPaused,
+  } = useWeb3();
+  const isPaused = Boolean(isContractPaused);
   const { showNotification } = useNotification();
 
   // Affiliate tax compliance (Issue #457)
@@ -232,6 +239,15 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
       return;
     }
 
+    if (isPaused) {
+      showNotification({
+        type: "error",
+        title: "Protocol Paused",
+        message: "Payout claims are disabled while the contract is paused.",
+      });
+      return;
+    }
+
     if (isFrozen) {
       showNotification({
         type: "error",
@@ -314,6 +330,15 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
 
   // Individual campaign claim fallback
   const handleSingleClaim = async (campaignId: number) => {
+    if (isPaused) {
+      showNotification({
+        type: "error",
+        title: "Protocol Paused",
+        message: "Payout claims are disabled while the contract is paused.",
+      });
+      return;
+    }
+
     if (isFrozen) {
       showNotification({
         type: "error",
@@ -553,7 +578,11 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
               loading={isBatchClaiming}
               cooldown
               disabled={
-                isBatchClaiming || selectedCampaigns.length === 0 || isFrozen || isBatchBelowMin
+                isBatchClaiming ||
+                selectedCampaigns.length === 0 ||
+                isFrozen ||
+                isPaused ||
+                isBatchBelowMin
               }
               className={`w-full rounded-2xl text-white font-extrabold text-sm h-13 px-6 transition-transform border-0 ${
                 isFrozen
@@ -924,7 +953,8 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                               isBelowMinClaimThreshold(camp.claimableXlm, camp.assetCode) ||
                               claimingId === camp.campaignId ||
                               isBatchClaiming ||
-                              isFrozen
+                              isFrozen ||
+                              isPaused
                             }
                             onClick={() => handleSingleClaim(camp.campaignId)}
                             className={`rounded-xl text-xs font-semibold h-8 px-3 transition-colors ${

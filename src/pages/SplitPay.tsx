@@ -55,9 +55,10 @@ export function equalShares(count: number): string[] {
 // Named export for upstream tests/imports; default export below for
 // App.tsx's lazy route (m.default). Keep both.
 export function SplitPay() {
-  const { userAddress: publicKey, connectorType, isConnected } = useWeb3();
+  const { userAddress: publicKey, connectorType, isConnected, isContractPaused } = useWeb3();
   const walletType = connectorType ?? "freighter";
-  const [isPaused, setIsPaused] = useState(false);
+  const [queriedPaused, setQueriedPaused] = useState(false);
+  const isPaused = Boolean(isContractPaused) || queriedPaused;
   const [checkingPause, setCheckingPause] = useState(true);
   const [totalAmount, setTotalAmount] = useState("100");
   const [recipients, setRecipients] = useState<SplitPayRow[]>(DEFAULT_TEAMMATES);
@@ -72,7 +73,7 @@ export function SplitPay() {
     setCheckingPause(true);
     isPausedContractQuery()
       .then((paused) => {
-        if (active) setIsPaused(paused);
+        if (active) setQueriedPaused(paused);
       })
       .finally(() => {
         if (active) setCheckingPause(false);

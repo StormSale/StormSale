@@ -76,6 +76,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
 
   const web3 = useSafeWeb3();
+  const isContractPaused = Boolean(web3?.isContractPaused);
   const createCampaignOnChain = web3?.createCampaignOnChain;
   const userAddress = web3?.userAddress;
   const connectorType = web3?.connectorType;
@@ -126,6 +127,14 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
   const isLiveBlocked = isRoleBlocked || (!!breakdown && !breakdown.sufficient);
 
   const handleSignAndDeposit = async () => {
+    if (isContractPaused) {
+      showNotification({
+        type: "error",
+        title: "Protocol Paused",
+        message: "Campaign creation is disabled while the contract is paused.",
+      });
+      return;
+    }
     if (typeof createCampaignOnChain !== "function") {
       showNotification({
         type: "error",
@@ -623,12 +632,16 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
                 <Button
                   type="button"
                   data-testid="wizard-sign-escrow"
-                  disabled={isSigning || isLiveBlocked}
+                  disabled={isSigning || isLiveBlocked || isContractPaused}
                   onClick={handleSignAndDeposit}
                   className="h-12 px-8 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-bold text-sm shadow-md"
                 >
                   <Zap className="w-4 h-4 mr-2" />
-                  {isSigning ? "Signing via Wallet..." : "Sign & Deposit Escrow"}
+                  {isContractPaused
+                    ? "Paused — Create Campaign Disabled"
+                    : isSigning
+                      ? "Signing via Wallet..."
+                      : "Sign & Deposit Escrow"}
                 </Button>
               </div>
             )}
