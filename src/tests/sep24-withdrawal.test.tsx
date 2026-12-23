@@ -38,6 +38,8 @@ const mocks = vi.hoisted(() => ({
   formatBaseUnits: vi.fn(),
   isAffiliatePaused: vi.fn(),
   fetchAuthoritativeAffiliatePauseState: vi.fn(),
+  checkSep24WithdrawAvailability: vi.fn(),
+  getAutoSwapAvailability: vi.fn(),
 }));
 
 /* ------------------------------------------------------------------ */
@@ -96,6 +98,12 @@ vi.mock("../lib/commissionSplit", () => ({
   formatStroopsAsXlm: mocks.formatStroopsAsXlm,
 }));
 
+vi.mock("../lib/anchorHealth", () => ({
+  resolveAnchorDomain: () => "testanchor.stellar.org",
+  checkSep24WithdrawAvailability: mocks.checkSep24WithdrawAvailability,
+  getAutoSwapAvailability: mocks.getAutoSwapAvailability,
+}));
+
 vi.mock("../lib/sorobanDex", () => ({
   quoteSwap: mocks.quoteSwap,
   toBaseUnits: mocks.toBaseUnits,
@@ -132,6 +140,8 @@ const MOCK_INTERACTIVE_URL =
 beforeEach(() => {
   vi.clearAllMocks();
 
+  mocks.checkSep24WithdrawAvailability.mockResolvedValue({ status: "available" });
+  mocks.getAutoSwapAvailability.mockReturnValue({ status: "available", preview: true });
   mocks.fetchAffiliateMaturedClaims.mockResolvedValue([
     {
       campaignId: 1,
@@ -904,11 +914,75 @@ describe("<ClaimPayouts />", () => {
   it("opens Sep24WithdrawModal when the button is clicked", async () => {
     render(<ClaimPayouts />);
 
-    await waitFor(() => screen.getByTestId("btn-sep24-withdraw"));
+    await waitFor(() =>
+      expect((screen.getByTestId("btn-sep24-withdraw") as HTMLButtonElement).disabled).toBe(false),
+    );
     fireEvent.click(screen.getByTestId("btn-sep24-withdraw"));
 
     await waitFor(() => {
       expect(screen.getByTestId("sep24-withdraw-modal")).toBeTruthy();
     });
+  });
+});
+
+/* ================================================================== */
+/* 7. Issue #733 – gate the off-ramp and Auto-Swap on live availability */
+/* ================================================================== */
+
+describe("<ClaimPayouts /> availability gates (#733)", () => {
+  it("checks the anchor before the withdrawal flow can open", async () => {
+    render(<ClaimPayouts />);
+    await waitFor(() => expect(mocks.checkSep24WithdrawAvailability).toHaveBeenCalledWith(MOCK_ANCHOR_DOMAIN, "USDC"));
+    await waitFor(() =>
+      expect(screen.getByTestId("sep24-anchor-status").textContent).toContain("Bank withdrawals are live"),
+    );
+    expect(screen.queryByTestId("sep24-withdraw-modal")).toBeNull();
+  });
+
+  it("keeps the button disabled while the anchor is being checked", async () => {
+    mocks.checkSep24WithdrawAvailability.mockReturnValue(new Promise(() => {}));
+    render(<ClaimPayouts />);
+    const btn = (await screen.findByTestId("btn-sep24-withdraw")) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(screen.getByTestId("sep24-anchor-status").textContent).toContain("Checking");
+    fireEvent.click(btn);
+    expect(screen.queryByTestId("sep24-withdraw-modal")).toBeNull();
+  });
+
+  it("disables the withdrawal and says why when the anchor is unavailable", async () => {
+    mocks.checkSep24WithdrawAvailability.mockResolvedValue({
+      status: "unavailable",
+      reason: "testanchor.stellar.org does not offer USDC withdrawals right now.",
+    });
+    render(<ClaimPayouts />);
+    await waitFor(() =>
+      expect(screen.getByTestId("sep24-anchor-status").textContent).toContain("unavailable"),
+    );
+    expect(screen.getByTestId("sep24-anchor-status").textContent).toContain("does not offer USDC");
+    const btn = screen.getByTestId("btn-sep24-withdraw") as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    fireEvent.click(btn);
+    expect(screen.queryByTestId("sep24-withdraw-modal")).toBeNull();
+  });
+
+  it("labels Testnet Auto-Swap quotes as a preview", async () => {
+    render(<ClaimPayouts />);
+    await waitFor(() =>
+      expect(screen.getByTestId("auto-swap-availability").textContent).toContain("Testnet preview"),
+    );
+    expect((screen.getByTestId("auto-swap-toggle") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("disables Auto-Swap and says why when no router is available", async () => {
+    mocks.getAutoSwapAvailability.mockReturnValue({
+      status: "unavailable",
+      reason: "No Soroban DEX router is configured for Mainnet (set VITE_SOROSWAP_ROUTER_ID).",
+    });
+    render(<ClaimPayouts />);
+    const toggle = (await screen.findByTestId("auto-swap-toggle")) as HTMLButtonElement;
+    expect(toggle.disabled).toBe(true);
+    expect(screen.getByTestId("auto-swap-availability").textContent).toContain("Unavailable on Mainnet");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
   });
 });
