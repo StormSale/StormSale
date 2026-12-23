@@ -7,8 +7,16 @@
  * 3. Secure attribution cookie persistence (SameSite=Lax, Secure, 30-day Max-Age: 2,592,000s) and localStorage fallback.
  * 4. Self-referral prevention (user wallet matching ref or parent code/owner).
  * 5. Attribution persistence and retrieval across internal client-side page transitions within 30-day window.
+ *
+ * Checkout attribution (#707) additionally captures `?ref=G...&c=<campaignId>`
+ * links: the affiliate must be a checksum-valid Stellar public key, the
+ * campaign id must fit the contract's u32, and the touch is persisted in
+ * localStorage (plus the cookie above) for a configurable window — 30 days by
+ * default, overridable per call or via `VITE_REFERRAL_ATTRIBUTION_DAYS` — so
+ * it survives refreshes and wallet sign-in until it expires.
  */
 
+import { StrKey } from "@stellar/stellar-sdk";
 import { isValidStellarAddress } from "./referralTree";
 import { getLocalStorage } from "./storage";
 
@@ -17,6 +25,50 @@ export const ATTRIBUTION_STORAGE_KEY = "stormsale.b2c.referral.attribution";
 export const ATTRIBUTION_WINDOW_DAYS = 30;
 export const ATTRIBUTION_WINDOW_SECONDS = 30 * 24 * 60 * 60; // 2,592,000 seconds
 export const ATTRIBUTION_WINDOW_MS = ATTRIBUTION_WINDOW_SECONDS * 1000;
+export const MAX_ATTRIBUTION_WINDOW_DAYS = 365;
+
+/**
+ * Resolves the attribution window in days: an explicit override wins, then
+ * the `VITE_REFERRAL_ATTRIBUTION_DAYS` build-time setting, then 30 days.
+ * Non-positive or absurd values fall back to the default.
+ */
+export function resolveAttributionWindowDays(overrideDays?: number | null): number {
+  const candidates: unknown[] = [overrideDays, import.meta.env?.VITE_REFERRAL_ATTRIBUTION_DAYS];
+  for (const candidate of candidates) {
+    if (candidate === undefined || candidate === null || candidate === "") continue;
+    const days = typeof candidate === "number" ? candidate : Number(candidate);
+    if (Number.isFinite(days) && days > 0 && days <= MAX_ATTRIBUTION_WINDOW_DAYS) {
+      return days;
+    }
+  }
+  return ATTRIBUTION_WINDOW_DAYS;
+}
+
+/**
+ * Strict Stellar public-key check for checkout attribution (#707): a real
+ * 56-character `G...` address with a valid StrKey checksum. Demo/fixture
+ * prefixes accepted elsewhere are deliberately not credited here.
+ */
+export function isValidReferralStellarAddress(address: string | null | undefined): boolean {
+  if (!address || typeof address !== "string") return false;
+  try {
+    return StrKey.isValidEd25519PublicKey(address.trim());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Parses a `?c=` campaign parameter. Campaign ids are the contract's u32
+ * ids, so only whole numbers in `1..4294967295` are accepted.
+ */
+export function parseCampaignIdParam(value: string | number | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  const text = String(value).trim();
+  if (!/^\d+$/.test(text)) return null;
+  const parsed = Number(text);
+  return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 0xffffffff ? parsed : null;
+}
 
 export interface CookieOptions {
   sameSite?: "Lax" | "Strict" | "None";
@@ -35,8 +87,31 @@ export interface ReferralAttributionPayload {
   campaignId?: string;
   createdAt?: number;
   expiresAt?: number;
+  /** Attribution window in days; defaults to {@link ATTRIBUTION_WINDOW_DAYS}. */
+  windowDays?: number;
+  /** Alias for {@link ReferralAttributionPayload.windowDays}. */
+  expiryDays?: number;
   sourceUrl?: string;
   metadata?: Record<string, unknown>;
+}
+
+export interface CaptureReferralAttributionOptions {
+  /** Connected wallet, when known, for self-referral prevention. */
+  currentUserAddress?: string | null;
+  /** Attribution window in days; defaults to the configured 30 days. */
+  expiryDays?: number;
+  windowDays?: number;
+  now?: number;
+}
+
+export interface CheckoutAffiliateAttribution extends StoredAttributionData {
+  /** Checksum-valid Stellar public key that will be credited. */
+  affiliateAddress: string;
+}
+
+export interface CaptureReferralAttributionResult extends AttributionProcessResult {
+  affiliateAddress: string | null;
+  campaignId: number | null;
 }
 
 export interface StoredAttributionData {
@@ -55,6 +130,8 @@ export interface StoredAttributionData {
 export interface ParsedReferralParams {
   refCode: string | null;
   parentCode: string | null;
+  /** Raw `?c=` campaign parameter, when present. Kept in the clean URL. */
+  campaignId: string | null;
   isRefValid: boolean;
   isParentValid: boolean;
   isValid: boolean;
@@ -218,6 +295,7 @@ export function parseReferralQueryParams(urlString: string): ParsedReferralParam
     return {
       refCode: ref,
       parentCode: parent,
+      campaignId: parsedUrl.searchParams.get("c"),
       isRefValid,
       isParentValid,
       isValid: overallValid,
@@ -233,6 +311,7 @@ export function parseReferralQueryParams(urlString: string): ParsedReferralParam
     return {
       refCode: null,
       parentCode: null,
+      campaignId: null,
       isRefValid: false,
       isParentValid: false,
       isValid: false,
@@ -309,14 +388,16 @@ export function getAttributionCookie(name: string): string | null {
 }
 
 /**
- * Persists attribution payload into both secure cookies (30-day window, SameSite=Lax, Secure)
- * and localStorage.
+ * Persists attribution payload into both secure cookies (configurable window,
+ * 30 days by default, SameSite=Lax, Secure) and localStorage, so the touch
+ * survives refreshes and wallet sign-in.
  */
 export function storeReferralAttribution(
   payload: ReferralAttributionPayload,
 ): StoredAttributionData {
   const now = payload.createdAt || Date.now();
-  const expiresAt = payload.expiresAt || now + ATTRIBUTION_WINDOW_MS;
+  const windowDays = resolveAttributionWindowDays(payload.windowDays ?? payload.expiryDays);
+  const expiresAt = payload.expiresAt || now + windowDays * 24 * 60 * 60 * 1000;
 
   const storedData: StoredAttributionData = {
     refCode: payload.refCode.trim(),
@@ -326,7 +407,7 @@ export function storeReferralAttribution(
     campaignId: payload.campaignId?.trim() || undefined,
     createdAt: now,
     expiresAt,
-    windowDays: ATTRIBUTION_WINDOW_DAYS,
+    windowDays,
     sourceUrl: payload.sourceUrl,
     metadata: payload.metadata,
   };
@@ -335,7 +416,7 @@ export function storeReferralAttribution(
 
   // 1. Persist to Cookie
   setAttributionCookie(ATTRIBUTION_COOKIE_NAME, serialized, {
-    maxAge: ATTRIBUTION_WINDOW_SECONDS,
+    maxAge: Math.max(0, Math.round((expiresAt - now) / 1000)),
     sameSite: "Lax",
     secure: true,
     path: "/",
@@ -403,18 +484,30 @@ export function getStoredReferralAttribution(
 
   try {
     const parsed = JSON.parse(raw) as StoredAttributionData;
-    if (!parsed || !parsed.refCode) {
+    if (
+      !parsed ||
+      typeof parsed.refCode !== "string" ||
+      !parsed.refCode.trim() ||
+      !Number.isFinite(parsed.createdAt) ||
+      !Number.isFinite(parsed.expiresAt)
+    ) {
       clearReferralAttribution();
       return null;
     }
 
-    // Check 30-day expiration window
+    // Check the configured expiration window (30 days by default)
     if (currentTimeMs > parsed.expiresAt) {
       clearReferralAttribution();
       return null;
     }
 
-    return parsed;
+    return {
+      ...parsed,
+      windowDays:
+        Number.isFinite(parsed.windowDays) && parsed.windowDays > 0
+          ? parsed.windowDays
+          : ATTRIBUTION_WINDOW_DAYS,
+    };
   } catch {
     clearReferralAttribution();
     return null;
@@ -570,14 +663,16 @@ export function trackPageTransition(
         (isValidStellarAddress(parsed.parentCode) ? parsed.parentCode : undefined)
       : undefined;
 
-    // Persist new attribution with 30-day window
+    // Persist new attribution with the configured window (30 days default),
+    // binding it to the `?c=` campaign when that id is well-formed.
+    const campaignId = parseCampaignIdParam(parsed.campaignId);
     const stored = storeReferralAttribution({
       refCode: parsed.refCode,
       parentCode: parsed.parentCode || undefined,
       referrerAddress,
       parentAddress,
+      campaignId: campaignId !== null ? String(campaignId) : undefined,
       createdAt: currentTimeMs,
-      expiresAt: currentTimeMs + ATTRIBUTION_WINDOW_MS,
       sourceUrl: targetUrl,
     });
 
@@ -659,4 +754,163 @@ export function cleanReferralParamsFromCurrentUrl(): string | null {
   }
 
   return null;
+}
+
+/**
+ * Returns the affiliate address a stored attribution would credit at
+ * checkout, or null when it does not name a checksum-valid Stellar public
+ * key (e.g. legacy referral codes that were never resolved to a wallet).
+ */
+export function resolveAttributionAffiliateAddress(
+  attribution: StoredAttributionData | null | undefined,
+): string | null {
+  if (!attribution) return null;
+  const candidate = attribution.referrerAddress?.trim() || attribution.refCode?.trim();
+  return candidate && isValidReferralStellarAddress(candidate) ? candidate : null;
+}
+
+/**
+ * Reads the attribution that should be credited for a checkout (#707).
+ *
+ * Returns null when there is no live touch, the touch names no valid Stellar
+ * affiliate, it was captured for a different campaign, or the connected
+ * wallet is the affiliate themselves (self-referral: the stored touch is
+ * cleared so it cannot be credited after a later sign-in either).
+ */
+export function getCheckoutAffiliateAttribution(
+  options: {
+    campaignId?: string | number | null;
+    currentUserAddress?: string | null;
+    now?: number;
+  } = {},
+): CheckoutAffiliateAttribution | null {
+  const stored = getStoredReferralAttribution(options.now ?? Date.now());
+  const affiliateAddress = resolveAttributionAffiliateAddress(stored);
+  if (!stored || !affiliateAddress) return null;
+
+  const requestedCampaignId = parseCampaignIdParam(options.campaignId);
+  const storedCampaignId = parseCampaignIdParam(stored.campaignId);
+  if (
+    requestedCampaignId !== null &&
+    storedCampaignId !== null &&
+    requestedCampaignId !== storedCampaignId
+  ) {
+    return null;
+  }
+
+  const currentUser = options.currentUserAddress?.trim();
+  if (currentUser && currentUser.toLowerCase() === affiliateAddress.toLowerCase()) {
+    clearReferralAttribution();
+    return null;
+  }
+
+  return { ...stored, affiliateAddress };
+}
+
+/**
+ * Captures a checkout referral touch from a landing URL (#707).
+ *
+ * `?ref=` must be a checksum-valid Stellar public key (`G...`) and `?c=`,
+ * when present, a valid campaign id; anything else is ignored without
+ * disturbing an earlier valid touch. A valid touch is persisted to
+ * localStorage (and the attribution cookie) for the configured window —
+ * 30 days by default — so it survives refresh and wallet sign-in. When the
+ * URL carries no referral, the stored touch is re-validated against the
+ * connected wallet instead, which is how sign-in enforces self-referral
+ * prevention on a touch captured while signed out.
+ */
+export function captureReferralAttributionFromUrl(
+  urlString: string,
+  options: CaptureReferralAttributionOptions = {},
+): CaptureReferralAttributionResult {
+  const now = options.now ?? Date.now();
+  const currentUser = options.currentUserAddress?.trim() || undefined;
+  const parsed = parseReferralQueryParams(urlString);
+  const ignored = (
+    reason: string,
+    isSelfReferralBlocked = false,
+  ): CaptureReferralAttributionResult => {
+    const existing = getStoredReferralAttribution(now);
+    return {
+      success: false,
+      attribution: existing,
+      affiliateAddress: resolveAttributionAffiliateAddress(existing),
+      campaignId: parseCampaignIdParam(existing?.campaignId),
+      isNewTouch: false,
+      isPersistentTouch: Boolean(existing),
+      isExpired: false,
+      isSelfReferralBlocked,
+      cleanUrl: parsed.cleanUrl,
+      reason,
+    };
+  };
+
+  if (!parsed.refCode) {
+    const checkout = getCheckoutAffiliateAttribution({
+      campaignId: parsed.campaignId,
+      currentUserAddress: currentUser,
+      now,
+    });
+    return {
+      success: Boolean(checkout),
+      attribution: checkout,
+      affiliateAddress: checkout?.affiliateAddress ?? null,
+      campaignId: parseCampaignIdParam(checkout?.campaignId ?? parsed.campaignId),
+      isNewTouch: false,
+      isPersistentTouch: Boolean(checkout),
+      isExpired: false,
+      isSelfReferralBlocked: false,
+      cleanUrl: parsed.cleanUrl,
+      reason: checkout
+        ? `Attribution persisted for ${checkout.affiliateAddress}.`
+        : "No active referral attribution for session.",
+    };
+  }
+
+  const affiliateAddress = parsed.refCode.trim();
+  if (!isValidReferralStellarAddress(affiliateAddress)) {
+    return ignored("Invalid referral address ignored: ref must be a valid Stellar public key.");
+  }
+
+  const campaignId = parseCampaignIdParam(parsed.campaignId);
+  if (parsed.campaignId !== null && campaignId === null) {
+    return ignored("Invalid campaign id ignored: c must be a whole-number campaign id.");
+  }
+
+  if (currentUser && currentUser.toLowerCase() === affiliateAddress.toLowerCase()) {
+    const existing = getStoredReferralAttribution(now);
+    if (
+      resolveAttributionAffiliateAddress(existing)?.toLowerCase() === affiliateAddress.toLowerCase()
+    ) {
+      clearReferralAttribution();
+    }
+    return ignored(
+      "Self-referral prohibited: Connected user wallet cannot be the direct referral affiliate.",
+      true,
+    );
+  }
+
+  const stored = storeReferralAttribution({
+    refCode: affiliateAddress,
+    referrerAddress: affiliateAddress,
+    campaignId: campaignId !== null ? String(campaignId) : undefined,
+    createdAt: now,
+    windowDays: options.windowDays ?? options.expiryDays,
+    sourceUrl: urlString,
+  });
+
+  return {
+    success: true,
+    attribution: stored,
+    affiliateAddress,
+    campaignId,
+    isNewTouch: true,
+    isPersistentTouch: false,
+    isExpired: false,
+    isSelfReferralBlocked: false,
+    cleanUrl: parsed.cleanUrl,
+    reason: `Attribution registered successfully for ${affiliateAddress}${
+      campaignId !== null ? ` on campaign #${campaignId}` : ""
+    }.`,
+  };
 }

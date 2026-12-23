@@ -13,7 +13,8 @@ import {
   canCreateCampaigns,
   fundingBreakdown,
 } from "../../lib/advertiserLive";
-import { parseUnitsToBigInt } from "../../lib/stellar";
+import { decodeSorobanContractError, parseUnitsToBigInt } from "../../lib/stellar";
+import { postCampaignMetadata } from "../../lib/api";
 import { SUPPORTED_ESCROW_ASSETS } from "../../config/stellar";
 import {
   AdvertiserRoleBanner,
@@ -77,6 +78,13 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
   const web3 = useSafeWeb3();
   const createCampaignOnChain = web3?.createCampaignOnChain;
   const userAddress = web3?.userAddress;
+  const connectorType = web3?.connectorType;
+  const isSigningWallet =
+    connectorType === "freighter" ||
+    connectorType === "albedo" ||
+    connectorType === "xbull" ||
+    connectorType === "ledger" ||
+    connectorType === "passkey";
   const { showNotification } = useNotification();
 
   const CLEARING_PERIOD_SECS = 86400;
@@ -137,27 +145,82 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
     if (isLiveBlocked) return;
     setIsSigning(true);
     try {
+      if (!userAddress) {
+        throw new Error("Connect your wallet before creating a campaign. No escrow was deposited.");
+      }
+      if (!isSigningWallet) {
+        throw new Error(
+          "Campaign creation requires a signing wallet (Freighter, Albedo, xBull, Ledger, or Passkey). Read-only and demo connections cannot create campaigns. No escrow was deposited.",
+        );
+      }
       // No fallback values: an id or hash shown here must come from the chain.
-      const result = await createCampaignOnChain(
+      const res = await createCampaignOnChain(
         title,
         budgetNum,
         commissionNum,
         CLEARING_PERIOD_SECS,
         currency,
       );
+      // An unreadable id/hash is reported on the receipt, never invented
+      // (#698) — and metadata is only POSTed for a confirmed live campaign
+      // id + transaction hash, so it can never bind to a guessed campaign.
+      const hasConfirmedCampaign =
+        !!res?.campaignId &&
+        Number.isInteger(res.campaignId) &&
+        res.campaignId > 0 &&
+        !!res?.txHash &&
+        /^[0-9a-f]{64}$/i.test(res.txHash);
+      const result = {
+        campaignId:
+          res?.campaignId && Number.isInteger(res.campaignId) && res.campaignId > 0
+            ? res.campaignId
+            : null,
+        txHash: res?.txHash && /^[0-9a-f]{64}$/i.test(res.txHash) ? res.txHash : null,
+      };
+
+      if (hasConfirmedCampaign) {
+        // Persist metadata to the live backend keyed by (campaignId, txHash)
+        // immediately after on-chain confirmation (#702). Non-fatal.
+        try {
+          await postCampaignMetadata({
+            campaignId: result.campaignId as number,
+            txHash: result.txHash as string,
+            name: title,
+            description: description.trim() || undefined,
+            productUrl: externalUrl.trim() || undefined,
+            advertiserAddress: userAddress,
+          });
+        } catch (metadataError) {
+          console.error("Campaign created, but metadata was not saved:", metadataError);
+          showNotification({
+            type: "warning",
+            title: "Campaign Created — Metadata Not Saved",
+            message: `Campaign #${result.campaignId} is live on-chain, but its title/description could not be saved to the backend. Do not create it again.`,
+          });
+        }
+      } else {
+        showNotification({
+          type: "warning",
+          title: "Campaign Created — Metadata Not Saved",
+          message:
+            "The contract did not return a confirmed campaign ID and transaction hash, so no metadata was saved. Verify the transaction before retrying; do not create it again.",
+        });
+      }
 
       setCreatedCampaignId(result.campaignId);
-      setTxHash(result.txHash ?? null);
+      setTxHash(result.txHash);
       setIsDepositConfirmed(true);
       announceCampaignsChanged();
 
-      showNotification({
-        type: "success",
-        title: "Escrow Deposit Confirmed",
-        message: `Successfully locked ${budget} ${currency} in Soroban smart contract escrow.`,
-      });
+      if (hasConfirmedCampaign) {
+        showNotification({
+          type: "success",
+          title: "Escrow Deposit Confirmed",
+          message: `Successfully locked ${budget} ${currency} in Soroban smart contract escrow.`,
+        });
+      }
 
-      onCampaignCreated?.({
+      if (hasConfirmedCampaign) onCampaignCreated?.({
         id: result.campaignId,
         txHash: result.txHash,
         name: title,
@@ -174,7 +237,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
       showNotification({
         type: "error",
         title: "Signature or Escrow Failed",
-        message: err instanceof Error ? err.message : "Deposit failed.",
+        message: decodeSorobanContractError(err) || "Deposit failed.",
       });
     } finally {
       setIsSigning(false);

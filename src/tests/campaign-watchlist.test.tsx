@@ -39,6 +39,24 @@ vi.mock("../context/NotificationContext", () => ({
   useNotification: () => ({ showNotification: browserNotificationMock.showNotification }),
 }));
 
+// BrandedCampaignView is live-only (#706): it loads the ?c= campaign from the
+// Soroban contract and merges backend metadata over it. Mock both reads so
+// the star toggle bookmarks the merged live campaign, not a demo fixture.
+const liveCampaignMock = vi.hoisted(() => ({
+  getCampaignContractQuery: vi.fn(),
+  fetchCampaign: vi.fn(),
+}));
+
+vi.mock("../lib/stellar", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/stellar")>();
+  return { ...actual, getCampaignContractQuery: liveCampaignMock.getCampaignContractQuery };
+});
+
+vi.mock("../utils/api", () => ({
+  API_URL: "/api",
+  fetchCampaign: liveCampaignMock.fetchCampaign,
+}));
+
 import { CampaignWatchlist } from "../components/affiliate/CampaignWatchlist";
 import { BrandedCampaignView } from "../components/shared/BrandedCampaignView";
 import { DEFAULT_BRAND_CONFIG } from "../lib/branding";
@@ -65,6 +83,9 @@ beforeEach(() => {
   localStorage.clear();
   browserNotificationMock.showNotification.mockClear();
   browserNotificationMock.subscribe = null;
+  liveCampaignMock.getCampaignContractQuery.mockReset();
+  liveCampaignMock.fetchCampaign.mockReset().mockResolvedValue(null);
+  window.history.pushState({}, "", "/");
 });
 
 afterEach(cleanup);
@@ -217,18 +238,56 @@ describe("CampaignWatchlist UI and marketplace star (#173)", () => {
     expect(browserNotificationMock.showNotification).toHaveBeenCalled();
   });
 
-  it("adds and removes a campaign via the marketplace star toggle", () => {
+  it("adds and removes a campaign via the marketplace star toggle", async () => {
+    // Live on-chain terms for ?c=101, with backend metadata merged over them:
+    // the bookmark must carry the merged name/brand/description, not the
+    // brand config's defaults or a "Campaign #101" fallback.
+    liveCampaignMock.getCampaignContractQuery.mockResolvedValue({
+      id: 101,
+      advertiser: "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
+      commission_rate: 1250,
+      commissionRatePercent: 12.5,
+      clearing_period: 604800,
+      remaining_budget: 50_000_000_000n,
+      remainingBudgetStroops: 50_000_000_000n,
+      active: true,
+      raw: {},
+    });
+    liveCampaignMock.fetchCampaign.mockResolvedValue({
+      id: 101,
+      name: "Live Metadata Campaign",
+      description: "Merged backend description",
+      category: "SaaS",
+      brand: "Metadata Brand",
+      productUrl: "https://example.com/live-metadata",
+    });
+    window.history.pushState({}, "", "/?c=101");
+
     render(<BrandedCampaignView brandConfig={DEFAULT_BRAND_CONFIG} />);
 
-    const star = screen.getByTestId("branded-watchlist-toggle-101");
+    const star = await screen.findByTestId("branded-watchlist-toggle-101");
+    expect(liveCampaignMock.getCampaignContractQuery).toHaveBeenCalledWith(101);
+    expect(liveCampaignMock.fetchCampaign).toHaveBeenCalledWith("101");
+    expect(screen.getByText("Live Metadata Campaign")).toBeTruthy();
     expect(star.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(star);
     expect(star.getAttribute("aria-pressed")).toBe("true");
 
     const stored = loadWatchlist(getWatchlistProfileKey(null));
     expect(stored).toHaveLength(1);
-    expect(stored[0].name).toBe("Apex Ultra Pro SaaS Launch");
-    expect(stored[0].escrowReserve).toBe(5000);
+    expect(stored[0]).toMatchObject({
+      id: "101",
+      name: "Live Metadata Campaign",
+      advertiser: "Metadata Brand",
+      category: "SaaS",
+      description: "Merged backend description",
+      asset: "XLM",
+      commissionRate: "12.5%",
+      clearingPeriod: "7 days",
+      totalPool: "5,000 XLM",
+      escrowReserve: 5000,
+      status: "active",
+    });
 
     fireEvent.click(star);
     expect(star.getAttribute("aria-pressed")).toBe("false");

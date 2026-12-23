@@ -77,7 +77,8 @@ export interface ClaimPayoutsProps {
 }
 
 export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
-  const { userAddress, xlmBalance, batchClaimPayoutsOnChain, claimPayoutOnChain, refreshBalances } = useWeb3();
+  const { userAddress, connectorType, xlmBalance, batchClaimPayoutsOnChain, claimPayoutOnChain, refreshBalances } =
+    useWeb3();
   const { showNotification } = useNotification();
 
   const [prevXlmBalance, setPrevXlmBalance] = useState<number | null>(null);
@@ -163,14 +164,16 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
 
   useEffect(() => {
     async function loadClaims() {
-      const data = await fetchAffiliateMaturedClaims(userAddress || "");
+      const data = await fetchAffiliateMaturedClaims(userAddress || "", {
+        connectorType: connectorType ?? undefined,
+      });
       setCampaigns(data);
       // Select all matured campaigns by default
       const matured = data.filter((c) => c.status === "matured").map((c) => c.campaignId);
       setSelectedIds(matured);
     }
     loadClaims();
-  }, [userAddress]);
+  }, [userAddress, connectorType]);
 
   useEffect(() => {
     let active = true;
@@ -921,6 +924,16 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                         </div>
                         <div className="text-[11px] font-mono text-zinc-500 mt-0.5">
                           ID #{camp.campaignId} • Clearing: {camp.clearingPeriodDays}d window
+                          {camp.status === "pending_audit" && (
+                            <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300 font-semibold">
+                              Awaiting Auditor Approval
+                            </span>
+                          )}
+                          {(camp.status === "in_clearing" || camp.status === "clearing") && (
+                            <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300 font-semibold">
+                              In Clearing
+                            </span>
+                          )}
                         </div>
                       </TableCell>
 

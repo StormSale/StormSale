@@ -4,6 +4,49 @@ import { assumeRole, connectWithDemoAccount, mockBackend, visible } from "./help
 const nav = (page: import("@playwright/test").Page, label: string) =>
   visible(page.getByRole("button", { name: label }));
 
+async function assertDesktopSidebarStickyOnScroll(
+  page: import("@playwright/test").Page,
+  scrollTarget = 800,
+) {
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  // The collapse/expand button exists only inside the desktop Sidebar (hidden lg:flex).
+  const sidebarToggle = page.getByRole("button", { name: /Collapse sidebar|Expand sidebar/i });
+  await expect(sidebarToggle).toBeVisible();
+
+  const sidebar = sidebarToggle.locator("..");
+  await expect(sidebar).toBeVisible();
+  await expect(sidebar).toHaveCSS("position", "sticky");
+  await expect(sidebar).toHaveCSS("top", "0px");
+
+  const initialBox = await sidebar.boundingBox();
+  expect(initialBox).not.toBeNull();
+  expect(Math.abs(initialBox!.y)).toBeLessThanOrEqual(1);
+
+  const maxScroll = await page.evaluate(
+    () => document.documentElement.scrollHeight - window.innerHeight,
+  );
+  expect(
+    maxScroll,
+    `Expected desktop dashboard to be scrollable by at least ${scrollTarget}px (maxScroll=${maxScroll})`,
+  ).toBeGreaterThanOrEqual(scrollTarget);
+
+  await page.evaluate((top) => window.scrollTo({ top, behavior: "instant" }), scrollTarget);
+  await expect
+    .poll(() => page.evaluate(() => window.scrollY))
+    .toBeGreaterThanOrEqual(scrollTarget - 1);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+
+  const afterBox = await sidebar.boundingBox();
+  expect(afterBox).not.toBeNull();
+  expect(Math.abs(afterBox!.y)).toBeLessThanOrEqual(1);
+}
+
 test.describe("Journey: role selection and dashboards", () => {
   test.beforeEach(async ({ page }) => {
     await mockBackend(page);
@@ -66,5 +109,23 @@ test.describe("Journey: role selection and dashboards", () => {
 
     await nav(page, "Compliance Report").click();
     await expect(page.getByRole("heading", { name: /Compliance/i }).first()).toBeVisible();
+  });
+
+  test("advertiser desktop sidebar stays sticky at y=0 after scrolling 800px (#760)", async ({
+    page,
+  }) => {
+    await assumeRole(page, "Advertiser");
+    await expect(page.getByRole("heading", { name: "Advertiser Command Center" })).toBeVisible();
+
+    await assertDesktopSidebarStickyOnScroll(page, 800);
+  });
+
+  test("affiliate desktop sidebar stays sticky at y=0 after scrolling 800px (#760)", async ({
+    page,
+  }) => {
+    await assumeRole(page, "Affiliate");
+    await expect(page.getByRole("heading", { name: "Affiliate Dashboard" })).toBeVisible();
+
+    await assertDesktopSidebarStickyOnScroll(page, 800);
   });
 });

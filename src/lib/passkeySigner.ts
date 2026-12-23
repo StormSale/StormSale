@@ -13,6 +13,8 @@ import {
   deriveEd25519SeedFromPassphrase,
   generateRecoveryPassphrase,
   zeroizeBytes,
+  deriveKeypairFromPassphrase,
+  loadPassphraseFromVault,
   type EncryptedVaultEnvelope,
 } from "./passphraseVault";
 
@@ -492,7 +494,12 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
     },
   };
 
-  const assertion = (await navigator.credentials.get(getOptions)) as PublicKeyCredential | null;
+  let assertion: PublicKeyCredential | null;
+  try {
+    assertion = (await navigator.credentials.get(getOptions)) as PublicKeyCredential | null;
+  } catch {
+    throw new Error("Biometric Passkey authentication was cancelled.");
+  }
 
   if (!assertion) {
     throw new Error("Biometric Passkey authentication was cancelled.");
@@ -547,10 +554,30 @@ export async function signXdrWithPasskey(
       wrappingSecret = getOrCreateDeviceWrappingSecret();
       rawSeed = await decryptVaultData(record.encryptedSeed, wrappingSecret);
     } else {
+      // Records bound without an encrypted seed (e.g. passphrase recovery)
+      // sign via the address-checked passphrase vault entry.
+      const entry = await loadPassphraseFromVault(record.stellarAddress);
+      if (entry) {
+        const vaultKeypair = await deriveKeypairFromPassphrase(entry.passphrase);
+        if (vaultKeypair.publicKey() !== record.stellarAddress) {
+          throw new Error("Passphrase vault entry does not match the passkey account address.");
+        }
+        tx.sign(vaultKeypair);
+        return tx.toXDR();
+      }
+      if (!isExplicitMockAllowed()) {
+        throw new Error(
+          "This legacy passkey record has no encrypted signing seed. Recover with your 12-word passphrase to bind a signing key.",
+        );
+      }
+      // Explicit mock/demo sandbox only; never a real signature.
       rawSeed = deriveLegacyRawSeedFromPasskey(record.publicKeySpki);
     }
 
     const keypair = Keypair.fromRawEd25519Seed(Buffer.from(rawSeed));
+    if (record.encryptedSeed && keypair.publicKey() !== record.stellarAddress) {
+      throw new Error("Decrypted passkey seed does not match the account address.");
+    }
     tx.sign(keypair);
     return tx.toXDR();
   } finally {
