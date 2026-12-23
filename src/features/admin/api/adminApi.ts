@@ -3,6 +3,7 @@
  * Requires a passkey session whose account is a platform admin.
  */
 import { backendRequest } from "../../../lib/backendSession";
+import type { RampRecord, TopUp, TopUpStatus } from "../../../lib/paymentsApi";
 
 export interface AdminOverview {
   counts: {
@@ -15,6 +16,13 @@ export interface AdminOverview {
     activePasskeys: number;
     flaggedAffiliates: number;
     pausedAffiliates: number;
+    paymentsNeedingAttention?: number;
+    openRamps?: number;
+  };
+  payments?: {
+    cardEnabled: boolean;
+    treasury: string | null;
+    byStatus: Partial<Record<TopUpStatus, number>>;
   };
   chain: {
     configured: boolean;
@@ -74,7 +82,14 @@ export const CONTRACT_AUDIT_ACTIONS = [
 ] as const;
 export type ContractAuditAction = (typeof CONTRACT_AUDIT_ACTIONS)[number];
 export type AuditAction =
-  ContractAuditAction | "AFFILIATE_PAUSE" | "AFFILIATE_UNPAUSE" | "FRAUD_EVAL";
+  | ContractAuditAction
+  | "AFFILIATE_PAUSE"
+  | "AFFILIATE_UNPAUSE"
+  | "FRAUD_EVAL"
+  | "PAYMENT_RETRY"
+  | "PAYMENT_REFUNDED_AFTER_DELIVERY";
+
+export type AdminPayment = TopUp & { providerOrderId: string | null; checkoutId: string };
 
 export interface AuditEntry {
   id: string;
@@ -117,4 +132,18 @@ export const adminApi = {
     target?: string;
     reason?: string;
   }) => backendRequest<AuditEntry>("/admin/audit-log", { body: entry }),
+  payments: (
+    params: { status?: TopUpStatus; address?: string; cursor?: string; limit?: number } = {},
+  ) => backendRequest<Page<AdminPayment>>(`/admin/payments${qs(params)}`),
+  retryPayment: (id: string, reason: string) =>
+    backendRequest<TopUp>(`/admin/payments/${encodeURIComponent(id)}/retry`, { body: { reason } }),
+  ramps: (
+    params: {
+      kind?: "DEPOSIT" | "WITHDRAWAL";
+      status?: string;
+      address?: string;
+      cursor?: string;
+      limit?: number;
+    } = {},
+  ) => backendRequest<Page<RampRecord>>(`/admin/ramps${qs(params)}`),
 };

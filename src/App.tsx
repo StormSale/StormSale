@@ -41,6 +41,7 @@ export const Affiliate = lazy(() =>
 );
 export const Auditor = lazy(() => import("./pages/Auditor").then((m) => ({ default: m.Auditor })));
 export const Admin = lazy(() => import("./pages/Admin").then((m) => ({ default: m.Admin })));
+export const Funds = lazy(() => import("./features/funds").then((m) => ({ default: m.FundsPage })));
 export const BrandedCampaignView = lazy(() =>
   import("./components/shared/BrandedCampaignView").then((m) => ({
     default: m.BrandedCampaignView,
@@ -178,6 +179,7 @@ const VALID_PAGES = [
   "admin",
   "checkout",
   "split",
+  "funds",
 ] as const;
 
 type Page = (typeof VALID_PAGES)[number];
@@ -223,6 +225,10 @@ function Router() {
     const params = new URLSearchParams(window.location.search);
     if (params.get("view") === "split") {
       setCurrentPage("split");
+    }
+    // Polar returns card payers to /?view=funds&checkout_id=…
+    if (window.location.pathname.startsWith("/funds") || params.get("view") === "funds") {
+      setCurrentPage("funds");
     }
   }, [setCurrentPage]);
   const [activeBrandSubdomain, setActiveBrandSubdomain] = useState<string | null>(() => {
@@ -417,6 +423,7 @@ function Router() {
             <main>
               {currentPage === "dashboard" && <Dashboard onNavigate={handleNavigate} />}
               {currentPage === "split" && <SplitPay />}
+              {currentPage === "funds" && <Funds onBack={() => handleNavigate("dashboard")} />}
               {currentPage === "advertiser" && (
                 <ProtectedRoute requiredRole="ADVERTISER" onNavigate={handleNavigate}>
                   <Suspense fallback={<div className="p-8 text-center">Loading Advertiser...</div>}>

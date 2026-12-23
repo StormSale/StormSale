@@ -17,6 +17,8 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   AFFILIATE_PAUSE: "Affiliate paused",
   AFFILIATE_UNPAUSE: "Affiliate unpaused",
   FRAUD_EVAL: "Fraud check",
+  PAYMENT_RETRY: "Payment delivery retried",
+  PAYMENT_REFUNDED_AFTER_DELIVERY: "Card refund after delivery",
 };
 
 export function AuditLogSection({ access }: AdminSectionProps) {

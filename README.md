@@ -60,6 +60,21 @@ StormSale has no external-wallet step. Every account is a Stellar keypair create
 
 Browser wallets (Freighter, Albedo, xBull), Ledger and WalletConnect are not supported. The backend signs users in with the same passkey (WebAuthn), bound to the account by a SEP-53 ownership proof.
 
+## 💳 Funds: Card Top-Ups, Bank Ramps and Swaps
+
+The **Funds** page (user menu → _Funds_, or `/?view=funds`) moves money in and out of the on-device account:
+
+| Tab          | How it works                                                                                                                                                                                                                                           |
+| :----------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Add**      | **Card:** a Polar checkout; after Polar's `order.paid` webhook the backend treasury sends USDC or XLM to the account (memo = order id, never sent twice). **Bank:** SEP-24 deposit with a Stellar anchor (SEP-10 sign-in, optional SEP-38 firm quote). |
+| **Cash out** | SEP-24 withdrawal: the anchor's own page collects bank details, then the account pays the anchor with the memo it asks for.                                                                                                                            |
+| **Swap**     | Live path payment on the Stellar DEX (strict-send to yourself) with a slippage limit, re-quoted every 30 s.                                                                                                                                            |
+| **History**  | Card top-ups and ramps recorded by the backend. Anchors report status changes to a per-ramp callback URL.                                                                                                                                              |
+
+- Anchors are an allowlist: `VITE_ANCHOR_DOMAINS` (testnet default `testanchor.stellar.org`). Every anchor host must also be added to `connect-src` in `src/config/csp.ts`, `vercel.json` and `nginx.conf`.
+- Card top-ups need the backend's `POLAR_*` and `TREASURY_SECRET` settings (see the backend README). Admins see payments, retries and ramps under **Admin → Payments**.
+- Demo and watch-mode sessions can't sign, so they only see the explanations.
+
 ### Prerequisites
 
 - **Node.js:** v18.0.0 or higher (v20+ recommended)

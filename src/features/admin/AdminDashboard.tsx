@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowLeft,
   BadgeCheck,
+  CreditCard,
   Fingerprint,
   Flag,
   History,
@@ -24,6 +25,7 @@ import { ModerationSection } from "./sections/ModerationSection";
 import { OperationsSection } from "./sections/OperationsSection";
 import { OverviewSection } from "./sections/OverviewSection";
 import { OwnershipSection } from "./sections/OwnershipSection";
+import { PaymentsSection } from "./sections/PaymentsSection";
 import { ProtocolSection } from "./sections/ProtocolSection";
 import { RolesSection } from "./sections/RolesSection";
 import { SalesSection } from "./sections/SalesSection";
@@ -38,6 +40,7 @@ type SectionId =
   | "users"
   | "moderation"
   | "operations"
+  | "payments"
   | "audit"
   | "ownership";
 
@@ -68,6 +71,7 @@ const NAV: Array<{
       { id: "users", label: "Users", icon: Users, component: UsersSection },
       { id: "moderation", label: "Fraud flags", icon: Flag, component: ModerationSection },
       { id: "operations", label: "Webhooks", icon: Webhook, component: OperationsSection },
+      { id: "payments", label: "Payments", icon: CreditCard, component: PaymentsSection },
     ],
   },
   {

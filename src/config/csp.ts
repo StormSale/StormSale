@@ -45,6 +45,12 @@ export const DOMAIN_ALLOWLIST_DOCUMENTATION = [
     reason: "Official Stellar Development Foundation testnet Friendbot faucet.",
   },
   {
+    domain: "https://testanchor.stellar.org",
+    directive: "connect-src",
+    reason:
+      "SDF test anchor (testnet SEP-1/10/24/38) for bank deposits and cash-outs. Production anchors listed in VITE_ANCHOR_DOMAINS must be added here too.",
+  },
+  {
     domain: "https://stellar.expert",
     directive: "connect-src, img-src",
     reason: "Stellar Expert blockchain explorer API and links for public transaction verification.",
@@ -123,6 +129,7 @@ export const TRUSTED_NETWORK_ORIGINS = [
   "https://horizon-testnet.stellar.org",
   "https://horizon.stellar.org",
   "https://friendbot.stellar.org",
+  "https://testanchor.stellar.org",
   "https://stellar.expert",
   "https://mainnet.stellar.blockdaemon.com",
   "https://testnet.stellar.blockdaemon.com",

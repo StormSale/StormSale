@@ -9,6 +9,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   UserRound,
+  Wallet,
 } from "lucide-react";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { PassphraseBackupModal } from "../auth/PassphraseBackupModal";
@@ -227,7 +228,12 @@ function WalletUserMenu({
             <p className="mt-0.5 truncate font-mono text-xs text-zinc-500 dark:text-zinc-400">
               {shortAddress}
             </p>
-            <p data-testid="user-xlm-balance" className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{xlmBalance} XLM</p>
+            <p
+              data-testid="user-xlm-balance"
+              className="mt-1 text-xs text-zinc-500 dark:text-zinc-400"
+            >
+              {xlmBalance} XLM
+            </p>
           </div>
 
           {isEditingName ? (
@@ -330,6 +336,17 @@ function WalletUserMenu({
                 {role.label} dashboard
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                setIsOpen(false);
+                onNavigate?.("funds");
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-zinc-700 hover:bg-slate-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            >
+              <Wallet className="h-4 w-4" aria-hidden="true" />
+              Funds: add, cash out, swap
+            </button>
             <button
               type="button"
               onClick={() => {
