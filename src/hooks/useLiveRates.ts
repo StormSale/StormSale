@@ -27,18 +27,18 @@ export function useLiveRates(): PriceFeedRates & { refresh: () => Promise<void> 
   useEffect(() => {
     load();
     const interval = setInterval(() => {
-      const age = Date.now() - rates.lastUpdated;
-      if (age > 60_000 && rates.lastUpdated > 0) {
-        setRates((prev) => ({ ...prev, isStale: true }));
-      }
+      setRates((prev) =>
+        prev.lastUpdated > 0 && Date.now() - prev.lastUpdated > 60_000
+          ? { ...prev, isStale: true }
+          : prev,
+      );
       load();
     }, 60_000);
     return () => clearInterval(interval);
-  }, [rates.lastUpdated]);
+  }, []);
 
   return {
     ...rates,
-    isStale: rates.isStale || (rates.lastUpdated > 0 && Date.now() - rates.lastUpdated > 60_000),
     refresh: load,
   };
 }
