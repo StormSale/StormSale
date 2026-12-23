@@ -20,7 +20,7 @@ const PYTH_EURC_USD_ID = "b673bb2f69febe8b7b75f826359f518e100f2452077e682255bc27
 export async function fetchPythPrices(): Promise<{ xlmUsd: number; eurcUsd: number } | null> {
   try {
     const url = `https://hermes.pyth.network/v2/updates/price/latest?ids[]=${PYTH_XLM_USD_ID}&ids[]=${PYTH_EURC_USD_ID}`;
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) return null;
     const data = await res.json();
     const parsed = data?.parsed;
@@ -31,13 +31,11 @@ export async function fetchPythPrices(): Promise<{ xlmUsd: number; eurcUsd: numb
 
     for (const item of parsed) {
       if (item.id === PYTH_XLM_USD_ID && item.price) {
-        const rawPrice = Number(item.price.price);
-        const expo = Number(item.price.expo);
-        xlmUsd = rawPrice * Math.pow(10, expo);
+        const rate = Number(item.price.price) * Math.pow(10, Number(item.price.expo));
+        if (Number.isFinite(rate) && rate > 0) xlmUsd = rate;
       } else if (item.id === PYTH_EURC_USD_ID && item.price) {
-        const rawPrice = Number(item.price.price);
-        const expo = Number(item.price.expo);
-        eurcUsd = rawPrice * Math.pow(10, expo);
+        const rate = Number(item.price.price) * Math.pow(10, Number(item.price.expo));
+        if (Number.isFinite(rate) && rate > 0) eurcUsd = rate;
       }
     }
 
@@ -53,12 +51,12 @@ export async function fetchPythPrices(): Promise<{ xlmUsd: number; eurcUsd: numb
 export async function fetchCoinGeckoPrices(): Promise<{ xlmUsd: number; eurcUsd: number } | null> {
   try {
     const url = "https://api.coingecko.com/api/v3/simple/price?ids=stellar,euro-coin&vs_currencies=usd";
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) return null;
     const data = await res.json();
     const xlmUsd = data?.stellar?.usd;
     const eurcUsd = data?.["euro-coin"]?.usd;
-    if (typeof xlmUsd === "number" && typeof eurcUsd === "number") {
+    if (typeof xlmUsd === "number" && Number.isFinite(xlmUsd) && xlmUsd > 0 && typeof eurcUsd === "number" && Number.isFinite(eurcUsd) && eurcUsd > 0) {
       return { xlmUsd, eurcUsd };
     }
     return null;
