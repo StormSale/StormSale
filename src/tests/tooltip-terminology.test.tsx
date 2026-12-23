@@ -78,7 +78,7 @@ describe("Global Terminology Dictionary Suite (#8)", () => {
     const securityTerms = getTerminologyByCategory("security");
     expect(securityTerms.some((t) => t.id === "passkey")).toBe(true);
     expect(securityTerms.some((t) => t.id === "soc2")).toBe(true);
-    expect(securityTerms.some((t) => t.id === "ledger_bridge")).toBe(true);
+    expect(securityTerms.some((t) => t.id === "ledger_bridge")).toBe(false);
 
     const affiliateTerms = getTerminologyByCategory("affiliate");
     expect(affiliateTerms.some((t) => t.id === "commission_rate")).toBe(true);

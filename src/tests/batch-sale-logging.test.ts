@@ -422,7 +422,7 @@ describe("Soroban Footprint Optimization & Multi-Operation Batches (#133)", () =
         throw new Error("RPC Server Offline");
       });
 
-      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "freighter");
+      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "passkey");
       expect(receipt.success).toBe(false);
       expect(receipt.failedCount).toBe(3);
       expect(receipt.confirmedCount).toBe(0);
@@ -456,7 +456,7 @@ describe("Soroban Footprint Optimization & Multi-Operation Batches (#133)", () =
       vi.spyOn(stellarLib, "getSorobanRpcServer").mockReturnValue(mockServer as any);
       vi.spyOn(stellarLib, "signWalletTransaction").mockImplementation(async (xdrStr) => xdrStr);
 
-      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "freighter");
+      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "passkey");
       expect(receipt.success).toBe(true);
       expect(receipt.confirmedCount).toBe(1);
       expect(receipt.transactionHashes).toContain(mockTxHash);
@@ -501,7 +501,7 @@ describe("Soroban Footprint Optimization & Multi-Operation Batches (#133)", () =
       vi.spyOn(stellarLib, "getSorobanRpcServer").mockReturnValue(mockServer as any);
       vi.spyOn(stellarLib, "signWalletTransaction").mockImplementation(async (xdrStr) => xdrStr);
 
-      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "freighter");
+      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "passkey");
       expect(receipt.success).toBe(true);
       expect(receipt.confirmedCount).toBe(1);
       expect(receipt.failedCount).toBe(1);

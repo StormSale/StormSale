@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const web3 = { userAddress: "GABC" as string | null, connectorType: "freighter" as string | null };
+const web3 = { userAddress: "GABC" as string | null, connectorType: "passkey" as string | null };
 vi.mock("../context/Web3Context", () => ({ useWeb3: () => web3 }));
 vi.mock("../lib/telegramClient", () => ({
   fetchTelegramStatus: vi.fn(),
@@ -22,7 +22,7 @@ const on = { connected: true, muted: false, connectedAt: "2026-10-24T00:00:00Z" 
 
 beforeEach(() => {
   web3.userAddress = "GABC";
-  web3.connectorType = "freighter";
+  web3.connectorType = "passkey";
 });
 afterEach(() => {
   cleanup();
@@ -80,15 +80,15 @@ describe("TelegramAlertsCard", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("rejected");
   });
 
-  it("asks for a wallet, or for Freighter when the wallet can't sign", () => {
+  it("asks for a wallet, or for a signing account when the connection is read-only", () => {
     web3.userAddress = null;
     const { rerender } = render(<TelegramAlertsCard />);
     expect(screen.getByText(/Connect your wallet/)).toBeTruthy();
     web3.userAddress = "GABC";
-    web3.connectorType = "ledger";
+    web3.connectorType = "readonly";
     vi.mocked(fetchTelegramStatus).mockResolvedValue(off);
     rerender(<TelegramAlertsCard />);
-    expect(screen.getByText(/Freighter signature/)).toBeTruthy();
+    expect(screen.getByText(/signature from your account key/)).toBeTruthy();
   });
   it("polls until the bot confirms the connection, then stops", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

@@ -77,7 +77,7 @@ describe("Content Security Policy (CSP) & Subresource Integrity (SRI) Suite - Is
       expect(STRICT_CSP_DIRECTIVES["default-src"]).toEqual(["'self'"]);
       expect(STRICT_CSP_DIRECTIVES["script-src"]).toEqual(["'self'", "https://telegram.org"]);
       expect(STRICT_CSP_DIRECTIVES["connect-src"]).toContain("https://soroban-testnet.stellar.org");
-      expect(STRICT_CSP_DIRECTIVES["connect-src"]).toContain("https://albedo.link");
+      expect(STRICT_CSP_DIRECTIVES["connect-src"]).not.toContain("https://albedo.link");
       expect(STRICT_CSP_DIRECTIVES["connect-src"]).toContain("https://stellar.expert");
       expect(STRICT_CSP_DIRECTIVES["connect-src"]).toContain("https://api.coingecko.com");
       expect(STRICT_CSP_DIRECTIVES["connect-src"]).toContain("https://hermes.pyth.network");
@@ -327,9 +327,9 @@ describe("Content Security Policy (CSP) & Subresource Integrity (SRI) Suite - Is
       const auditedDomains = DOMAIN_ALLOWLIST_DOCUMENTATION.map((d) => d.domain);
       expect(auditedDomains).toContain("https://telegram.org");
       expect(auditedDomains).toContain("https://soroban-testnet.stellar.org");
-      expect(auditedDomains).toContain("https://albedo.link");
+      expect(auditedDomains).not.toContain("https://albedo.link");
       expect(auditedDomains).toContain("https://stellar.expert");
-      expect(auditedDomains).toContain("https://xbull.app");
+      expect(auditedDomains).not.toContain("https://xbull.app");
       expect(auditedDomains).toContain("https://images.unsplash.com");
       expect(auditedDomains).toContain("https://i.pravatar.cc");
 

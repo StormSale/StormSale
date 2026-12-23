@@ -14,8 +14,8 @@
  * as `Authorization: Bearer <token>`. Everything here is best-effort: when the
  * backend is unconfigured or offline the app keeps working without it.
  */
-import { Buffer } from "buffer";
 import { Keypair } from "@stellar/stellar-sdk";
+import { sep53SignWithKeypair } from "./accountMessageSigner";
 import { API_BASE_URL } from "./api";
 import type {
   PasskeyAssertionJSON,
@@ -142,13 +142,6 @@ export async function backendRequest<T>(
   return json as T;
 }
 
-async function sep53Sign(keypair: Keypair, message: string): Promise<string> {
-  const bytes = new TextEncoder().encode(`Stellar Signed Message:\n${message}`);
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  const signature = keypair.sign(Buffer.from(digest));
-  return Buffer.from(signature).toString("base64");
-}
-
 /** Step 1 of sign-in: ask the backend for a challenge. */
 export async function startBackendPasskeyLogin(address?: string) {
   return backendRequest<{
@@ -185,7 +178,7 @@ export async function finishBackendPasskeyLink(input: {
     body: {
       address: input.keypair.publicKey(),
       response: input.registration,
-      ownershipSignature: await sep53Sign(input.keypair, input.ownershipMessage),
+      ownershipSignature: await sep53SignWithKeypair(input.keypair, input.ownershipMessage),
       label: input.label,
     },
     auth: false,

@@ -14,9 +14,6 @@ const mockState = vi.hoisted(() => ({
 vi.mock("../context/Web3Context", () => ({
   Web3Provider: ({ children }: { children: React.ReactNode }) => children,
 }));
-vi.mock("../context/WalletConnectContext", () => ({
-  WalletConnectProvider: ({ children }: { children: React.ReactNode }) => children,
-}));
 vi.mock("../context/NotificationContext", () => ({
   NotificationProvider: ({ children }: { children: React.ReactNode }) => children,
   NotificationWrapper: ({ children }: { children: React.ReactNode }) => children,
@@ -29,7 +26,6 @@ vi.mock("../lib/telegram", () => ({
   syncTelegramTheme: () => mockState.cleanupTheme,
   isTelegramMiniApp: () => mockState.telegram,
 }));
-vi.mock("../components/shared/ConnectWalletModal", () => ({ ConnectWalletModal: () => null }));
 vi.mock("../components/shared/MultiSigApprovalModal", () => ({
   MultiSigApprovalModal: () => null,
 }));

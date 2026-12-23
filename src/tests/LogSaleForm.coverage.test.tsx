@@ -137,7 +137,7 @@ beforeEach(() => {
   web3.current = {
     logSaleOnChain: vi.fn().mockResolvedValue({ success: true, txHash: "" }),
     userAddress: ADVERTISER,
-    connectorType: "freighter",
+    connectorType: "passkey",
   };
 });
 

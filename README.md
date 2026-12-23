@@ -39,75 +39,32 @@ graph TD
 - **Frontend Framework:** React 19, TypeScript, Vite, Tailwind CSS, Framer Motion, Radix UI Primitives.
 - **Web3 Engine:**
   - **Stellar SDK:** `@stellar/stellar-sdk` (v13+) for Soroban RPC simulation, fee estimation, and transaction submission.
-  - **Freighter API:** `@stellar/freighter-api` for desktop browser extension signing.
-  - **Albedo Protocol:** Native web popup bridge for zero-install mobile wallet signing (iOS Safari & Android Chrome).
-  - **xBull SDK:** Hardware-wallet compatible Stellar wallet support.
+  - **Passkeys (WebAuthn):** device biometrics unlock the account's Stellar key; no browser extension or app to install.
+  - **12-word passphrase:** deterministic recovery of the same account on any device.
 - **Smart Contracts:** Soroban Rust (`#![no_std]`), persistent storage escrows with TTL auto-bump strategy.
 - **Backend & Database:** Node.js / Express, Prisma ORM, Serverless PostgreSQL (Neon).
 - **Security & Standards:** NIST SP 800-53 (AC-3), AES-256-GCM client-side encryption, ECDH key encapsulation.
 
 ---
 
-## 🌐 Universal Multi-Wallet Architecture
+## 🔐 Sign-In Model
 
-StormSale features a native, zero-friction multi-wallet authentication layer supporting both desktop and mobile web environments:
+StormSale has no external-wallet step. Every account is a Stellar keypair created and held on the user's device:
 
-| Wallet           | Type              | Target Environment                             | Key Feature                                                            |
-| :--------------- | :---------------- | :--------------------------------------------- | :--------------------------------------------------------------------- |
-| **Albedo**       | Web Popup Bridge  | Mobile (iOS Safari & Android Chrome) + Desktop | **Zero installation required.** Direct on-chain signing via web popup. |
-| **Freighter**    | Browser Extension | Desktop (Chrome, Brave, Firefox)               | Official Stellar Development Foundation wallet.                        |
-| **xBull**        | Extension & Web   | Desktop & Mobile                               | Multi-account management and hardware key support.                     |
-| **Demo Account** | 1-Tap Sandbox     | Any Browser                                    | Pre-funded with **10,000 testnet XLM** for instant evaluation.         |
-| **Watch Mode**   | Read-Only Key     | Any Browser                                    | Enter any Stellar public key (`G...`) to view metrics and campaigns.   |
+| Method           | How it works                                                          | Use it for                                  |
+| :--------------- | :-------------------------------------------------------------------- | :------------------------------------------ |
+| **Passkey**      | Face ID / Touch ID / Windows Hello unlocks the on-device account key. | Everyday sign-in and signing.               |
+| **Passphrase**   | 12-word recovery phrase that derives the same account key.            | Recovering the account on a new device.     |
+| **Demo Account** | 1-tap sandbox pre-funded with **10,000 testnet XLM**.                 | Instant evaluation, no sign-up.             |
+| **Watch Mode**   | Enter any Stellar public key (`G...`) read-only.                      | Viewing metrics and campaigns without keys. |
 
----
-
-## 📱 Mobile & Tablet Responsive Design
-
-The interface is engineered with a mobile-first philosophy:
-
-- **Touch Navigation Drawer:** Replaces desktop sidebars on viewports `< 1024px` with a sticky mobile header and animated slide-down tab switcher.
-- **Adaptive HUD:** Displays live Stellar network status, compact address pills (`G...4xyz`), active wallet connector type, and real-time XLM balances.
-- **Fluid Typography & Visuals:** Responsively scaled hero headers and an animated 3D network globe that scales smoothly from smartphones to widescreen monitors.
-
----
-
-## 🎯 Role-Based Command Centers (RBAC)
-
-StormSale organizes platform features into dedicated personas:
-
-### 1. 📢 Advertiser Pro
-
-- **Deploy Smart Campaigns:** Deploy on-chain Soroban escrow contracts with configurable budgets, commission percentages, and clearing periods.
-- **Log Encrypted Conversions:** Seal customer sale metadata using AES-256-GCM client-side encryption before writing transaction hashes to the ledger.
-- **Grant Audit Access:** Encapsulate decryption keys for compliance officers and regulatory auditors.
-- **Campaign Analytics:** Track conversion rates, gross volume, and escrow solvency in real time.
-
-### 2. 🤝 Affiliate Pro
-
-- **Campaign Marketplace:** Explore active campaigns with verified on-chain budget reserves.
-- **Referral Generation:** One-click generation of verifiable cryptographic tracking links.
-- **Real-Time Payouts:** Claim matured commissions directly into your connected Stellar wallet.
-- **Missing Sale Reporting UI:** Prepare a missing-sale report with evidence; persistence and advertiser review statuses require a reporting backend.
-- **Performance Intelligence:** Live ledger analytics on clicks, conversions, and earnings.
-
-### 3. 🔍 Auditor Enterprise
-
-- **Access Verification Console:** Two-column cryptographic verification suite with quick-fill presets from pending audit queues.
-- **In-Page Payload Decryption:** Decrypt and inspect authorized sale records using verified auditor keys.
-- **Immutable Audit Trail:** Review chronological verification history and download tamper-proof audit certificates.
-- **Compliance Reporting:** Live scorecard covering NIST SP 800-53, ISO/IEC 27001, SOC 2 Type II, and FIPS 140-2.
-- **Automated SOC 2 Evidence Packager:** One-click compilation of signed evidence bundles (contract state, CI logs, test run receipts, and SHA-256 Merkle root receipts) with Ed25519 auditor signatures and in-browser verification. See [docs/SOC2_EVIDENCE_PACKAGER.md](docs/SOC2_EVIDENCE_PACKAGER.md).
-
----
-
-## 🚀 Quick Start Guide
+Browser wallets (Freighter, Albedo, xBull), Ledger and WalletConnect are not supported. The backend signs users in with the same passkey (WebAuthn), bound to the account by a SEP-53 ownership proof.
 
 ### Prerequisites
 
 - **Node.js:** v18.0.0 or higher (v20+ recommended)
 - **npm:** v10.0.0 or higher
-- **Stellar Wallet:** [Freighter](https://www.freighter.app/) (Desktop) or [Albedo](https://albedo.link/) (Mobile / Web)
+- **Browser with passkey support** (any current Chrome, Safari, Edge or Firefox). No wallet extension is needed.
 
 ### 1. Clone & Install
 
@@ -227,7 +184,7 @@ StormSale/
 │   │   └── ui/              # Radix UI & Tailwind component primitives
 │   ├── config/              # Stellar network and Soroban RPC configurations
 │   ├── context/             # Web3Context (Soroban invocations & wallet state)
-│   ├── lib/                 # Stellar SDK engine, Albedo bridge, crypto utilities
+│   ├── lib/                 # Stellar SDK engine, passkey/passphrase signers, crypto utilities
 │   ├── pages/               # Landing, Dashboard, Advertiser, Affiliate, Auditor
 │   └── utils/               # API clients, network health checks, helper functions
 ├── CONTRIBUTING.md          # Contribution guidelines

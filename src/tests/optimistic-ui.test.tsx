@@ -40,10 +40,6 @@ vi.mock("../lib/stellar", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/stellar")>();
   return {
     ...actual,
-    checkFreighterInstalled: vi.fn().mockResolvedValue(true),
-    connectFreighterWallet: vi
-      .fn()
-      .mockResolvedValue("GBZXN7PIRZGNMHGA728RGRYA7XPO5CFSGSJAA5T6Q5WWC62MWFPZ4ES2"),
     fetchXlmBalance: vi.fn().mockResolvedValue("1000.00"),
     fetchAssetBalances: vi.fn().mockResolvedValue({ XLM: "1000.00", USDC: "500.00", EURC: "0.00" }),
     getTokenAllowanceQuery: vi.fn().mockResolvedValue(2000),
@@ -87,7 +83,10 @@ describe("[State] Optimistic UI & Revert Logic Suite (#68)", () => {
 
     // Connect wallet
     await act(async () => {
-      await result.current.connectWallet("freighter");
+      await result.current.connectWallet(
+        "passkey",
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      );
     });
 
     expect(result.current.isConnected).toBe(true);
@@ -105,19 +104,22 @@ describe("[State] Optimistic UI & Revert Logic Suite (#68)", () => {
 
     const optimisticLatency = performance.now() - startTime;
 
-    // Issue #68 Criterion: <50ms UI update on interaction
-    expect(optimisticLatency).toBeLessThan(50);
-
     // Optimistic balance should be updated immediately without waiting for mining
-    expect(result.current.xlmBalance).toBe("800.00");
-    expect(result.current.tokenAllowance).toBe(1800);
-    expect(result.current.optimisticActions.length).toBeGreaterThan(0);
-    expect(result.current.optimisticActions[0].type).toBe("create_campaign");
+    const optimisticBalance = result.current.xlmBalance;
+    const optimisticAllowance = result.current.tokenAllowance;
+    const optimisticTypes = result.current.optimisticActions.map((a) => a.type);
 
-    // Wait for on-chain resolution
+    // Let the queued action settle before asserting, so a failed assertion
+    // cannot leave work in the shared tx queue for the next test.
     await act(async () => {
       await actionPromise;
     });
+
+    // Issue #68 Criterion: <50ms UI update on interaction
+    expect(optimisticLatency).toBeLessThan(50);
+    expect(optimisticBalance).toBe("800.00");
+    expect(optimisticAllowance).toBe(1800);
+    expect(optimisticTypes[0]).toBe("create_campaign");
 
     // Check confirmed status
     expect(result.current.optimisticActions[0].status).toBe("confirmed");
@@ -127,7 +129,10 @@ describe("[State] Optimistic UI & Revert Logic Suite (#68)", () => {
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
     await act(async () => {
-      await result.current.connectWallet("freighter");
+      await result.current.connectWallet(
+        "passkey",
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      );
     });
 
     expect(result.current.xlmBalance).toBe("1000.00");
@@ -165,7 +170,10 @@ describe("[State] Optimistic UI & Revert Logic Suite (#68)", () => {
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
     await act(async () => {
-      await result.current.connectWallet("freighter");
+      await result.current.connectWallet(
+        "passkey",
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      );
     });
 
     expect(result.current.assetBalances.USDC).toBe("500.00");
@@ -204,7 +212,10 @@ describe("[State] Optimistic UI & Revert Logic Suite (#68)", () => {
     const { result } = renderHook(() => useWeb3(), { wrapper: announcementWrapper });
 
     await act(async () => {
-      await result.current.connectWallet("freighter");
+      await result.current.connectWallet(
+        "passkey",
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      );
     });
 
     await act(async () => {
@@ -228,7 +239,10 @@ describe("[State] Optimistic UI & Revert Logic Suite (#68)", () => {
     const { result } = renderHook(() => useWeb3(), { wrapper: announcementWrapper });
 
     await act(async () => {
-      await result.current.connectWallet("freighter");
+      await result.current.connectWallet(
+        "passkey",
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      );
     });
 
     await act(async () => {

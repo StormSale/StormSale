@@ -22,7 +22,6 @@ import { motion, AnimatePresence } from "framer-motion";
 import logo from "../../assets/logo2.png";
 import { UserMenu } from "./UserMenu";
 import { useOrganization } from "../../context/OrganizationContext";
-import { verifyFreighterNetwork } from "../../lib/networkVerification";
 import {
   checkContractIntegrity,
   subscribeToContractIntegrity,
@@ -38,21 +37,19 @@ interface HeaderProps {
 }
 
 /**
- * Resolves the connected wallet network verification details for Freighter or mock connectors.
+ * Resolves network verification details. The device key always signs for the
+ * app's configured network, so only the mock connector reports its own.
  */
 export const resolveWalletNetwork = async (
   connectorType: string | null,
   network: string,
 ): Promise<{ network: string; isStellarNetwork: boolean } | null> => {
-  if (connectorType === "freighter") return verifyFreighterNetwork();
-  if (connectorType === "mock") {
-    const upper = network.toUpperCase();
-    return {
-      network,
-      isStellarNetwork: upper === "TESTNET" || upper === "PUBLIC",
-    };
-  }
-  return null;
+  if (!connectorType) return null;
+  const upper = network.toUpperCase();
+  return {
+    network,
+    isStellarNetwork: upper === "TESTNET" || upper === "PUBLIC",
+  };
 };
 
 /**
@@ -73,7 +70,6 @@ export const Header = ({ onNavigate }: HeaderProps) => {
     connectorType,
     txQueueStatus,
     isTxQueueBusy,
-    walletLabel,
   } = useWeb3();
   const { organization, currentRole } = useOrganization();
   const { isTelegram, user, platform } = useTelegram();
@@ -152,12 +148,7 @@ export const Header = ({ onNavigate }: HeaderProps) => {
   };
 
   const formatAddress = (address: string) => `${address.slice(0, 4)}...${address.slice(-4)}`;
-  const walletText =
-    walletLabel && walletLabel.includes(".")
-      ? walletLabel
-      : userAddress
-        ? formatAddress(userAddress)
-        : walletLabel;
+  const walletText = userAddress ? formatAddress(userAddress) : "";
 
   const navLinks = [
     { label: "Home", href: "/" },

@@ -444,7 +444,7 @@ export function getStandardNistControls(
       nistDescription:
         "The organization establishes and documents usage restrictions, configuration/connection requirements, and implementation guidance for each type of remote access allowed.",
       platformImplementation:
-        "Non-custodial remote wallet connectivity (Freighter, Albedo, xBull) using standard SEP-0007 / SEP-0010 protocols. User private keys never leave local hardware/browser enclaves.",
+        "Non-custodial device keys: each account key is derived from the user's recovery passphrase and unlocked with a WebAuthn passkey. Private keys never leave the user's device.",
       status: ac17Status,
       verificationMethod: "Cryptographic Wallet Bridge Protocol Inspection",
       lastEvaluated: evaluatedDate,

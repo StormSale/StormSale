@@ -60,20 +60,10 @@ interface UseSorobanOperationsParams {
 const isSandboxConnector = (connector: WalletType | null): connector is "demo" | "mock" =>
   connector === "demo" || connector === "mock";
 
-// Passkey/passphrase sign cryptographically. Legacy wallets also route to the
-// cryptographic contract path, where the signing dispatcher throws honestly
-// for connectors this build cannot sign with — never a fabricated success.
+// Passkey/passphrase are the only real signers (the device key).
 const isCryptographicSigner = (
   connector: WalletType | null,
-): connector is
-  "passkey" | "passphrase" | "freighter" | "albedo" | "xbull" | "ledger" | "walletconnect" =>
-  connector === "passkey" ||
-  connector === "passphrase" ||
-  connector === "freighter" ||
-  connector === "albedo" ||
-  connector === "xbull" ||
-  connector === "ledger" ||
-  connector === "walletconnect";
+): connector is "passkey" | "passphrase" => connector === "passkey" || connector === "passphrase";
 
 export function useSorobanOperations({
   userAddress,
@@ -180,7 +170,7 @@ export function useSorobanOperations({
         // Read-only/mock connectors must not produce a synthetic campaign
         // ID/hash that downstream code would treat as confirmed.
         throw new Error(
-          `create_campaign requires a connected Stellar wallet (Freighter, Albedo, xBull, Ledger, or Passkey); current connector: ${connectorType ?? "none"}. No escrow was deposited.`,
+          `create_campaign requires a signed-in account (Passkey or Passphrase); current connector: ${connectorType ?? "none"}. No escrow was deposited.`,
         );
       },
       `${budgetAmount} ${assetCode}`,
@@ -215,7 +205,7 @@ export function useSorobanOperations({
           // #713: never fabricate a sale confirmation. log_sale requires a
           // real Stellar wallet that can sign the Soroban invocation.
           throw new Error(
-            `log_sale requires a connected Stellar wallet (Freighter, Albedo, xBull, Ledger, or Passkey); current connector: ${connectorType ?? "none"}.`,
+            `log_sale requires a signed-in account (Passkey or Passphrase); current connector: ${connectorType ?? "none"}.`,
           );
         }
 

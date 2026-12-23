@@ -85,7 +85,7 @@ export const AffiliateProfileCard: React.FC<AffiliateProfileCardProps> = ({
     if (!isCurrentUser) return;
     setClaimingTier(tier);
     try {
-      const record = await claimMilestoneBadge(userAddress, tier, connectorType || "freighter");
+      const record = await claimMilestoneBadge(userAddress, tier, connectorType || "passkey");
       showNotification({
         type: "success",
         title: "Achievement Unlocked! 🏆",

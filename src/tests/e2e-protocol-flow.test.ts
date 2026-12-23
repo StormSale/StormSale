@@ -94,16 +94,18 @@ describe("StormSale End-to-End Protocol Flow Integration Suite", () => {
     });
 
     it("creates the campaign on-chain and reserves its escrow ID", async () => {
-      const invoke = vi
-        .spyOn(stellarOperations, "invokeSorobanMethod")
-        .mockResolvedValue({ success: true, txHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", resultValue: 4242 });
+      const invoke = vi.spyOn(stellarOperations, "invokeSorobanMethod").mockResolvedValue({
+        success: true,
+        txHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        resultValue: 4242,
+      });
       try {
         const result = await createCampaignContractCall(
           advertiserWallet,
           commissionRatePercent,
           clearingPeriodSeconds,
           initialBudgetXlm,
-          "freighter",
+          "passkey",
         );
         expect(result.success).toBe(true);
         expect(result.campaignId).toBe(4242);

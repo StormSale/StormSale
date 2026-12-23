@@ -36,7 +36,7 @@ reviews:
 
         3. WEB3 & STELLAR PROTOCOL INTEGRITY:
            - Validate all Stellar public keys (`G...`) and contract IDs (`C...`).
-           - Verify Freighter and wallet connections handle edge cases: missing browser extension, account switching, network change, and user transaction rejection.
+           - Verify passkey / passphrase sign-in handles edge cases: cancelled biometric prompt, missing vault entry, account switching, and user transaction rejection. External wallets (Freighter, Albedo, xBull, Ledger, WalletConnect) must not be reintroduced.
            - Ensure Soroban contract calls include proper error handling for simulation failures and timeouts.
 
         4. TEST COVERAGE & TYPING:

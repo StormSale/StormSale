@@ -54,7 +54,7 @@ export const MilestoneBadges: React.FC = () => {
 
     setClaimingTier(tier);
     try {
-      const record = await claimMilestoneBadge(userAddress, tier, connectorType || "freighter");
+      const record = await claimMilestoneBadge(userAddress, tier, connectorType || "passkey");
       showNotification({
         type: "success",
         title: "Soulbound NFT Minted! 🏆",

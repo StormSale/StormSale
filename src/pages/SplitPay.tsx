@@ -24,12 +24,7 @@ export {
   saveTeamRosters,
   validateRosterRecipients,
 } from "../lib/splitPay";
-export type {
-  SplitPreset,
-  SplitRecipient,
-  TeamRoster,
-  TeamRosterRecipient,
-} from "../lib/splitPay";
+export type { SplitPreset, SplitRecipient, TeamRoster, TeamRosterRecipient } from "../lib/splitPay";
 
 /** Editable form row (percent-based); converted to bps on submit. */
 interface SplitPayRow {
@@ -56,7 +51,7 @@ export function equalShares(count: number): string[] {
 // App.tsx's lazy route (m.default). Keep both.
 export function SplitPay() {
   const { userAddress: publicKey, connectorType, isConnected } = useWeb3();
-  const walletType = connectorType ?? "freighter";
+  const walletType = connectorType ?? "passkey";
   const [isPaused, setIsPaused] = useState(false);
   const [checkingPause, setCheckingPause] = useState(true);
   const [totalAmount, setTotalAmount] = useState("100");
@@ -162,7 +157,7 @@ export function SplitPay() {
         addresses,
         bpsShares,
         amount,
-        walletType ?? "freighter",
+        walletType ?? "passkey",
       );
       setTxHash(res.txHash);
       setReviewing(false);
@@ -189,8 +184,8 @@ export function SplitPay() {
           <div>
             <p className="font-semibold">Maintenance Mode Active</p>
             <p className="text-sm opacity-90">
-              Split Pay is temporarily paused on-chain. Submissions are disabled until the
-              protocol resumes.
+              Split Pay is temporarily paused on-chain. Submissions are disabled until the protocol
+              resumes.
             </p>
           </div>
         </div>
@@ -280,9 +275,7 @@ export function SplitPay() {
             </button>
             <button
               type="button"
-              onClick={() =>
-                setRecipients((prev) => [...prev, { address: "", sharePercent: "0" }])
-              }
+              onClick={() => setRecipients((prev) => [...prev, { address: "", sharePercent: "0" }])}
               className="px-3 py-2 rounded-lg border border-slate-700"
             >
               Add teammate

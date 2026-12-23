@@ -156,7 +156,7 @@ describe("Advertiser page navigation", () => {
   });
 
   it("shows backend disputes for a live advertiser wallet (#717)", async () => {
-    web3.value = { isConnected: true, userAddress: "GLIVE", connectorType: "freighter" };
+    web3.value = { isConnected: true, userAddress: "GLIVE", connectorType: "passkey" };
     render(<Advertiser onBack={vi.fn()} />);
     expect(await screen.findByText("Live disputes for GLIVE")).toBeTruthy();
     expect(screen.queryByTestId("dispute-badge")).toBeNull();

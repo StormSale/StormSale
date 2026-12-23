@@ -309,7 +309,7 @@ describe("DisputesManager routing (#717)", () => {
     const { DisputesManager } = await import("../components/affiliate/DisputesManager");
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(response(200, []));
 
-    web3.value = { isConnected: true, userAddress: AFFILIATE, connectorType: "freighter" };
+    web3.value = { isConnected: true, userAddress: AFFILIATE, connectorType: "passkey" };
     render(<DisputesManager />);
     expect(screen.getByTestId("live-disputes-panel")).toBeTruthy();
     await waitFor(() => expect(fetchSpy).toHaveBeenCalled());

@@ -22,13 +22,12 @@ import type { TwoTierCommissionSplit } from "../types/referral";
 
 export type AuthMode = "passkey" | "passphrase" | "demo";
 /**
- * Legacy connector identifiers still passed by older components/tests.
- * They are accepted at API boundaries for compatibility, but only
- * passkey/passphrase can actually sign; see signWalletTransaction.
+ * How the connected account signs. StormSale signs only with the device key
+ * (passkey-unlocked or recovery passphrase); "demo"/"mock" are sandboxes and
+ * "readonly" watches an address without signing. External wallets
+ * (Freighter, Albedo, xBull, Ledger, WalletConnect) are not supported.
  */
-export type LegacyWalletType =
-  "freighter" | "albedo" | "xbull" | "ledger" | "mock" | "readonly" | "walletconnect";
-export type WalletType = AuthMode | LegacyWalletType;
+export type WalletType = AuthMode | "mock" | "readonly";
 
 export interface StellarAccountInfo {
   address: string;
@@ -700,7 +699,7 @@ export function getSorobanRpcServer(): rpc.Server {
  * 2. Builds preliminary transaction with contract call.
  * 3. Simulates transaction to resolve footprint, resource fees, and auth.
  * 4. Assembles transaction with simulation response.
- * 5. Signs transaction via active Stellar wallet (Freighter / Albedo / xBull).
+ * 5. Signs the transaction with the account key (passkey or passphrase).
  * 6. Submits to Soroban RPC and polls ledger until confirmed.
  */
 export async function invokeSorobanMethod(

@@ -177,16 +177,12 @@ export const MyCampaignsList = () => {
       undefined;
     const matchesAdvertiser = (remote: IndexerCampaign): boolean => {
       const advertiser = advertiserOf(remote);
-      return (
-        !userAddress || !advertiser || advertiser.toLowerCase() === userAddress.toLowerCase()
-      );
+      return !userAddress || !advertiser || advertiser.toLowerCase() === userAddress.toLowerCase();
     };
     const idsKeyOf = (remotes: IndexerCampaign[]): string =>
       [
         ...new Set(
-          remotes
-            .map((remote) => Number(remote.id))
-            .filter((id) => Number.isFinite(id) && id > 0),
+          remotes.map((remote) => Number(remote.id)).filter((id) => Number.isFinite(id) && id > 0),
         ),
       ]
         .sort((a, b) => a - b)
@@ -241,16 +237,13 @@ export const MyCampaignsList = () => {
         totalRevenue: `${remote.totalVolumeXlm} XLM`,
         totalCommissions: `${remote.totalPaidOutXlm} XLM`,
         affiliates: 0,
-        createdAt: Number.isNaN(created.getTime())
-          ? ""
-          : created.toISOString().slice(0, 10),
+        createdAt: Number.isNaN(created.getTime()) ? "" : created.toISOString().slice(0, 10),
         contractAddress: extra.contractAddress || STELLAR_CONFIG.contractId,
         escrowInitial: escrowInitial || escrowBalance || 1,
         escrowBalance,
         initialBudgetXlm: escrowInitial || escrowBalance || 1,
         currentBalanceXlm: escrowBalance,
-        isRefunded:
-          Boolean(onChain && !onChain.active) && escrowBalance <= 0,
+        isRefunded: Boolean(onChain && !onChain.active) && escrowBalance <= 0,
       };
     };
 
@@ -421,25 +414,21 @@ export const MyCampaignsList = () => {
         contractId: contractAddress,
         callerAddress: userAddress,
         extendToLedgers: 500000,
-        walletType: (connectorType as any) || "freighter",
+        walletType: connectorType || "passkey",
       });
 
       if (res.success) {
         if (res.newRemainingLedgers !== null) {
           const remaining = res.newRemainingLedgers;
           setCampaigns((prev) =>
-            prev.map((c) =>
-              c.id === campaignId ? { ...c, ttlRemainingLedgers: remaining } : c,
-            ),
+            prev.map((c) => (c.id === campaignId ? { ...c, ttlRemainingLedgers: remaining } : c)),
           );
         }
 
         showNotification({
           type: res.refreshError ? "warning" : "success",
           title: res.refreshError ? "Extension Confirmed — Refresh Failed" : "State Rent Extended",
-          message:
-            res.message ||
-            `Successfully extended ${contractAddress}. Tx: ${res.txHash}`,
+          message: res.message || `Successfully extended ${contractAddress}. Tx: ${res.txHash}`,
         });
       } else {
         showNotification({
@@ -494,7 +483,7 @@ export const MyCampaignsList = () => {
         campaignId: campaign.id,
         amountXlm,
         callerAddress: userAddress || "",
-        walletType: (connectorType as any) || "freighter",
+        walletType: connectorType || "passkey",
       });
 
       if (result.success) {
@@ -712,7 +701,9 @@ export const MyCampaignsList = () => {
           // Ignore non-fatal refresh errors
         }
         if (typeof window !== "undefined") {
-          window.dispatchEvent(new CustomEvent("stormsale:escrow-updated", { detail: { onChainId } }));
+          window.dispatchEvent(
+            new CustomEvent("stormsale:escrow-updated", { detail: { onChainId } }),
+          );
         }
 
         // Update campaign state
@@ -884,7 +875,7 @@ export const MyCampaignsList = () => {
       showNotification({
         type: "error",
         title: "Wallet Not Connected",
-        message: "Please connect your Freighter wallet to execute escrow refund",
+        message: "Sign in with your passkey to execute the escrow refund",
       });
       return;
     }

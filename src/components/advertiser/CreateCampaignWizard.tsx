@@ -79,12 +79,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
   const createCampaignOnChain = web3?.createCampaignOnChain;
   const userAddress = web3?.userAddress;
   const connectorType = web3?.connectorType;
-  const isSigningWallet =
-    connectorType === "freighter" ||
-    connectorType === "albedo" ||
-    connectorType === "xbull" ||
-    connectorType === "ledger" ||
-    connectorType === "passkey";
+  const isSigningWallet = connectorType === "passkey" || connectorType === "passphrase";
   const { showNotification } = useNotification();
 
   const CLEARING_PERIOD_SECS = 86400;
@@ -150,7 +145,7 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
       }
       if (!isSigningWallet) {
         throw new Error(
-          "Campaign creation requires a signing wallet (Freighter, Albedo, xBull, Ledger, or Passkey). Read-only and demo connections cannot create campaigns. No escrow was deposited.",
+          "Campaign creation requires signing in with your passkey or recovery passphrase. Read-only and demo connections cannot create campaigns. No escrow was deposited.",
         );
       }
       // No fallback values: an id or hash shown here must come from the chain.
@@ -220,19 +215,20 @@ export const CreateCampaignWizard: React.FC<CreateCampaignWizardProps> = ({
         });
       }
 
-      if (hasConfirmedCampaign) onCampaignCreated?.({
-        id: result.campaignId,
-        txHash: result.txHash,
-        name: title,
-        description,
-        budget: parseFloat(budget),
-        commissionRate: parseFloat(commissionRate),
-        status: "Active",
-        currency,
-        bannerImage,
-        externalUrl,
-        referralDepth: parseInt(maxReferralDepth, 10),
-      });
+      if (hasConfirmedCampaign)
+        onCampaignCreated?.({
+          id: result.campaignId,
+          txHash: result.txHash,
+          name: title,
+          description,
+          budget: parseFloat(budget),
+          commissionRate: parseFloat(commissionRate),
+          status: "Active",
+          currency,
+          bannerImage,
+          externalUrl,
+          referralDepth: parseInt(maxReferralDepth, 10),
+        });
     } catch (err: unknown) {
       showNotification({
         type: "error",

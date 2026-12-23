@@ -147,12 +147,7 @@ export const CreateCampaignForm = () => {
     isMultiSigAccount,
     openMultiSigModal,
   } = useWeb3();
-  const isSigningWallet =
-    connectorType === "freighter" ||
-    connectorType === "albedo" ||
-    connectorType === "xbull" ||
-    connectorType === "ledger" ||
-    connectorType === "passkey";
+  const isSigningWallet = connectorType === "passkey" || connectorType === "passphrase";
   const isLiveWallet = Boolean(isConnected && userAddress && isSigningWallet);
   const { showNotification } = useNotification();
   const { hasCapability, currentRole } = useOrganization();
@@ -316,7 +311,7 @@ export const CreateCampaignForm = () => {
       showNotification({
         type: "error",
         title: "Wallet Not Connected",
-        message: "Please connect your Freighter wallet first",
+        message: "Sign in with your passkey first",
       });
       return;
     }
@@ -402,7 +397,7 @@ export const CreateCampaignForm = () => {
       showNotification({
         type: "error",
         title: "Wallet Not Connected",
-        message: "Please connect your Freighter wallet first",
+        message: "Sign in with your passkey first",
       });
       return;
     }
@@ -412,7 +407,7 @@ export const CreateCampaignForm = () => {
         type: "error",
         title: "Signing Wallet Required",
         message:
-          "Campaign creation requires a signing wallet (Freighter, Albedo, xBull, Ledger, or Passkey). Read-only and demo connections cannot create campaigns.",
+          "Campaign creation requires signing in with your passkey or recovery passphrase. Read-only and demo connections cannot create campaigns.",
       });
       return;
     }
@@ -504,7 +499,7 @@ export const CreateCampaignForm = () => {
               parseInt(result.data.clearingPeriod, 10),
               budgetNum,
               audienceType,
-              connectorType || "freighter",
+              connectorType || "passkey",
               selectedAsset,
             )
           : await createCampaignOnChain(
@@ -751,7 +746,11 @@ export const CreateCampaignForm = () => {
               </InputField>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                <InputField label="Product URL" htmlFor="campaign-product-url" description="Landing page affiliates promote">
+                <InputField
+                  label="Product URL"
+                  htmlFor="campaign-product-url"
+                  description="Landing page affiliates promote"
+                >
                   <Input
                     id="campaign-product-url"
                     aria-label="Product URL"
@@ -761,7 +760,11 @@ export const CreateCampaignForm = () => {
                     className="h-12 border-slate-200 dark:border-zinc-800 focus:ring-indigo-600 dark:focus:ring-indigo-500 rounded-xl bg-slate-50 dark:bg-zinc-950"
                   />
                 </InputField>
-                <InputField label="Brand" htmlFor="campaign-brand" description="Brand name shown with the campaign">
+                <InputField
+                  label="Brand"
+                  htmlFor="campaign-brand"
+                  description="Brand name shown with the campaign"
+                >
                   <Input
                     id="campaign-brand"
                     aria-label="Brand"

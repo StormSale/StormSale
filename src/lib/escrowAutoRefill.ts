@@ -154,7 +154,7 @@ export async function depositEscrowRefillContractCall(params: {
   callerAddress: string;
   walletType?: WalletType;
 }): Promise<RefillDepositResult> {
-  const { campaignId, amountXlm, callerAddress, walletType = "freighter" } = params;
+  const { campaignId, amountXlm, callerAddress, walletType = "passkey" } = params;
 
   if (amountXlm <= 0) {
     throw new Error("Deposit amount must be greater than 0 XLM.");

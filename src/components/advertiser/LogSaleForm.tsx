@@ -121,7 +121,7 @@ type SalePreviewState =
   | { status: "loaded"; key: string; existingUnpaidStroops: bigint | null }
   | { status: "error"; key: string; message: string };
 
-const LIVE_WALLET_TYPES = ["freighter", "albedo", "xbull", "ledger", "passkey"];
+const LIVE_WALLET_TYPES = ["passkey", "passphrase"];
 /** Builds the encrypted sale record payload (module scope: impure clock reads stay out of render). */
 function buildSalePayload(input: {
   customerData?: string;
@@ -448,8 +448,7 @@ export const LogSaleForm = () => {
       showNotification({
         type: "error",
         title: "Live Wallet Required",
-        message:
-          "Connect a signing wallet (Freighter, Albedo, xBull, Ledger or passkey) to log a sale on-chain.",
+        message: "Sign in with your passkey or recovery passphrase to log a sale on-chain.",
       });
       return;
     }

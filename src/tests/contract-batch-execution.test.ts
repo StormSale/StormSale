@@ -66,10 +66,6 @@ vi.mock("../lib/stellar", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/stellar")>();
   return {
     ...actual,
-    checkFreighterInstalled: vi.fn().mockResolvedValue(true),
-    connectFreighterWallet: vi
-      .fn()
-      .mockResolvedValue("GBZXN7PIRZGNMHGA728RGRYA7XPO5CFSGSJAA5T6Q5WWC62MWFPZ4ES2"),
     fetchXlmBalance: vi.fn().mockResolvedValue("1000.00"),
     fetchAssetBalances: vi
       .fn()
@@ -272,7 +268,10 @@ describe("Smart Contract Invocation Batching & Execution Order (#432)", () => {
       const { result } = renderHook(() => useWeb3(), { wrapper });
 
       await act(async () => {
-        await result.current.connectWallet("freighter");
+        await result.current.connectWallet(
+          "passkey",
+          "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        );
       });
 
       // Baseline state
@@ -328,7 +327,10 @@ describe("Smart Contract Invocation Batching & Execution Order (#432)", () => {
       const { result } = renderHook(() => useWeb3(), { wrapper });
 
       await act(async () => {
-        await result.current.connectWallet("freighter");
+        await result.current.connectWallet(
+          "passkey",
+          "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        );
       });
 
       expect(result.current.assetBalances.USDC).toBe("500.00");
@@ -559,7 +561,7 @@ describe("Smart Contract Invocation Batching & Execution Order (#432)", () => {
       });
 
       // #713: log_sale requires a real wallet connector; connect the
-      // mocked Freighter so rows go through logSaleContractCall.
+      // passkey account so rows go through logSaleContractCall.
       let web3Ref: ReturnType<typeof useWeb3> | null = null;
       const Probe = () => {
         web3Ref = useWeb3();
@@ -578,7 +580,10 @@ describe("Smart Contract Invocation Batching & Execution Order (#432)", () => {
         ),
       );
       await act(async () => {
-        await web3Ref!.connectWallet("freighter");
+        await web3Ref!.connectWallet(
+          "passkey",
+          "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        );
       });
 
       // Verify initial uploader idle state

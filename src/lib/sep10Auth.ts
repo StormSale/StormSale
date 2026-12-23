@@ -3,7 +3,7 @@
  *
  * Implements the Stellar Ecosystem Proposal 10 (SEP-0010) authentication standard:
  * 1. Generates cryptographically compliant challenge transactions signed by server keypair.
- * 2. Prompts user to sign the challenge transaction via Freighter wallet extension.
+ * 2. Signs the challenge transaction with the account's device key (passkey).
  * 3. Verifies client signature, time bounds, and nonce integrity.
  * 4. Issues role-scoped JWT session token for authenticated backend API operations.
  */
@@ -271,7 +271,7 @@ export function verifySep10SignedChallenge(
 
 /**
  * Complete SEP-0010 Authentication Flow:
- * Prompts user to sign challenge with Freighter and issues role-scoped JWT session.
+ * Signs the challenge with the device key (passkey) and issues a role-scoped JWT session.
  */
 export async function authenticateWithSep10(
   clientAddress: string,

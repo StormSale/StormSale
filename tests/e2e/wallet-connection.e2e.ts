@@ -1,25 +1,11 @@
 import { expect, test } from "@playwright/test";
-import {
-  VALID_WATCH_KEY,
-  connectWithDemoAccount,
-  mockBackend,
-  openExternalWalletModal,
-  visible,
-} from "./helpers";
+import { connectWithDemoAccount, mockBackend, visible } from "./helpers";
 
-test.describe("Journey: wallet connection", () => {
+// Sign-in is passkey + recovery passphrase + demo account only; external
+// wallets (Freighter, Albedo, xBull, Ledger, WalletConnect) were removed.
+test.describe("Journey: sign-in session", () => {
   test.beforeEach(async ({ page }) => {
     await mockBackend(page);
-  });
-
-  test("visitor opens the wallet modal and closes it again", async ({ page }) => {
-    await page.goto("/");
-    await openExternalWalletModal(page);
-    await expect(page.getByText("Freighter", { exact: true })).toBeVisible();
-    await expect(page.getByText("Albedo", { exact: true })).toBeVisible();
-
-    await page.mouse.click(5, 5); // backdrop
-    await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeHidden();
   });
 
   test("visitor connects with the demo account and disconnects", async ({ page }) => {
@@ -31,29 +17,12 @@ test.describe("Journey: wallet connection", () => {
     await expect(visible(page.getByRole("button", { name: /Sign Up \/ Log In/i }))).toBeVisible();
   });
 
-  test("read-only mode rejects a malformed Stellar key", async ({ page }) => {
+  test("the sign-in dialog offers no external wallets", async ({ page }) => {
     await page.goto("/");
-    await openExternalWalletModal(page);
-    await page.getByRole("button", { name: /Read-Only Watch Mode/ }).click();
-    await page.getByPlaceholder(/^GXXXX/).fill("not-a-key");
-    await page.getByRole("button", { name: "Connect Watch Key" }).click();
-
-    const notice = page.getByText("Connection Notice");
-    await expect(notice).toBeVisible();
-    await expect(notice.locator("..")).toContainText(
-      /Invalid Stellar public key format|Enter a valid G\.\.\. public key/,
-    );
-    await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeHidden();
-  });
-
-  test("read-only mode accepts a well-formed Stellar key", async ({ page }) => {
-    await page.goto("/");
-    await openExternalWalletModal(page);
-    await page.getByRole("button", { name: /Read-Only Watch Mode/ }).click();
-    await page.getByPlaceholder(/^GXXXX/).fill(VALID_WATCH_KEY);
-    await page.getByRole("button", { name: "Connect Watch Key" }).click();
-
-    await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible();
+    await visible(page.getByRole("button", { name: /Sign Up \/ Log In|Sign In/i })).click();
+    await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeVisible();
+    for (const name of ["Freighter", "Albedo", "xBull", "Ledger", "WalletConnect"]) {
+      await expect(page.getByText(name, { exact: true })).toHaveCount(0);
+    }
   });
 });

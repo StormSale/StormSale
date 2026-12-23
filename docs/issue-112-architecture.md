@@ -2,13 +2,13 @@
 
 ## Overview
 
-This document specifies the architectural implementation of **Stellar SEP-0010 (Stellar Web Authentication)** for StormSale. SEP-0010 provides a standard, cryptographically secure challenge-response authentication protocol enabling web clients (Freighter, Albedo, Passkeys, etc.) to prove ownership of a Stellar account and receive a role-scoped, verifiable JWT bearer token.
+This document specifies the architectural implementation of **Stellar SEP-0010 (Stellar Web Authentication)** for StormSale. SEP-0010 provides a standard, cryptographically secure challenge-response authentication protocol enabling web clients (StormSale signs with the on-device passkey account) to prove ownership of a Stellar account and receive a role-scoped, verifiable JWT bearer token.
 
 ---
 
 ## High-Level Sequence Diagram
 
-The following Mermaid sequence diagram visualizes the end-to-end authentication handshake between the StormSale client, Freighter wallet, challenge generator, and role-scoped session manager:
+The following Mermaid sequence diagram visualizes the end-to-end authentication handshake between the StormSale client, the on-device passkey signer, challenge generator, and role-scoped session manager:
 
 ```mermaid
 sequenceDiagram
@@ -16,7 +16,7 @@ sequenceDiagram
     actor User
     participant Frontend as StormSale Client / Web3Context
     participant SEP10 as SEP-0010 Engine (sep10Auth.ts)
-    participant Freighter as Freighter Wallet
+    participant Device as Passkey Signer (device key)
     participant API as Backend Auth / Storage
 
     User->>Frontend: Connect Wallet & Select Role (Affiliate/Advertiser/Auditor)
@@ -30,10 +30,10 @@ sequenceDiagram
         SEP10->>SEP10: Sign transaction with Server Keypair
     end
 
-    SEP10->>Freighter: signTransaction(challengeXdr, { networkPassphrase })
-    Freighter-->>User: Request Signature Prompt
-    User->>Freighter: Approve Challenge Signing
-    Freighter-->>SEP10: Return Dual-Signed Challenge XDR
+    SEP10->>Device: signWalletTransaction(challengeXdr, "passkey")
+    Device-->>User: Biometric Prompt (WebAuthn)
+    User->>Device: Approve with Face ID / Touch ID / Windows Hello
+    Device-->>SEP10: Return Dual-Signed Challenge XDR
 
     rect rgb(240, 255, 240)
         Note over SEP10: Cryptographic Verification

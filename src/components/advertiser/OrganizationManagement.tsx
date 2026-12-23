@@ -103,7 +103,7 @@ export const OrganizationManagement: React.FC = () => {
         operatorCampaignId,
         operatorAddress,
         approved,
-        connectorType || "freighter",
+        connectorType || "passkey",
       );
       setOperatorStatus((prev) => ({ ...prev, [operatorAddress]: res.approved }));
       setLastOperatorTx({ txHash: res.txHash, memberName, approved: res.approved });

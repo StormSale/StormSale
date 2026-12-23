@@ -111,10 +111,9 @@ export default defineConfig({
   },
   build: {
     rollupOptions: {
-      external: ["@ledgerhq/hw-transport-webhid", "@ledgerhq/hw-app-str"],
       output: {
         manualChunks: (id) => {
-          if (id.includes("@stellar/stellar-sdk") || id.includes("@stellar/freighter-api")) {
+          if (id.includes("@stellar/stellar-sdk")) {
             return "vendor-stellar-sdk";
           }
           if (id.includes("framer-motion")) {

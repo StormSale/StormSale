@@ -336,7 +336,10 @@ describe("CodeRabbit review fixes (#787)", () => {
     expect(parsed.destinationStatusKnown).toBe(false);
 
     saveWebhookEndpoint({ ...endpoint, events: [...endpoint.events] });
-    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({})));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({})),
+    );
     const delivery = await dispatchTestDummyPayload("wh_cr", "conversion.confirmed");
     expect(delivery?.status).not.toBe("delivered");
     expect(delivery?.logs[0].httpStatusCode).toBe(0);
@@ -345,7 +348,10 @@ describe("CodeRabbit review fixes (#787)", () => {
 
   it("backend-level 410 without destination status does not deactivate the endpoint", async () => {
     saveWebhookEndpoint({ ...endpoint, events: [...endpoint.events] });
-    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ error: "gone" }, 410)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ error: "gone" }, 410)),
+    );
     const delivery = await dispatchTestDummyPayload("wh_cr", "conversion.confirmed");
     expect(delivery?.status).not.toBe("delivered");
     expect(getRegisteredEndpoints().find((ep) => ep.id === "wh_cr")?.isActive).toBe(true);
@@ -451,7 +457,7 @@ describe("CodeRabbit review fixes (#787)", () => {
     const result = await extendContractInstanceTTL({
       contractId,
       callerAddress: caller,
-      walletType: "freighter",
+      walletType: "passkey",
       server: server as never,
       signTransaction: async (xdr) => xdr,
       pollIntervalMs: 0,

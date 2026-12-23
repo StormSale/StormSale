@@ -6,11 +6,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { Web3Provider, useWeb3, useSafeWeb3 } from "../../src/context/Web3Context";
-import {
-  checkStellarNetwork,
-  verifyHorizonConnectivity,
-  getStellarExplorerLink,
-} from "../../src/utils/network";
+import { verifyHorizonConnectivity, getStellarExplorerLink } from "../../src/utils/network";
 import * as storage from "../../src/lib/storage";
 
 // Mock configuration
@@ -51,29 +47,11 @@ vi.mock("../../src/config/stellar", () => ({
   },
 }));
 
-// Mock freighter-api for network utility tests
-const mockFreighterIsConnected = vi.fn().mockResolvedValue(true);
-const mockFreighterGetNetworkDetails = vi.fn().mockResolvedValue({ network: "TESTNET" });
-vi.mock("@stellar/freighter-api", () => ({
-  isConnected: () => mockFreighterIsConnected(),
-  getNetworkDetails: () => mockFreighterGetNetworkDetails(),
-}));
-
 // Mock stellar library calls
 vi.mock("../../src/lib/stellar", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/lib/stellar")>();
   return {
     ...actual,
-    checkFreighterInstalled: vi.fn().mockResolvedValue(true),
-    connectFreighterWallet: vi
-      .fn()
-      .mockResolvedValue("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
-    connectAlbedoWallet: vi
-      .fn()
-      .mockResolvedValue("GALBEDO47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
-    connectXbullWallet: vi
-      .fn()
-      .mockResolvedValue("GXBULL47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
     fetchXlmBalance: vi.fn().mockResolvedValue("2500.00"),
     fetchAssetBalances: vi
       .fn()
@@ -90,17 +68,9 @@ vi.mock("../../src/lib/stellar", async (importOriginal) => {
   };
 });
 
-// Mock Ledger Bridge
-vi.mock("../../src/lib/ledgerBridge", () => ({
-  DEFAULT_STELLAR_BIP_PATH: "44'/148'/0'",
-  connectLedgerDevice: vi.fn().mockResolvedValue({
-    address: "GLEDGER47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
-    bipPath: "44'/148'/0'",
-  }),
-}));
-
 // Mock Passkey Signer
 vi.mock("../../src/lib/passkeySigner", () => ({
+  base64UrlToBuffer: (value: string) => new Uint8Array(Buffer.from(value, "base64url")),
   loadEncryptedPasskeyVault: vi.fn().mockResolvedValue([]),
   registerPasskey: vi.fn().mockResolvedValue({
     id: "cred-new-123",
@@ -290,15 +260,18 @@ describe("Mock Web3 Connection & Chain-Switch Logic Suite (#89)", () => {
      ========================================================================= */
 
   describe("Simulated Wallet Connectors & Error Resilience", () => {
-    it("connects successfully via Freighter when extension is detected", async () => {
+    it("connects via Passkey with a restored G... address (no extension needed)", async () => {
       const { result } = renderHook(() => useWeb3(), { wrapper });
 
       await act(async () => {
-        await result.current.connectWallet("freighter");
+        await result.current.connectWallet(
+          "passkey",
+          "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        );
       });
 
       expect(result.current.isConnected).toBe(true);
-      expect(result.current.connectorType).toBe("freighter");
+      expect(result.current.connectorType).toBe("passkey");
       expect(result.current.userAddress).toBe(
         "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
       );
@@ -306,61 +279,20 @@ describe("Mock Web3 Connection & Chain-Switch Logic Suite (#89)", () => {
       expect(result.current.xlmBalance).toBe("2500.00");
     });
 
-    it("throws a helpful error when Freighter is not installed", async () => {
-      const stellar = await import("../../src/lib/stellar");
-      vi.mocked(stellar.checkFreighterInstalled).mockResolvedValueOnce(false);
-
+    it("refuses external wallet connectors (Freighter, Albedo, xBull, Ledger, WalletConnect)", async () => {
       const { result } = renderHook(() => useWeb3(), { wrapper });
 
-      await expect(
-        act(async () => {
-          await result.current.connectWallet("freighter");
-        }),
-      ).rejects.toThrow(/Freighter extension is not installed/);
+      for (const legacy of ["freighter", "albedo", "xbull", "ledger", "walletconnect"]) {
+        await expect(
+          act(async () => {
+            await result.current.connectWallet(
+              legacy as unknown as Parameters<typeof result.current.connectWallet>[0],
+            );
+          }),
+        ).rejects.toThrow(/cannot connect in this build/);
+      }
 
       expect(result.current.isConnected).toBe(false);
-    });
-
-    it("connects via Albedo web wallet connector", async () => {
-      const { result } = renderHook(() => useWeb3(), { wrapper });
-
-      await act(async () => {
-        await result.current.connectWallet("albedo");
-      });
-
-      expect(result.current.isConnected).toBe(true);
-      expect(result.current.connectorType).toBe("albedo");
-      expect(result.current.userAddress).toBe(
-        "GALBEDO47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
-      );
-    });
-
-    it("connects via xBull wallet connector", async () => {
-      const { result } = renderHook(() => useWeb3(), { wrapper });
-
-      await act(async () => {
-        await result.current.connectWallet("xbull");
-      });
-
-      expect(result.current.isConnected).toBe(true);
-      expect(result.current.connectorType).toBe("xbull");
-      expect(result.current.userAddress).toBe(
-        "GXBULL47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
-      );
-    });
-
-    it("connects via Ledger hardware bridge with custom BIP path", async () => {
-      const { result } = renderHook(() => useWeb3(), { wrapper });
-
-      await act(async () => {
-        await result.current.connectWallet("ledger", undefined, "44'/148'/1'");
-      });
-
-      expect(result.current.isConnected).toBe(true);
-      expect(result.current.connectorType).toBe("ledger");
-      expect(result.current.userAddress).toBe(
-        "GLEDGER47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
-      );
     });
 
     it("connects via Passkey (authenticating existing credential)", async () => {
@@ -391,7 +323,7 @@ describe("Mock Web3 Connection & Chain-Switch Logic Suite (#89)", () => {
 
     it("connects via Readonly connector when a valid address is supplied", async () => {
       const { result } = renderHook(() => useWeb3(), { wrapper });
-      const readonlyAddr = "GREADONLYPUBLICADDRESS7777777777777777777777777777777777";
+      const readonlyAddr = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 
       await act(async () => {
         await result.current.connectWallet("readonly", readonlyAddr);
@@ -409,7 +341,7 @@ describe("Mock Web3 Connection & Chain-Switch Logic Suite (#89)", () => {
         act(async () => {
           await result.current.connectWallet("readonly");
         }),
-      ).rejects.toThrow("Please provide a valid Stellar address.");
+      ).rejects.toThrow("A valid Stellar G... address is required for read-only mode.");
 
       expect(result.current.isConnected).toBe(false);
     });
@@ -456,42 +388,6 @@ describe("Mock Web3 Connection & Chain-Switch Logic Suite (#89)", () => {
       expect(switchResult).toBe(true);
       expect(result.current.network).toBe("TESTNET");
       expect(result.current.isStellarNetwork).toBe(true);
-    });
-
-    it("verifies Freighter network with checkStellarNetwork utility when matched", async () => {
-      mockFreighterIsConnected.mockResolvedValueOnce(true);
-      mockFreighterGetNetworkDetails.mockResolvedValueOnce({ network: "TESTNET" });
-
-      const res = await checkStellarNetwork();
-      expect(res.isCorrect).toBe(true);
-      expect(res.currentNetwork).toBe("TESTNET");
-      expect(res.expectedNetwork).toBe("TESTNET");
-    });
-
-    it("flags network mismatch with checkStellarNetwork when wallet is on wrong chain", async () => {
-      mockFreighterIsConnected.mockResolvedValueOnce(true);
-      mockFreighterGetNetworkDetails.mockResolvedValueOnce({ network: "PUBLIC" });
-
-      const res = await checkStellarNetwork();
-      expect(res.isCorrect).toBe(false);
-      expect(res.currentNetwork).toBe("PUBLIC");
-      expect(res.expectedNetwork).toBe("TESTNET");
-    });
-
-    it("returns isCorrect: false when wallet is disconnected during checkStellarNetwork", async () => {
-      mockFreighterIsConnected.mockResolvedValueOnce(false);
-
-      const res = await checkStellarNetwork();
-      expect(res.isCorrect).toBe(false);
-      expect(res.expectedNetwork).toBe("TESTNET");
-    });
-
-    it("gracefully catches exceptions during checkStellarNetwork", async () => {
-      mockFreighterIsConnected.mockRejectedValueOnce(new Error("IPC connection failed"));
-
-      const res = await checkStellarNetwork();
-      expect(res.isCorrect).toBe(false);
-      expect(res.expectedNetwork).toBe("TESTNET");
     });
 
     it("verifies Horizon connectivity correctly", async () => {
@@ -652,16 +548,6 @@ describe("Mock Web3 Connection & Chain-Switch Logic Suite (#89)", () => {
       });
 
       expect(result.current.userRole).toBe("merchant");
-    });
-
-    it("updates ledger BIP path", () => {
-      const { result } = renderHook(() => useWeb3(), { wrapper });
-
-      act(() => {
-        result.current.setLedgerBipPath("44'/148'/2'");
-      });
-
-      expect(result.current.ledgerBipPath).toBe("44'/148'/2'");
     });
 
     it("throws error when useWeb3 is called outside of Web3Provider", () => {

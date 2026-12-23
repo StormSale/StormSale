@@ -215,7 +215,7 @@ describe("batch allocation chunking", () => {
 
       // Initial execution: chunks 0, 1, 2 submitted; chunk 1 fails
       const initialReceipt = await executeBatchSaleLogging(dummyAdvertiser, sales, {
-        walletType: "freighter",
+        walletType: "passkey",
         tracker,
       });
 
@@ -238,7 +238,7 @@ describe("batch allocation chunking", () => {
         dummyAdvertiser,
         sales,
         initialReceipt.failedBatchIndices ?? [],
-        "freighter",
+        "passkey",
         undefined,
         tracker,
       );
@@ -267,7 +267,7 @@ describe("batch allocation chunking", () => {
         mockServer as unknown as rpc.Server,
       );
 
-      const result = await resumeFailedBatchLogging(dummyAdvertiser, sales, [], "freighter");
+      const result = await resumeFailedBatchLogging(dummyAdvertiser, sales, [], "passkey");
 
       expect(mockServer.sendTransaction).not.toHaveBeenCalled();
       expect(result.batchesExecuted).toBe(0);
@@ -295,12 +295,12 @@ describe("batch allocation chunking", () => {
 
       // Negative index
       await expect(
-        resumeFailedBatchLogging(dummyAdvertiser, sales, [-1], "freighter"),
+        resumeFailedBatchLogging(dummyAdvertiser, sales, [-1], "passkey"),
       ).rejects.toThrow(RangeError);
 
       // Out-of-bounds upper index
       await expect(
-        resumeFailedBatchLogging(dummyAdvertiser, sales, [2], "freighter"),
+        resumeFailedBatchLogging(dummyAdvertiser, sales, [2], "passkey"),
       ).rejects.toThrow(RangeError);
     });
   });

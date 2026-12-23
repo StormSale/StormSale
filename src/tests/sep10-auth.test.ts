@@ -28,16 +28,12 @@ import {
 } from "../lib/sep10Auth";
 import { Web3Provider, useWeb3 } from "../context/Web3Context";
 
-const mockSignFreighter = vi.fn();
+const mockSignDevice = vi.fn();
 vi.mock("../lib/stellar", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/stellar")>();
   return {
     ...actual,
-    checkFreighterInstalled: vi.fn().mockResolvedValue(true),
-    connectFreighterWallet: vi
-      .fn()
-      .mockResolvedValue("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
-    signFreighterTransaction: (xdr: string, opts: any) => mockSignFreighter(xdr, opts),
+    signWalletTransaction: (xdr: string, walletType: string) => mockSignDevice(xdr, walletType),
   };
 });
 
@@ -235,7 +231,7 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
   });
 
   /* =========================================================================
-     4. FREIGHTER CHALLENGE AUTHENTICATION WORKFLOW
+     4. DEVICE-KEY (PASSKEY) CHALLENGE AUTHENTICATION WORKFLOW
      ========================================================================= */
 
   describe("End-to-End SEP-0010 Authentication Flow", () => {
@@ -251,9 +247,9 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
       expect(stored?.token).toBe(res.token);
     });
 
-    it("completes Freighter SEP-0010 authentication flow when signed", async () => {
-      mockSignFreighter.mockImplementationOnce(async (xdr: string, opts: any) => {
-        const tx = new Transaction(xdr, opts.networkPassphrase);
+    it("completes passkey SEP-0010 authentication flow when signed", async () => {
+      mockSignDevice.mockImplementationOnce(async (xdr: string) => {
+        const tx = new Transaction(xdr, Networks.TESTNET);
         tx.sign(testClient);
         return tx.toXDR();
       });
@@ -263,16 +259,16 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
       expect(res.success).toBe(true);
       expect(res.token).toBeDefined();
       expect(res.session?.address).toBe(clientAddress);
-      expect(mockSignFreighter).toHaveBeenCalled();
+      expect(mockSignDevice).toHaveBeenCalledWith(expect.any(String), "passkey");
     });
 
-    it("handles Freighter rejection gracefully", async () => {
-      mockSignFreighter.mockRejectedValueOnce(new Error("User rejected Freighter signing"));
+    it("handles a cancelled passkey prompt gracefully", async () => {
+      mockSignDevice.mockRejectedValueOnce(new Error("User cancelled the passkey prompt"));
 
       const res = await authenticateWithSep10(clientAddress, "affiliate", false);
 
       expect(res.success).toBe(false);
-      expect(res.error).toContain("User rejected Freighter signing");
+      expect(res.error).toContain("User cancelled the passkey prompt");
     });
   });
 

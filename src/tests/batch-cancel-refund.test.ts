@@ -118,7 +118,7 @@ describe("Batch Cancellation and Escrow Refund Rollback Tests (#468)", () => {
         TEST_ADVERTISER,
         "batch_test_123",
         42,
-        "freighter",
+        "passkey",
       );
 
       expect(res.success).toBe(true);
@@ -129,7 +129,7 @@ describe("Batch Cancellation and Escrow Refund Rollback Tests (#468)", () => {
       expect(calledAddress).toBe(TEST_ADVERTISER);
       expect(calledMethod).toBe("cancel_batch_sale");
       expect(calledArgs).toHaveLength(3);
-      expect(calledWallet).toBe("freighter");
+      expect(calledWallet).toBe("passkey");
     });
 
     it("handles simulated / mock wallet execution", async () => {

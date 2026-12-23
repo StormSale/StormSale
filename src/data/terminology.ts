@@ -145,29 +145,6 @@ export const TERMINOLOGY_DICTIONARY: Record<string, TerminologyItem> = {
       "StormSale packages on-chain transaction hashes, role-based access events, and cryptographic signatures into verifiable compliance archives adhering to AICPA SOC 2 Type II trust services criteria.",
     examples: ["Exporting quarterly compliance archive", "Audit hash verification"],
   },
-  ledger_bridge: {
-    id: "ledger_bridge",
-    term: "Ledger Hardware Bridge",
-    aliases: ["ledger", "hardware wallet", "webhid", "ledger bridge"],
-    category: "security",
-    shortDefinition:
-      "Direct browser-to-hardware communication channel via WebHID for signing transactions in cold storage.",
-    fullDefinition:
-      "The Ledger bridge provides direct integration with physical hardware devices (Ledger Nano S/X/Plus) via the WebHID API, guaranteeing that private keys never enter memory on the host computer.",
-    examples: ["Cold-storage advertiser funding", "High-value auditor verification"],
-  },
-  walletconnect: {
-    id: "walletconnect",
-    term: "WalletConnect",
-    aliases: ["walletconnect", "wc", "mobile wallet link"],
-    category: "stellar",
-    shortDefinition:
-      "An open standard bridging desktop decentralized applications with mobile crypto wallets through encrypted QR relays.",
-    fullDefinition:
-      "WalletConnect establishes an encrypted peer-to-peer session between the StormSale dApp and mobile Stellar wallets (such as LOBSTR or xBull). Transactions are approved directly on the user's mobile device.",
-    learnMoreUrl: "https://walletconnect.com",
-    examples: ["Scanning QR code from mobile wallet", "Cross-device session persistence"],
-  },
   slippage: {
     id: "slippage",
     term: "Slippage Tolerance",

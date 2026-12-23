@@ -1,7 +1,6 @@
 import { Suspense, useState, useEffect, useRef, lazy } from "react";
 import * as Sentry from "@sentry/react";
 import { Web3Provider } from "./context/Web3Context";
-import { WalletConnectProvider } from "./context/WalletConnectContext";
 import { NotificationProvider, NotificationWrapper } from "./context/NotificationContext";
 import { TransactionAnnouncementProvider } from "./context/TransactionAnnouncementContext";
 import { SorobanEventsProvider } from "./context/SorobanEventsContext";
@@ -349,7 +348,10 @@ function Router() {
                 <ThemeToggle />
                 {!isConnected ? (
                   <Button
-                    onClick={() => { openWalletModal(); setIsAuthModalOpen(true); }}
+                    onClick={() => {
+                      openWalletModal();
+                      setIsAuthModalOpen(true);
+                    }}
                     className="rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-bold text-xs h-9 px-4 shadow-sm"
                   >
                     <Zap className="w-3.5 h-3.5 mr-1.5" />
@@ -527,15 +529,13 @@ function App() {
         <Sentry.ErrorBoundary fallback={<ErrorFallback />} onError={logErrorInDevelopment}>
           <TransactionAnnouncementProvider>
             <Web3Provider>
-              <WalletConnectProvider>
-                <NotificationProvider>
-                  <SorobanEventsProvider>
-                    <TooltipProvider delayDuration={300}>
-                      <Router />
-                    </TooltipProvider>
-                  </SorobanEventsProvider>
-                </NotificationProvider>
-              </WalletConnectProvider>
+              <NotificationProvider>
+                <SorobanEventsProvider>
+                  <TooltipProvider delayDuration={300}>
+                    <Router />
+                  </TooltipProvider>
+                </SorobanEventsProvider>
+              </NotificationProvider>
             </Web3Provider>
           </TransactionAnnouncementProvider>
         </Sentry.ErrorBoundary>

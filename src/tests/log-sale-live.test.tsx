@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 
 const web3 = vi.hoisted(() => ({
   userAddress: null as string | null,
-  connectorType: "freighter" as string | null,
+  connectorType: "passkey" as string | null,
   isConnected: true,
   logSaleOnChain: vi.fn(),
 }));
@@ -124,7 +124,7 @@ function fillSale(amount = "100") {
 beforeEach(() => {
   vi.clearAllMocks();
   web3.userAddress = ADVERTISER;
-  web3.connectorType = "freighter";
+  web3.connectorType = "passkey";
   web3.logSaleOnChain = mocks.logSaleOnChain;
   mocks.logSaleOnChain.mockResolvedValue({ success: true, txHash: TX_HASH });
   mocks.resolveRecipient.mockImplementation(async (value: string) => ({

@@ -19,6 +19,14 @@ import { validate } from "../lib/validation";
 import { rpcFallbackManager } from "../lib/rpcFallback";
 import { STELLAR_CONFIG } from "../config/stellar";
 
+// Passkey signing is the device-key path; route it to the test's signXDR spy.
+const passkeySign = vi.hoisted(() => ({
+  fn: (xdr: string): Promise<string> => Promise.resolve(xdr),
+}));
+vi.mock("../lib/passkeySigner", () => ({
+  signXdrWithPasskey: (xdr: string) => passkeySign.fn(xdr),
+}));
+
 vi.mock("@stellar/stellar-sdk", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@stellar/stellar-sdk")>();
   return {
@@ -166,7 +174,8 @@ describe("open_dispute Soroban invocation (escrow lock)", () => {
     });
     (STELLAR_CONFIG as any).contractId = StrKey.encodeContract(Buffer.alloc(32, 9));
     signXDR = vi.fn(async (x: string) => x);
-    (globalThis as any).window = { xBullSDK: { signXDR } };
+    passkeySign.fn = async (xdr: string) =>
+      await (signXDR as unknown as (x: string) => Promise<string>)(xdr);
   });
 
   afterEach(() => {
@@ -183,7 +192,7 @@ describe("open_dispute Soroban invocation (escrow lock)", () => {
       fn(server),
     );
 
-    const pending = openDisputeContractCall(consumer, 42, "not_delivered", hash, "xbull");
+    const pending = openDisputeContractCall(consumer, 42, "not_delivered", hash, "passkey");
     await vi.advanceTimersByTimeAsync(1500);
     const res = await pending;
 
@@ -210,7 +219,7 @@ describe("open_dispute Soroban invocation (escrow lock)", () => {
     vi.spyOn(rpcFallbackManager, "executeWithFallback").mockImplementation(async (fn: any) =>
       fn(server),
     );
-    await expect(openDisputeContractCall(consumer, 42, "damaged", hash, "xbull")).rejects.toThrow(
+    await expect(openDisputeContractCall(consumer, 42, "damaged", hash, "passkey")).rejects.toThrow(
       /Soroban/,
     );
     expect(signXDR).not.toHaveBeenCalled();
@@ -225,7 +234,7 @@ describe("open_dispute Soroban invocation (escrow lock)", () => {
     vi.spyOn(rpcFallbackManager, "executeWithFallback").mockImplementation(async (fn: any) =>
       fn(server),
     );
-    const pending = openDisputeContractCall(consumer, 42, "other", hash, "xbull");
+    const pending = openDisputeContractCall(consumer, 42, "other", hash, "passkey");
     const assertion = expect(pending).rejects.toThrow(/reverted/);
     await vi.advanceTimersByTimeAsync(1500);
     await assertion;
@@ -233,14 +242,14 @@ describe("open_dispute Soroban invocation (escrow lock)", () => {
 
   it("rejects a bad address or order id before touching the network", async () => {
     const spy = vi.spyOn(rpcFallbackManager, "executeWithFallback");
-    await expect(openDisputeContractCall("nope", 1, "other", hash, "xbull")).rejects.toThrow(
+    await expect(openDisputeContractCall("nope", 1, "other", hash, "passkey")).rejects.toThrow(
       /address/,
     );
-    await expect(openDisputeContractCall(consumer, 0, "other", hash, "xbull")).rejects.toThrow(
+    await expect(openDisputeContractCall(consumer, 0, "other", hash, "passkey")).rejects.toThrow(
       /order/,
     );
     await expect(
-      openDisputeContractCall(consumer, 2 ** 32, "other", hash, "xbull"),
+      openDisputeContractCall(consumer, 2 ** 32, "other", hash, "passkey"),
     ).rejects.toThrow(/order/);
     expect(spy).not.toHaveBeenCalled();
   });

@@ -380,7 +380,7 @@ export async function executeEscrowTopUpWithAllowanceCheck({
   campaignId,
   amount,
   assetCode = "XLM",
-  walletType = "freighter",
+  walletType = "passkey",
   currentAllowance,
   autoApproveDeficit = true,
 }: TopUpWithAllowanceParams): Promise<TopUpWithAllowanceResult> {

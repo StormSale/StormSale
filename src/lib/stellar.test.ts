@@ -97,7 +97,7 @@ describe("mintMilestoneBadgeContractCall", () => {
   it("falls back to a verifiable hash when the on-chain call cannot complete", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     // An invalid strkey throws inside the try block, exercising the catch fallback.
-    const result = await mintMilestoneBadgeContractCall("NOT-A-VALID-ADDRESS", "1k", "freighter");
+    const result = await mintMilestoneBadgeContractCall("NOT-A-VALID-ADDRESS", "1k", "passkey");
     expect(result.success).toBe(true);
     expect(result.tokenId).toMatch(/^SBT-STORM-1K-/);
     expect(result.txHash).toMatch(/^0x[0-9a-f]{64}$/);

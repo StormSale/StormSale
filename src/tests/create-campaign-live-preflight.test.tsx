@@ -53,7 +53,7 @@ function makeWeb3(overrides: Record<string, unknown> = {}) {
     isConnected: true,
     // Live creation requires a signing wallet; read-only/demo connectors
     // must never create a campaign or POST metadata for one (#702).
-    connectorType: "freighter",
+    connectorType: "passkey",
     userAddress: ADDRESS,
     xlmBalance: "100",
     tokenAllowance: 0,

@@ -18,7 +18,7 @@ const web3 = vi.hoisted(() => ({
   approveTokenAllowance: vi.fn(),
   getCampaignContract: vi.fn(),
   logSaleOnChain: vi.fn(),
-  connectorType: "freighter",
+  connectorType: "passkey",
   tokenAllowance: 0,
   // Native balance must clear the 100 XLM budget plus the minimum reserve for
   // the reserve-aware submit guard to allow the campaign.
@@ -204,15 +204,16 @@ beforeEach(() => {
   Object.assign(web3, {
     userAddress: ADVERTISER,
     isConnected: true,
-    connectorType: "freighter",
+    connectorType: "passkey",
     isMultiSigAccount: false,
     tokenAllowance: 0,
   });
   web3.refreshTokenAllowance.mockReset().mockResolvedValue(0);
   web3.approveTokenAllowance.mockReset().mockResolvedValue({ txHash: "approvetx123456" });
-  web3.createCampaignOnChain
-    .mockReset()
-    .mockResolvedValue({ campaignId: 7, txHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" });
+  web3.createCampaignOnChain.mockReset().mockResolvedValue({
+    campaignId: 7,
+    txHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  });
   web3.openMultiSigModal.mockReset();
   web3.getCampaignContract.mockReset();
   web3.logSaleOnChain.mockReset();
@@ -298,7 +299,7 @@ describe("CreateCampaignForm", () => {
       status: 200,
       json: async () => ({ campaignId: "7", advertiser: ADVERTISER, visibility: "private" }),
     } as Response);
-    Object.assign(web3, { connectorType: "freighter" });
+    Object.assign(web3, { connectorType: "passkey" });
     try {
       render(<CreateCampaignForm />);
       fillCampaign();
@@ -313,7 +314,7 @@ describe("CreateCampaignForm", () => {
         visibility: "private",
       });
     } finally {
-      Object.assign(web3, { connectorType: "freighter" });
+      Object.assign(web3, { connectorType: "passkey" });
       fetchSpy.mockRestore();
     }
   });

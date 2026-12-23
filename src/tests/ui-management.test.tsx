@@ -10,8 +10,6 @@ import { UserMenu } from "../components/shared/UserMenu";
 import { Header } from "../components/shared/Header";
 import { EscrowReserveIndicator } from "../components/advertiser/EscrowReserveIndicator";
 
-const mockVerifyFreighterNetwork = vi.hoisted(() => vi.fn());
-
 const mockWeb3: {
   userAddress: string | null;
   userRole: string | null;
@@ -26,7 +24,7 @@ const mockWeb3: {
     latencyMs: number | null;
   };
   network: string;
-  connectorType: "freighter" | "mock" | null;
+  connectorType: "passkey" | "mock" | null;
   isStellarNetwork: boolean;
   updateUserRole: ReturnType<typeof vi.fn>;
   disconnectWallet: ReturnType<typeof vi.fn>;
@@ -43,7 +41,7 @@ const mockWeb3: {
   multiSigInfo: null,
   activeRpcEndpoint: { name: "Primary RPC", status: "healthy", type: "primary", latencyMs: 28 },
   network: "TESTNET",
-  connectorType: "freighter",
+  connectorType: "passkey",
   isStellarNetwork: true,
   updateUserRole: vi.fn().mockResolvedValue(undefined),
   disconnectWallet: vi.fn(),
@@ -58,9 +56,6 @@ vi.mock("../hooks/useWeb3", () => ({
 }));
 
 vi.mock("../lib/escrowAutoRefill", () => ({}));
-vi.mock("../lib/networkVerification", () => ({
-  verifyFreighterNetwork: mockVerifyFreighterNetwork,
-}));
 
 vi.mock("../hooks/useTelegram", () => ({
   useTelegram: () => ({ isTelegram: false, user: null, platform: "web" }),
@@ -75,7 +70,6 @@ beforeEach(() => {
   window.history.replaceState({}, "", "/");
   window.localStorage.clear();
   mockWeb3.updateUserRole.mockResolvedValue(true);
-  mockVerifyFreighterNetwork.mockResolvedValue({ network: "TESTNET", isStellarNetwork: true });
   Object.assign(mockWeb3, {
     userAddress: "GABCDEF1234567890",
     userRole: "ADVERTISER",
@@ -90,7 +84,7 @@ beforeEach(() => {
       latencyMs: 28,
     },
     network: "TESTNET",
-    connectorType: "freighter",
+    connectorType: "passkey",
     isStellarNetwork: true,
   });
 });
@@ -442,7 +436,7 @@ describe("UI management components", () => {
     mockWeb3.isMultiSigAccount = true;
     mockWeb3.multiSigInfo = { signers: ["G1", "G2"] };
     mockWeb3.isStellarNetwork = false;
-    mockVerifyFreighterNetwork.mockResolvedValue({ network: "PUBLIC", isStellarNetwork: false });
+    mockWeb3.network = "FUTURENET";
     const view = render(
       <TooltipProvider>
         <Header onNavigate={vi.fn()} />
@@ -450,10 +444,13 @@ describe("UI management components", () => {
     );
 
     fireEvent.click(screen.getAllByRole("button", { name: "Verify wallet network" })[0]);
-    await waitFor(() => expect(mockVerifyFreighterNetwork).toHaveBeenCalled());
-    expect(
-      screen.getAllByRole("status").some((el) => el.textContent?.includes("Wallet is on PUBLIC")),
-    ).toBe(true);
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole("status")
+          .some((el) => el.textContent?.includes("Wallet is on FUTURENET")),
+      ).toBe(true),
+    );
     expect(screen.getByRole("button", { name: /Multi-Sig \(2\)/ })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Menu" }));

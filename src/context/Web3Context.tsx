@@ -29,7 +29,6 @@ import { useMultiSigState } from "../features/auth/web3/useMultiSigState";
 import { useOptimisticTxQueue } from "../features/auth/web3/useOptimisticTxQueue";
 import { useTransactionAnnouncer } from "./TransactionAnnouncementContext";
 import { TransactionStatusDrawer } from "../components/shared/TransactionStatusAnnouncer";
-import { useEvmProvider } from "../features/auth/web3/useEvmProvider";
 import { useSorobanOperations } from "../features/auth/web3/useSorobanOperations";
 import { setWeb3SentryContext } from "../lib/sentry";
 
@@ -86,7 +85,6 @@ export function Web3Provider({
     void refreshContractPaused();
   }, [refreshContractPaused]);
 
-  const [ledgerBipPath, setLedgerBipPath] = useState<string>("44'/148'/0'");
   const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("unconfigured");
 
@@ -110,7 +108,6 @@ export function Web3Provider({
 
   const rpcState = useRpcFallbackState();
   const multiSigState = useMultiSigState(userAddress);
-  const evmState = useEvmProvider(userAddress);
   const txQueueState = useOptimisticTxQueue({
     userAddress,
     setXlmBalance,
@@ -257,51 +254,7 @@ export function Web3Provider({
   ) => {
     try {
       let address = "";
-      if (type === "freighter" || type === "albedo" || type === "xbull") {
-        // Legacy extension/web-wallet connectors are no longer exported by
-        // lib/stellar in the passkey/passphrase build; use them only if a
-        // build still provides them, otherwise fail honestly (no fake connect).
-        const stellar = (await import("../lib/stellar")) as unknown as {
-          checkFreighterInstalled?: () => Promise<boolean>;
-          connectFreighterWallet?: () => Promise<string>;
-          connectAlbedoWallet?: () => Promise<string>;
-          connectXbullWallet?: () => Promise<string>;
-          getCurrentNetwork?: () => Promise<string>;
-        };
-        if (type === "freighter") {
-          if (!stellar.checkFreighterInstalled || !stellar.connectFreighterWallet) {
-            throw new Error(
-              "Freighter connect is not available in this build. Please sign in with Passkey or your Recovery Passphrase.",
-            );
-          }
-          const isInstalled = await stellar.checkFreighterInstalled();
-          if (!isInstalled) {
-            throw new Error(
-              "Freighter extension is not installed. If you are on a mobile device, please select Albedo (Web Wallet) or Demo Account.",
-            );
-          }
-          address = await stellar.connectFreighterWallet();
-          setNetwork((await stellar.getCurrentNetwork?.()) ?? STELLAR_CONFIG.network);
-        } else {
-          const connectLegacy =
-            type === "albedo" ? stellar.connectAlbedoWallet : stellar.connectXbullWallet;
-          if (!connectLegacy) {
-            throw new Error(
-              `${type === "albedo" ? "Albedo" : "xBull"} connect is not available in this build. Please sign in with Passkey or your Recovery Passphrase.`,
-            );
-          }
-          address = await connectLegacy();
-          setNetwork(STELLAR_CONFIG.network);
-        }
-      } else if (type === "ledger") {
-        const { connectLedgerDevice, DEFAULT_STELLAR_BIP_PATH } =
-          await import("../lib/ledgerBridge");
-        const path = customAddressOrPassphrase || ledgerBipPath || DEFAULT_STELLAR_BIP_PATH;
-        setLedgerBipPath(path);
-        const info = await connectLedgerDevice(path);
-        address = info.address;
-        setNetwork(STELLAR_CONFIG.network);
-      } else if (type === "passkey") {
+      if (type === "passkey") {
         const { authenticateWithPasskey, base64UrlToBuffer, loadEncryptedPasskeyVault } =
           await import("../lib/passkeySigner");
         const {
@@ -406,7 +359,7 @@ export function Web3Provider({
         );
       }
 
-      await assertNotSanctioned(address, `wallet-connect:${type}`);
+      await assertNotSanctioned(address, `sign-in:${type}`);
 
       setUserAddress(address);
       setIsConnected(true);
@@ -535,8 +488,6 @@ export function Web3Provider({
         closeWalletModal: () => setIsWalletModalOpen(false),
         isContractPaused,
         refreshContractPaused,
-        ledgerBipPath,
-        setLedgerBipPath,
         updateUserRole,
         requestFriendbotFunding,
         refreshBalances,
@@ -551,7 +502,6 @@ export function Web3Provider({
         isOptimisticActive: txQueueState.isOptimisticActive,
         txQueueStatus: txQueueState.txQueueStatus,
         isTxQueueBusy: txQueueState.isTxQueueBusy,
-        ...evmState,
         switchToStellarNetwork,
         ...rpcState,
         backendStatus,

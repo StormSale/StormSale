@@ -12,6 +12,14 @@ import { claimPayoutContractCall } from "../lib/stellar";
 import { rpcFallbackManager } from "../lib/rpcFallback";
 import { STELLAR_CONFIG } from "../config/stellar";
 
+// Passkey signing is the device-key path; route it to the test's signXDR spy.
+const passkeySign = vi.hoisted(() => ({
+  fn: (xdr: string): Promise<string> => Promise.resolve(xdr),
+}));
+vi.mock("../lib/passkeySigner", () => ({
+  signXdrWithPasskey: (xdr: string) => passkeySign.fn(xdr),
+}));
+
 // Keep real SDK behaviour, but skip Soroban footprint assembly (needs a full simulation payload).
 vi.mock("@stellar/stellar-sdk", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@stellar/stellar-sdk")>();
@@ -54,7 +62,8 @@ describe("claimPayoutContractCall non-mock invocation (RPC + wallet boundary iso
     });
     (STELLAR_CONFIG as any).contractId = StrKey.encodeContract(Buffer.alloc(32, 7));
     signXDR = vi.fn(async (xdrStr: string) => xdrStr);
-    (globalThis as any).window = { xBullSDK: { signXDR } };
+    passkeySign.fn = async (xdr: string) =>
+      await (signXDR as unknown as (x: string) => Promise<string>)(xdr);
   });
 
   afterEach(() => {
@@ -70,7 +79,7 @@ describe("claimPayoutContractCall non-mock invocation (RPC + wallet boundary iso
       fn(server),
     );
 
-    const pendingCall = claimPayoutContractCall(affiliate, 101, "xbull", "USDC");
+    const pendingCall = claimPayoutContractCall(affiliate, 101, "passkey", "USDC");
     await vi.advanceTimersByTimeAsync(1500);
     const res = await pendingCall;
 
@@ -100,7 +109,7 @@ describe("claimPayoutContractCall non-mock invocation (RPC + wallet boundary iso
       fn(server),
     );
 
-    await expect(claimPayoutContractCall(affiliate, 101, "xbull", "USDC")).rejects.toThrow(
+    await expect(claimPayoutContractCall(affiliate, 101, "passkey", "USDC")).rejects.toThrow(
       /Soroban invocation preparation failed.*RPC unavailable/,
     );
     expect(signXDR).not.toHaveBeenCalled();
@@ -114,7 +123,7 @@ describe("claimPayoutContractCall non-mock invocation (RPC + wallet boundary iso
     );
     signXDR.mockRejectedValueOnce(new Error("Signature rejected"));
 
-    await expect(claimPayoutContractCall(affiliate, 101, "xbull", "USDC")).rejects.toThrow(
+    await expect(claimPayoutContractCall(affiliate, 101, "passkey", "USDC")).rejects.toThrow(
       "Signature rejected",
     );
     expect(server.sendTransaction).not.toHaveBeenCalled();

@@ -12,7 +12,7 @@ import {
 } from "../../lib/telegramClient";
 
 export interface TelegramAlertsCardProps {
-  /** Override the wallet signer (tests). Defaults to Freighter. */
+  /** Override the message signer (tests). Defaults to the account's device key. */
   signer?: MessageSigner;
   /** Opens the bot deep link. Defaults to a new tab. */
   openLink?: (url: string) => void;
@@ -41,7 +41,7 @@ export function TelegramAlertsCard({ signer, openLink = defaultOpen }: TelegramA
   const status = statusFor && statusFor.wallet === userAddress ? statusFor.status : null;
   const pendingLink = pendingFor && pendingFor.wallet === userAddress ? pendingFor.link : null;
   const error = errorFor && errorFor.wallet === userAddress ? errorFor.message : null;
-  const canSign = Boolean(signer) || connectorType === "freighter";
+  const canSign = Boolean(signer) || connectorType === "passkey" || connectorType === "passphrase";
 
   const refresh = useCallback(async () => {
     if (!userAddress) return;
@@ -144,8 +144,8 @@ export function TelegramAlertsCard({ signer, openLink = defaultOpen }: TelegramA
           <p className="text-sm text-zinc-500">Connect your wallet to set up Telegram alerts.</p>
         ) : !canSign ? (
           <p className="text-sm text-zinc-500">
-            Telegram alerts need a Freighter signature to prove you own this wallet. Reconnect with
-            Freighter to set them up.
+            Telegram alerts need a signature from your account key to prove you own it. Sign in with
+            your passkey or recovery passphrase to set them up.
           </p>
         ) : status?.connected ? (
           <div className="space-y-4">

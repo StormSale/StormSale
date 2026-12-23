@@ -23,8 +23,11 @@ const ADDRESS = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
 function makeWeb3(overrides: Record<string, unknown> = {}) {
   return {
-    createCampaignOnChain: vi.fn().mockResolvedValue({ campaignId: 7, txHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }),
-    connectorType: "freighter",
+    createCampaignOnChain: vi.fn().mockResolvedValue({
+      campaignId: 7,
+      txHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    }),
+    connectorType: "passkey",
     isConnected: true,
     userAddress: ADDRESS,
     xlmBalance: "100",

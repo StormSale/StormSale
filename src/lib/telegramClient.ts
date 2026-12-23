@@ -1,10 +1,10 @@
 /**
  * Browser client for the Telegram alert functions in `api/telegram/*`.
  *
- * Holds no secrets. Changing a connection proves wallet ownership with a
- * SEP-53 signed message (Freighter `signMessage`), checked server-side.
+ * Holds no secrets. Changing a connection proves account ownership with a
+ * SEP-53 signed message from the account's device key, checked server-side.
  */
-import { signMessage } from "@stellar/freighter-api";
+import { accountMessageSigner, type MessageSigner } from "./accountMessageSigner";
 import {
   buildOwnershipMessage,
   type AlertOutcome,
@@ -19,22 +19,12 @@ export const TELEGRAM_API = {
   notify: "/api/telegram/notify",
 };
 
-export type MessageSigner = (message: string, wallet: string) => Promise<string>;
-
-/** Default signer: Freighter's SEP-53 `signMessage`. */
-export const freighterSigner: MessageSigner = async (message, wallet) => {
-  const result = await signMessage(message, { address: wallet });
-  if (result.error || !result.signedMessage) {
-    throw new Error("Wallet signature was rejected.");
-  }
-  const signed = result.signedMessage;
-  return typeof signed === "string" ? signed : signed.toString("base64");
-};
+export type { MessageSigner };
 
 export async function signOwnership(
   action: OwnershipAction,
   wallet: string,
-  signer: MessageSigner = freighterSigner,
+  signer: MessageSigner = accountMessageSigner,
   now: () => number = Date.now,
 ): Promise<OwnershipProof> {
   const timestamp = now();

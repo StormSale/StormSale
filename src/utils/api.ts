@@ -224,7 +224,7 @@ export interface Sep10ChallengeResponse {
 
 /**
  * Architectural helper for SEP-0010 challenge-response authentication.
- * Generates a challenge token representation for Freighter cryptographic signing.
+ * Generates a challenge token representation for device-key (passkey) signing.
  */
 export function generateSep10Challenge(
   serverAddress: string,

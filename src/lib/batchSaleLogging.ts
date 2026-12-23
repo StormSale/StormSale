@@ -837,7 +837,7 @@ export interface ExecuteBatchSaleLoggingOptions {
 export async function executeBatchSaleLogging(
   advertiserAddress: string,
   sales: SaleItem[],
-  walletTypeOrOptions: WalletType | ExecuteBatchSaleLoggingOptions = "freighter",
+  walletTypeOrOptions: WalletType | ExecuteBatchSaleLoggingOptions = "passkey",
   onProgressCallback?: BatchProgressCallback,
 ): Promise<BatchSaleSummaryReceipt> {
   validateSaleItems(sales);
