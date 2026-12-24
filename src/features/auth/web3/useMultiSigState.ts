@@ -18,15 +18,19 @@ export function useMultiSigState(userAddress: string | null) {
   }, []);
 
   const refreshMultiSigInfo = useCallback(
-    async (targetAddress?: string) => {
+    async (targetAddress?: string, shouldCommit?: () => boolean) => {
       const addr = targetAddress || userAddress;
       if (!addr) {
-        setMultiSigInfo(null);
+        if (!shouldCommit || shouldCommit()) {
+          setMultiSigInfo(null);
+        }
         return null;
       }
       try {
         const info = await inspectMultiSigAccount(addr);
-        setMultiSigInfo(info);
+        if (!shouldCommit || shouldCommit()) {
+          setMultiSigInfo(info);
+        }
         return info;
       } catch (err) {
         console.warn("Could not inspect multi-sig account info:", err);

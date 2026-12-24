@@ -131,6 +131,11 @@ export function validatePasskeyLabel(
   return { valid: true, label };
 }
 
+export function isValidStellarIdentifier(address: string): boolean {
+  const trimmed = address.trim();
+  return StrKey.isValidEd25519PublicKey(trimmed) || StrKey.isValidContract(trimmed);
+}
+
 function isValidPasskeyRecord(value: unknown): value is PasskeyCredentialRecord {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Partial<PasskeyCredentialRecord>;
@@ -138,10 +143,58 @@ function isValidPasskeyRecord(value: unknown): value is PasskeyCredentialRecord 
     typeof candidate.credentialId === "string" &&
     candidate.credentialId.trim().length > 0 &&
     typeof candidate.stellarAddress === "string" &&
-    candidate.stellarAddress.startsWith("G") &&
-    candidate.stellarAddress.length >= 10 &&
+    isValidStellarIdentifier(candidate.stellarAddress) &&
     typeof candidate.userName === "string"
   );
+}
+
+const PASSKEY_VAULT_LOCK_NAME = "stormsale_passkey_vault_v2_lock";
+let inProcessVaultQueue: Promise<void> = Promise.resolve();
+let activePasskeyAccountAddress: string | null = null;
+
+/**
+ * Tracks the currently selected Passkey Stellar address in memory so all signing
+ * paths bind WebAuthn credential selection and verification to the active account.
+ */
+export function setActivePasskeyAccount(address: string | null): void {
+  activePasskeyAccountAddress =
+    address && StrKey.isValidEd25519PublicKey(address.trim()) ? address.trim() : null;
+}
+
+export function getActivePasskeyAccount(): string | null {
+  return activePasskeyAccountAddress;
+}
+
+/**
+ * Serializes passkey vault read-modify-write mutations across concurrent calls
+ * and browser tabs (using Web Locks API when available, plus an in-process queue).
+ */
+async function withPasskeyVaultLock<T>(operation: () => Promise<T>): Promise<T> {
+  const runSerialized = async (): Promise<T> => {
+    const locksApi =
+      typeof navigator !== "undefined" &&
+      navigator.locks &&
+      typeof navigator.locks.request === "function"
+        ? navigator.locks
+        : null;
+    if (locksApi) {
+      return locksApi.request(PASSKEY_VAULT_LOCK_NAME, async () => operation());
+    }
+    return operation();
+  };
+
+  const previous = inProcessVaultQueue;
+  let release!: () => void;
+  inProcessVaultQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  await previous;
+  try {
+    return await runSerialized();
+  } finally {
+    release();
+  }
 }
 
 function normalizeVaultRecords(
@@ -254,23 +307,25 @@ export async function saveEncryptedPasskeyVault(
   records: PasskeyCredentialRecord[],
   prfSecret?: Uint8Array,
 ): Promise<void> {
-  if (typeof window === "undefined" || !window.localStorage) return;
+  if (typeof window === "undefined" || !window.localStorage) {
+    throw new Error("Local storage is unavailable to persist the Passkey vault.");
+  }
+  const wrappingSecret = prfSecret ?? getOrCreateDeviceWrappingSecret();
+  const plaintext = new TextEncoder().encode(JSON.stringify(records));
   try {
-    const wrappingSecret = prfSecret ?? getOrCreateDeviceWrappingSecret();
-    const plaintext = new TextEncoder().encode(JSON.stringify(records));
-    try {
-      const envelope = await encryptVaultData(plaintext, wrappingSecret, {
-        kdf: prfSecret ? "WEBAUTHN-PRF" : "PBKDF2-SHA256",
-      });
-      window.localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(envelope));
-    } finally {
-      zeroizeBytes(plaintext);
-      if (!prfSecret) {
-        zeroizeBytes(wrappingSecret);
-      }
-    }
+    const envelope = await encryptVaultData(plaintext, wrappingSecret, {
+      kdf: prfSecret ? "WEBAUTHN-PRF" : "PBKDF2-SHA256",
+    });
+    const serialized = JSON.stringify(envelope);
+    window.localStorage.setItem(VAULT_STORAGE_KEY, serialized);
   } catch (err) {
     console.warn("Could not save encrypted passkey vault:", err);
+    throw err instanceof Error ? err : new Error("Could not save encrypted passkey vault.");
+  } finally {
+    zeroizeBytes(plaintext);
+    if (!prfSecret) {
+      zeroizeBytes(wrappingSecret);
+    }
   }
 }
 
@@ -295,7 +350,11 @@ export async function loadEncryptedPasskeyVault(
         const normalized = normalizeVaultRecords(parsed);
         if (!normalized) return [];
         if (normalized.wasSingleObject) {
-          await saveEncryptedPasskeyVault(normalized.records, prfSecret);
+          try {
+            await saveEncryptedPasskeyVault(normalized.records, prfSecret);
+          } catch (upgradeErr) {
+            console.warn("Could not rewrite single-object v2 passkey vault:", upgradeErr);
+          }
         }
         return normalized.records;
       } finally {
@@ -333,8 +392,19 @@ export async function loadEncryptedPasskeyVault(
       const parsed = JSON.parse(json) as unknown;
       const normalized = normalizeVaultRecords(parsed);
       if (normalized && normalized.records.length > 0) {
-        await saveEncryptedPasskeyVault(normalized.records, prfSecret);
-        window.localStorage.removeItem(LEGACY_VAULT_STORAGE_KEY);
+        let migrated = false;
+        try {
+          await saveEncryptedPasskeyVault(normalized.records, prfSecret);
+          migrated = true;
+        } catch (saveErr) {
+          console.warn(
+            "Could not persist migrated passkey vault v2; retaining legacy v1 vault:",
+            saveErr,
+          );
+        }
+        if (migrated) {
+          window.localStorage.removeItem(LEGACY_VAULT_STORAGE_KEY);
+        }
         return normalized.records;
       }
       return [];
@@ -467,9 +537,20 @@ export async function registerPasskey(
           encryptedSeed,
           backupVerified: Boolean(options?.recoveryPassphrase),
         };
-        const vault = await loadEncryptedPasskeyVault();
-        vault.push(mockRecord);
-        await saveEncryptedPasskeyVault(vault);
+        await withPasskeyVaultLock(async () => {
+          const vault = await loadEncryptedPasskeyVault();
+          if (vault.some((v) => v.credentialId === mockRecord.credentialId)) {
+            throw new Error("A Passkey credential with this ID already exists in the vault.");
+          }
+          if (options?.requireUniqueLabel) {
+            const recheck = validatePasskeyLabel(resolvedLabel, vault);
+            if (!recheck.valid) {
+              throw new Error(recheck.error);
+            }
+          }
+          vault.push(mockRecord);
+          await saveEncryptedPasskeyVault(vault);
+        });
         return { ...mockRecord, recoveryPassphrase };
       } finally {
         zeroizeBytes(seed);
@@ -560,12 +641,20 @@ export async function registerPasskey(
   }
 
   // Encrypt and persist record locally without overwriting existing accounts
-  const vault = await loadEncryptedPasskeyVault();
-  if (vault.some((v) => v.credentialId === rawId)) {
-    throw new Error("A Passkey credential with this ID already exists in the vault.");
-  }
-  vault.push(record);
-  await saveEncryptedPasskeyVault(vault);
+  await withPasskeyVaultLock(async () => {
+    const vault = await loadEncryptedPasskeyVault();
+    if (vault.some((v) => v.credentialId === rawId)) {
+      throw new Error("A Passkey credential with this ID already exists in the vault.");
+    }
+    if (options?.requireUniqueLabel) {
+      const recheck = validatePasskeyLabel(resolvedLabel, vault);
+      if (!recheck.valid) {
+        throw new Error(recheck.error);
+      }
+    }
+    vault.push(record);
+    await saveEncryptedPasskeyVault(vault);
+  });
 
   return { ...record, recoveryPassphrase };
 }
@@ -574,12 +663,34 @@ export async function registerPasskey(
  * Authenticates user via biometric prompt (FaceID / Fingerprint) and signs transaction challenge.
  * Enforces userVerification: 'required' and uses either the supplied 32-byte transaction hash
  * or a fresh cryptographically random 32-byte challenge.
+ * When `expectedAddress` is supplied, restricts credential selection to that Stellar account
+ * and verifies that the authenticated credential belongs to it.
  */
-export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Promise<{
+export async function authenticateWithPasskey(
+  challengeBytes?: Uint8Array,
+  expectedAddress?: string,
+): Promise<{
   record: PasskeyCredentialRecord;
   signatureData: WebAuthnAuthSignature;
 }> {
+  const normalizedExpected = expectedAddress?.trim() || undefined;
+  if (normalizedExpected && !StrKey.isValidEd25519PublicKey(normalizedExpected)) {
+    throw new PasskeyVerificationError(
+      "Expected signer address is not a valid Stellar G... public key.",
+    );
+  }
+
   const vault = await loadEncryptedPasskeyVault();
+  const candidateVault = normalizedExpected
+    ? vault.filter((v) => v.stellarAddress === normalizedExpected)
+    : vault;
+
+  if (normalizedExpected && candidateVault.length === 0) {
+    throw new PasskeyVerificationError(
+      `No saved Passkey credential found for selected account ${normalizedExpected}.`,
+    );
+  }
+
   const supported = isPasskeySupported();
   const cryptoApi = getWebCrypto();
   const challenge =
@@ -589,7 +700,10 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
 
   if (!supported) {
     if (isExplicitMockAllowed()) {
-      const mockRecord = vault.length > 0 ? vault[0] : await registerPasskey("Demo Passkey User");
+      const mockRecord =
+        candidateVault.length > 0
+          ? candidateVault[0]
+          : await registerPasskey("Demo Passkey User");
       return {
         record: mockRecord,
         signatureData: {
@@ -608,7 +722,7 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
     throw new PasskeyUnsupportedError();
   }
 
-  const allowList = vault.map((v) => ({
+  const allowList = candidateVault.map((v) => ({
     type: "public-key" as const,
     id: base64UrlToBuffer(v.credentialId).slice().buffer,
   }));
@@ -683,7 +797,13 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
   const rawId = bufferToBase64Url(assertion.rawId);
 
   let matchedRecord = vault.find((v) => v.credentialId === rawId);
-  if (!matchedRecord) {
+  if (normalizedExpected) {
+    if (!matchedRecord || matchedRecord.stellarAddress !== normalizedExpected) {
+      throw new PasskeyVerificationError(
+        "Authenticated Passkey credential does not match the selected Stellar account.",
+      );
+    }
+  } else if (!matchedRecord) {
     const authDataBase64 = bufferToBase64Url(authResponse.authenticatorData);
     matchedRecord = {
       credentialId: rawId,
@@ -692,8 +812,14 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
       userName: "Passkey Account",
       createdAt: Date.now(),
     };
-    vault.push(matchedRecord);
-    await saveEncryptedPasskeyVault(vault);
+    const newRecord = matchedRecord;
+    await withPasskeyVaultLock(async () => {
+      const latestVault = await loadEncryptedPasskeyVault();
+      if (!latestVault.some((v) => v.credentialId === newRecord.credentialId)) {
+        latestVault.push(newRecord);
+        await saveEncryptedPasskeyVault(latestVault);
+      }
+    });
   }
 
   return {
@@ -794,17 +920,24 @@ export function verifyTransactionSignature(
 export async function signXdrWithPasskey(
   preparedXdr: string,
   networkPassphrase: string = STELLAR_CONFIG.networkPassphrase,
+  expectedAddress?: string,
 ): Promise<string> {
   if (!networkPassphrase || !networkPassphrase.trim()) {
     throw new PasskeyVerificationError("Network passphrase is required for passkey signing.");
   }
 
+  const normalizedExpected = expectedAddress?.trim() || undefined;
   const tx = TransactionBuilder.fromXDR(preparedXdr, networkPassphrase);
   const txHash = new Uint8Array(tx.hash());
 
-  const { record } = await authenticateWithPasskey(txHash);
+  const { record } = await authenticateWithPasskey(txHash, normalizedExpected);
   if (!StrKey.isValidEd25519PublicKey(record.stellarAddress)) {
     throw new PasskeyVerificationError("Passkey record does not contain a valid Stellar address.");
+  }
+  if (normalizedExpected && record.stellarAddress !== normalizedExpected) {
+    throw new PasskeyVerificationError(
+      "Authenticated Passkey credential does not match the selected Stellar account.",
+    );
   }
 
   let rawSeed: Uint8Array | null = null;
@@ -985,9 +1118,11 @@ export async function bindPasskeyToAddress(
     lastUsedAt: Date.now(),
   };
 
-  const vault = await loadEncryptedPasskeyVault();
-  vault.push(record);
-  await saveEncryptedPasskeyVault(vault);
+  await withPasskeyVaultLock(async () => {
+    const vault = await loadEncryptedPasskeyVault();
+    vault.push(record);
+    await saveEncryptedPasskeyVault(vault);
+  });
   return record;
 }
 
@@ -1259,23 +1394,26 @@ export async function importEncryptedPasskeyVault(
       throw new Error("Backup file contains no valid Passkey credentials.");
     }
 
-    const existingVault = await loadEncryptedPasskeyVault();
-    const merged = [...existingVault];
-    for (const rec of restoredRecords) {
-      const idx = merged.findIndex((existing) => existing.credentialId === rec.credentialId);
-      if (idx >= 0) {
-        merged[idx] = rec;
-      } else {
-        merged.push(rec);
+    const totalVaultRecords = await withPasskeyVaultLock(async () => {
+      const existingVault = await loadEncryptedPasskeyVault();
+      const merged = [...existingVault];
+      for (const rec of restoredRecords) {
+        const idx = merged.findIndex((existing) => existing.credentialId === rec.credentialId);
+        if (idx >= 0) {
+          merged[idx] = rec;
+        } else {
+          merged.push(rec);
+        }
       }
-    }
 
-    await saveEncryptedPasskeyVault(merged);
+      await saveEncryptedPasskeyVault(merged);
+      return merged.length;
+    });
 
     return {
       restoredRecords,
       primaryAddress: restoredRecords[0].stellarAddress,
-      totalVaultRecords: merged.length,
+      totalVaultRecords,
     };
   } finally {
     zeroizeBytes(passwordBytes);

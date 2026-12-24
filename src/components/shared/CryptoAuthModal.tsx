@@ -31,6 +31,7 @@ import {
   MAX_PASSKEY_LABEL_LENGTH,
   VAULT_STORAGE_KEY,
   bindPasskeyToAddress,
+  isValidStellarIdentifier,
   loadEncryptedPasskeyVault,
   registerPasskey,
   validatePasskeyLabel,
@@ -54,7 +55,7 @@ function deduplicateVaultAccounts(
     if (
       !record ||
       typeof record.stellarAddress !== "string" ||
-      !record.stellarAddress.startsWith("G")
+      !isValidStellarIdentifier(record.stellarAddress)
     ) {
       continue;
     }
@@ -110,7 +111,7 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
     stellarAddress: string;
   } | null>(null);
 
-  const refreshSavedAccounts = useCallback(async () => {
+  const refreshSavedAccounts = useCallback(async (): Promise<PasskeyCredentialRecord[]> => {
     setIsLoadingVault(true);
     setVaultCorrupt(false);
     try {
@@ -120,9 +121,11 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
         setVaultCorrupt(true);
       }
       setSavedAccounts(validAccounts);
+      return validAccounts;
     } catch {
       setSavedAccounts([]);
       setVaultCorrupt(true);
+      return [];
     } finally {
       setIsLoadingVault(false);
     }
@@ -141,7 +144,13 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
     setSwitchingAddress(stellarAddress);
     try {
       if (typeof switchPasskeyAccount === "function") {
-        await switchPasskeyAccount(stellarAddress);
+        const outcome = await switchPasskeyAccount(stellarAddress);
+        if (outcome && !outcome.refreshed && !outcome.superseded) {
+          setError(
+            outcome.error || "Switched account, but failed to refresh balances or on-chain role.",
+          );
+          return;
+        }
       } else {
         await connectWallet("passkey", stellarAddress);
       }
@@ -169,12 +178,40 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
     setIsCreatingAccount(true);
     try {
       const created = await registerPasskey(validation.label, { requireUniqueLabel: true });
+      const reloadedAccounts = await refreshSavedAccounts();
+      const persisted = reloadedAccounts.some(
+        (acct) => acct.stellarAddress === created.stellarAddress,
+      );
+      if (!persisted) {
+        throw new Error(
+          "Could not confirm that the new Passkey account was saved to local storage.",
+        );
+      }
+
+      if (created.recoveryPassphrase) {
+        await savePassphraseToVault(created.recoveryPassphrase, created.stellarAddress, false);
+      }
+
       setNewAccountLabel("");
-      await refreshSavedAccounts();
       if (typeof switchPasskeyAccount === "function") {
-        await switchPasskeyAccount(created.stellarAddress);
+        const outcome = await switchPasskeyAccount(created.stellarAddress, {
+          autoFundIfUnfunded: true,
+        });
+        if (outcome && !outcome.refreshed && !outcome.superseded) {
+          setError(
+            outcome.error ||
+              "Account created, but failed to refresh balances or on-chain role.",
+          );
+        }
       } else {
         await connectWallet("passkey", created.stellarAddress);
+      }
+
+      if (created.recoveryPassphrase && !isBackupVerified(created.stellarAddress)) {
+        setBackupPrompt({
+          passphrase: created.recoveryPassphrase,
+          stellarAddress: created.stellarAddress,
+        });
       }
     } catch (err) {
       if (err instanceof Error && err.name === "PasskeyUnsupportedError") {
@@ -305,23 +342,20 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
   }
 
   if (backupPrompt) {
+    const finishBackupPrompt = () => {
+      setBackupPrompt(null);
+      if (!error) {
+        onClose();
+      }
+    };
     return (
       <PassphraseBackupModal
         isOpen={true}
         passphrase={backupPrompt.passphrase}
         stellarAddress={backupPrompt.stellarAddress}
-        onVerified={() => {
-          setBackupPrompt(null);
-          onClose();
-        }}
-        onRemindLater={() => {
-          setBackupPrompt(null);
-          onClose();
-        }}
-        onClose={() => {
-          setBackupPrompt(null);
-          onClose();
-        }}
+        onVerified={finishBackupPrompt}
+        onRemindLater={finishBackupPrompt}
+        onClose={finishBackupPrompt}
       />
     );
   }

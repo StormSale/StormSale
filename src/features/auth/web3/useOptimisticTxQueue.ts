@@ -16,6 +16,7 @@ interface UseOptimisticTxQueueParams {
   setXlmBalance: Dispatch<SetStateAction<string>>;
   setAssetBalances: Dispatch<SetStateAction<Record<SupportedEscrowAssetCode, string>>>;
   setTokenAllowance: Dispatch<SetStateAction<number>>;
+  getAccountGeneration?: () => number;
 }
 
 export function useOptimisticTxQueue({
@@ -23,6 +24,7 @@ export function useOptimisticTxQueue({
   setXlmBalance,
   setAssetBalances,
   setTokenAllowance,
+  getAccountGeneration,
 }: UseOptimisticTxQueueParams) {
   const [optimisticActions, setOptimisticActions] = useState<OptimisticAction[]>([]);
   const isOptimisticActive = optimisticActions.some((a) => a.status === "pending");
@@ -68,6 +70,7 @@ export function useOptimisticTxQueue({
       amount?: TransactionAnnouncementAmount<T>,
     ): Promise<T> => {
       const actionId = `opt_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
+      const originGeneration = getAccountGeneration?.();
       const snapshotStartTime = performance.now();
       const announcementAmount = (result?: T): string | undefined =>
         typeof amount === "function" ? amount(result) : amount;
@@ -156,9 +159,13 @@ export function useOptimisticTxQueue({
             `[Optimistic UI] Operation failed, reverting state for "${description}":`,
             err,
           );
-          setXlmBalance(previousSnapshot.xlmBalance);
-          setAssetBalances(previousSnapshot.assetBalances);
-          setTokenAllowance(previousSnapshot.tokenAllowance);
+          const isSameGeneration =
+            !getAccountGeneration || getAccountGeneration() === originGeneration;
+          if (isSameGeneration) {
+            setXlmBalance(previousSnapshot.xlmBalance);
+            setAssetBalances(previousSnapshot.assetBalances);
+            setTokenAllowance(previousSnapshot.tokenAllowance);
+          }
           setOptimisticActions((prev) =>
             prev.map((a) => (a.id === actionId ? { ...a, status: "reverted" } : a)),
           );
@@ -166,7 +173,13 @@ export function useOptimisticTxQueue({
         }
       })();
     },
-    [announceTransaction, setAssetBalances, setTokenAllowance, setXlmBalance],
+    [
+      announceTransaction,
+      getAccountGeneration,
+      setAssetBalances,
+      setTokenAllowance,
+      setXlmBalance,
+    ],
   );
 
   const clearQueueState = useCallback(() => {

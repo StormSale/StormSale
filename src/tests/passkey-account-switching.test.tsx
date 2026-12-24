@@ -5,30 +5,53 @@ globalThis.Buffer = Buffer;
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, renderHook, act } from "@testing-library/react";
-import { Keypair } from "@stellar/stellar-sdk";
+import { Keypair, StrKey, TransactionBuilder, Account, Operation, Networks, rpc, xdr } from "@stellar/stellar-sdk";
 import { Web3Provider, useWeb3 } from "../context/Web3Context";
 import { CryptoAuthModal } from "../components/shared/CryptoAuthModal";
 import {
   LEGACY_VAULT_STORAGE_KEY,
   MAX_PASSKEY_LABEL_LENGTH,
+  PasskeyVerificationError,
   VAULT_STORAGE_KEY,
+  base64UrlToBuffer,
+  bufferToBase64Url,
+  isValidStellarIdentifier,
   loadEncryptedPasskeyVault,
   registerPasskey,
   saveEncryptedPasskeyVault,
+  signXdrWithPasskey,
   validatePasskeyLabel,
+  verifyTransactionSignature,
   type PasskeyCredentialRecord,
 } from "../lib/passkeySigner";
 import {
   ACTIVE_SESSION_STORAGE_KEY,
   loadPersistedWalletSession,
+  savePersistedWalletSession,
 } from "../features/auth/web3/sessionPersistence";
-import { formatStellarAddress } from "../lib/stellar";
-import { encryptVaultData } from "../lib/passphraseVault";
+import { formatStellarAddress, signWalletTransaction } from "../lib/stellar";
+import { STELLAR_CONFIG } from "../config/stellar";
+import { encryptVaultData, loadPassphraseFromVault } from "../lib/passphraseVault";
+import {
+  STORAGE_KEY_SEP10_SESSION,
+  getActiveSep10Session,
+  authenticateWithSep10,
+} from "../lib/sep10Auth";
+import { rpcFallbackManager } from "../lib/rpcFallback";
+import { txQueueManager } from "../lib/txQueue";
 
 const mockFetchXlmBalance = vi.fn();
 const mockFetchAssetBalances = vi.fn();
 const mockGetRoleContractQuery = vi.fn();
 const mockFundTestnetAccount = vi.fn();
+const mockGetTokenAllowanceQuery = vi.fn();
+const mockInspectMultiSigAccount = vi.fn();
+const mockRegisterUser = vi.fn();
+const mockCreateCampaignContractCall = vi.fn();
+const mockClaimPayoutContractCall = vi.fn();
+const mockRefundCampaignEscrowContractCall = vi.fn();
+const mockTopUpCampaignEscrowContractCall = vi.fn();
+const mockExecuteBatchCommissionClaim = vi.fn();
 
 vi.mock("../lib/stellar", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/stellar")>();
@@ -38,21 +61,38 @@ vi.mock("../lib/stellar", async (importOriginal) => {
     fetchAssetBalances: (...args: unknown[]) => mockFetchAssetBalances(...args),
     getRoleContractQuery: (...args: unknown[]) => mockGetRoleContractQuery(...args),
     fundTestnetAccount: (...args: unknown[]) => mockFundTestnetAccount(...args),
-    getTokenAllowanceQuery: vi.fn().mockResolvedValue(0),
+    getTokenAllowanceQuery: (...args: unknown[]) => mockGetTokenAllowanceQuery(...args),
+    createCampaignContractCall: (...args: unknown[]) => mockCreateCampaignContractCall(...args),
+    claimPayoutContractCall: (...args: unknown[]) => mockClaimPayoutContractCall(...args),
+    refundCampaignEscrowContractCall: (...args: unknown[]) =>
+      mockRefundCampaignEscrowContractCall(...args),
     isPausedContractQuery: vi.fn().mockResolvedValue(false),
   };
 });
 
+vi.mock("../lib/escrowTopUp", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/escrowTopUp")>();
+  return {
+    ...actual,
+    topUpCampaignEscrowContractCall: (...args: unknown[]) =>
+      mockTopUpCampaignEscrowContractCall(...args),
+  };
+});
+
+vi.mock("../lib/batchClaim", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/batchClaim")>();
+  return {
+    ...actual,
+    executeBatchCommissionClaim: (...args: unknown[]) => mockExecuteBatchCommissionClaim(...args),
+  };
+});
+
 vi.mock("../lib/multisig", () => ({
-  inspectMultiSigAccount: vi.fn().mockResolvedValue(null),
+  inspectMultiSigAccount: (...args: unknown[]) => mockInspectMultiSigAccount(...args),
 }));
 
 vi.mock("../utils/api", () => ({
-  registerUser: vi
-    .fn()
-    .mockImplementation((addr: string, role?: string) =>
-      Promise.resolve({ success: true, address: addr, role: role || "AFFILIATE" }),
-    ),
+  registerUser: (...args: unknown[]) => mockRegisterUser(...args),
 }));
 
 function installMockWebAuthn() {
@@ -113,6 +153,14 @@ describe("Multi-account Passkey switching (#653)", () => {
     mockFetchAssetBalances.mockReset();
     mockGetRoleContractQuery.mockReset();
     mockFundTestnetAccount.mockReset();
+    mockGetTokenAllowanceQuery.mockReset();
+    mockInspectMultiSigAccount.mockReset();
+    mockRegisterUser.mockReset();
+    mockCreateCampaignContractCall.mockReset();
+    mockClaimPayoutContractCall.mockReset();
+    mockRefundCampaignEscrowContractCall.mockReset();
+    mockTopUpCampaignEscrowContractCall.mockReset();
+    mockExecuteBatchCommissionClaim.mockReset();
     mockFetchXlmBalance.mockResolvedValue("120.5000");
     mockFetchAssetBalances.mockResolvedValue({
       XLM: "120.5000",
@@ -121,6 +169,37 @@ describe("Multi-account Passkey switching (#653)", () => {
     });
     mockGetRoleContractQuery.mockResolvedValue("ADVERTISER");
     mockFundTestnetAccount.mockResolvedValue(true);
+    mockGetTokenAllowanceQuery.mockResolvedValue(0);
+    mockInspectMultiSigAccount.mockResolvedValue(null);
+    mockRegisterUser.mockImplementation((addr: string, role?: string) =>
+      Promise.resolve({ success: true, address: addr, role: role || "AFFILIATE" }),
+    );
+    mockCreateCampaignContractCall.mockResolvedValue({
+      success: true,
+      campaignId: 1,
+      txHash: "tx_mock_1",
+    });
+    mockClaimPayoutContractCall.mockResolvedValue({
+      success: true,
+      txHash: "tx_claim_1",
+      asset: "XLM",
+    });
+    mockRefundCampaignEscrowContractCall.mockResolvedValue({
+      success: true,
+      txHash: "tx_refund_1",
+    });
+    mockTopUpCampaignEscrowContractCall.mockResolvedValue({
+      success: true,
+      txHash: "tx_topup_1",
+      toppedUpAmount: 10,
+    });
+    mockExecuteBatchCommissionClaim.mockResolvedValue({
+      success: true,
+      txHash: "tx_batch_1",
+      totalClaimedXlm: 50,
+      timestamp: Date.now(),
+      campaigns: [],
+    });
   });
 
   afterEach(() => {
@@ -330,21 +409,44 @@ describe("Multi-account Passkey switching (#653)", () => {
       fireEvent.change(labelInput, { target: { value: "  Test Advertiser  " } });
       fireEvent.click(createBtn);
 
+      // Recovery passphrase backup onboarding opens for the newly created named account
       await waitFor(
         () => {
-          expect(screen.getByText("Test Advertiser")).toBeTruthy();
+          expect(screen.getByText(/Save Your 12-Word Passphrase/i)).toBeTruthy();
         },
         { timeout: 5000 },
       );
 
+      const vaultAfterFirst = await loadEncryptedPasskeyVault();
+      expect(vaultAfterFirst).toHaveLength(1);
+      const savedPhraseFirst = await loadPassphraseFromVault(vaultAfterFirst[0].stellarAddress);
+      expect(savedPhraseFirst?.passphrase.split(" ")).toHaveLength(12);
+
+      // Dismiss backup prompt to continue creating a second account in the modal
+      fireEvent.click(screen.getByRole("button", { name: /Close passphrase backup dialog/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText("Test Advertiser")).toBeTruthy();
+      });
+
       // Duplicate label rejected inline; existing account untouched
-      fireEvent.change(labelInput, { target: { value: "test advertiser" } });
-      fireEvent.click(createBtn);
+      const labelInputAfterFirst = screen.getByLabelText(/Create New Named Passkey Account/i);
+      const createBtnAfterFirst = screen.getByTestId("create-named-passkey-btn");
+      fireEvent.change(labelInputAfterFirst, { target: { value: "test advertiser" } });
+      fireEvent.click(createBtnAfterFirst);
       expect(screen.getByTestId("new-label-error").textContent).toMatch(/already exists/i);
 
       // Create second account: Test Affiliate
-      fireEvent.change(labelInput, { target: { value: "Test Affiliate" } });
-      fireEvent.click(createBtn);
+      fireEvent.change(labelInputAfterFirst, { target: { value: "Test Affiliate" } });
+      fireEvent.click(createBtnAfterFirst);
+
+      await waitFor(
+        () => {
+          expect(screen.getByText(/Save Your 12-Word Passphrase/i)).toBeTruthy();
+        },
+        { timeout: 5000 },
+      );
+      fireEvent.click(screen.getByRole("button", { name: /Close passphrase backup dialog/i }));
 
       await waitFor(
         () => {
@@ -489,7 +591,7 @@ describe("Multi-account Passkey switching (#653)", () => {
       const { result } = renderHook(() => useWeb3(), { wrapper });
 
       // Start switching to Account A (in-flight)
-      let switchAPromise!: Promise<void>;
+      let switchAPromise!: Promise<{ refreshed: boolean; superseded?: boolean; error: string | null }>;
       act(() => {
         switchAPromise = result.current.switchPasskeyAccount(addrA);
       });
@@ -502,7 +604,7 @@ describe("Multi-account Passkey switching (#653)", () => {
       });
 
       // Quickly switch to Account B before Account A resolves
-      let switchBPromise!: Promise<void>;
+      let switchBPromise!: Promise<{ refreshed: boolean; superseded?: boolean; error: string | null }>;
       act(() => {
         switchBPromise = result.current.switchPasskeyAccount(addrB);
       });
@@ -692,6 +794,737 @@ describe("Multi-account Passkey switching (#653)", () => {
       );
       fireEvent.click(screen.getByRole("button", { name: /Close passphrase backup dialog/i }));
       expect(onCloseSecond).toHaveBeenCalled();
+    });
+  });
+
+  describe("CodeRabbit review regressions: vault integrity, signing binding, race guards & strict reads", () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <Web3Provider>{children}</Web3Provider>
+    );
+
+    it("rejects malformed Stellar identifiers and accepts valid G... public keys and C... contract IDs", async () => {
+      const validPub = Keypair.random().publicKey();
+      const validContract = StrKey.encodeContract(Buffer.alloc(32, 7));
+
+      expect(isValidStellarIdentifier(validPub)).toBe(true);
+      expect(isValidStellarIdentifier(validContract)).toBe(true);
+      expect(isValidStellarIdentifier("GFAKE_SHORT_NOT_VALID")).toBe(false);
+      expect(isValidStellarIdentifier("G" + "A".repeat(55))).toBe(false); // bad checksum
+
+      await saveEncryptedPasskeyVault([
+        {
+          credentialId: "bad-cred",
+          publicKeySpki: btoa("bad"),
+          stellarAddress: "GSHORTINVALID12345",
+          userName: "Corrupt",
+          createdAt: 1,
+        },
+        {
+          credentialId: "good-pub",
+          publicKeySpki: btoa("good-pub"),
+          stellarAddress: validPub,
+          userName: "Valid Account",
+          createdAt: 2,
+        },
+        {
+          credentialId: "good-contract",
+          publicKeySpki: btoa("good-contract"),
+          stellarAddress: validContract,
+          userName: "Contract Account",
+          createdAt: 3,
+        },
+      ]);
+
+      const loaded = await loadEncryptedPasskeyVault();
+      expect(loaded.map((r) => r.credentialId)).toEqual(["good-pub", "good-contract"]);
+    });
+
+    it("preserves legacy v1 vault when v2 save fails and rejects registerPasskey when persistence fails", async () => {
+      const enc = new TextEncoder();
+      const keyMaterial = await window.crypto.subtle.importKey(
+        "raw",
+        enc.encode("stormsale_passkey_encryption_salt_2026"),
+        "PBKDF2",
+        false,
+        ["deriveKey"],
+      );
+      const legacyKey = await window.crypto.subtle.deriveKey(
+        {
+          name: "PBKDF2",
+          salt: enc.encode("stormsale_vault_kdf_salt"),
+          iterations: 100000,
+          hash: "SHA-256",
+        },
+        keyMaterial,
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt"],
+      );
+
+      const singleAddress = Keypair.random().publicKey();
+      const singleRecord: PasskeyCredentialRecord = {
+        credentialId: "legacy-preserve-cred",
+        publicKeySpki: btoa("legacy-preserve-pk"),
+        stellarAddress: singleAddress,
+        userName: "Preserved Legacy",
+        createdAt: 1700000000000,
+      };
+      const iv = window.crypto.getRandomValues(new Uint8Array(12));
+      const ciphertext = await window.crypto.subtle.encrypt(
+        { name: "AES-GCM", iv },
+        legacyKey,
+        enc.encode(JSON.stringify(singleRecord)),
+      );
+      window.localStorage.setItem(
+        LEGACY_VAULT_STORAGE_KEY,
+        JSON.stringify({ iv: Array.from(iv), data: Array.from(new Uint8Array(ciphertext)) }),
+      );
+
+      const origSetItem = Storage.prototype.setItem;
+      const setItemSpy = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(function (this: Storage, key: string, value: string) {
+          if (key === VAULT_STORAGE_KEY) {
+            throw new Error("QuotaExceededError");
+          }
+          return origSetItem.call(this, key, value);
+        });
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      const loaded = await loadEncryptedPasskeyVault();
+      expect(loaded).toHaveLength(1);
+      expect(loaded[0].stellarAddress).toBe(singleAddress);
+      // Legacy entry MUST remain intact because v2 write failed
+      expect(window.localStorage.getItem(LEGACY_VAULT_STORAGE_KEY)).not.toBeNull();
+      expect(window.localStorage.getItem(VAULT_STORAGE_KEY)).toBeNull();
+
+      // Named registration must reject when vault persistence fails
+      installMockWebAuthn();
+      await expect(
+        registerPasskey("Fail Persist Account", { requireUniqueLabel: true }),
+      ).rejects.toThrow(/QuotaExceededError/i);
+
+      setItemSpy.mockRestore();
+    });
+
+    it("revalidates label uniqueness against the reloaded vault during concurrent registrations (WebAuthn & mock)", async () => {
+      const firstCreate = createDeferred<PublicKeyCredential>();
+      const secondCreate = createDeferred<PublicKeyCredential>();
+      let createCount = 0;
+
+      Object.defineProperty(window, "PublicKeyCredential", {
+        value: function MockPublicKeyCredential() {},
+        configurable: true,
+      });
+      Object.defineProperty(navigator, "credentials", {
+        value: {
+          create: vi.fn(() => {
+            createCount += 1;
+            return createCount === 1 ? firstCreate.promise : secondCreate.promise;
+          }),
+          get: vi.fn(),
+        },
+        configurable: true,
+      });
+
+      const p1 = registerPasskey("QA", { requireUniqueLabel: true });
+      const p2 = registerPasskey("qa", { requireUniqueLabel: true });
+
+      firstCreate.resolve({
+        rawId: new Uint8Array([1, 2, 3, 4]).buffer,
+        response: {
+          attestationObject: new Uint8Array([5, 6]).buffer,
+          getPublicKey: () => new Uint8Array([7, 8]).buffer,
+        },
+      } as unknown as PublicKeyCredential);
+      secondCreate.resolve({
+        rawId: new Uint8Array([9, 10, 11, 12]).buffer,
+        response: {
+          attestationObject: new Uint8Array([13, 14]).buffer,
+          getPublicKey: () => new Uint8Array([15, 16]).buffer,
+        },
+      } as unknown as PublicKeyCredential);
+
+      const settled = await Promise.allSettled([p1, p2]);
+      expect(settled.filter((s) => s.status === "fulfilled")).toHaveLength(1);
+      expect(settled.filter((s) => s.status === "rejected")).toHaveLength(1);
+
+      const vault = await loadEncryptedPasskeyVault();
+      expect(vault).toHaveLength(1);
+
+      // Mock append path also revalidates uniqueness
+      delete (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential;
+      (window as unknown as { __MOCK_PASSKEY__?: boolean }).__MOCK_PASSKEY__ = true;
+      await expect(registerPasskey("QA", { requireUniqueLabel: true })).rejects.toThrow(
+        /already exists/i,
+      );
+      const mockSecond = await registerPasskey("QA Mock Two", { requireUniqueLabel: true });
+      expect(mockSecond.userName).toBe("QA Mock Two");
+    });
+
+    it("keeps CryptoAuthModal open and displays refresh failure when switchPasskeyAccount fails to refresh", async () => {
+      const addrB = Keypair.random().publicKey();
+      await saveEncryptedPasskeyVault([
+        {
+          credentialId: "cred-fail-refresh",
+          publicKeySpki: btoa("pk-fail"),
+          stellarAddress: addrB,
+          userName: "Flaky Account",
+          createdAt: 1700000001000,
+        },
+      ]);
+
+      mockFetchXlmBalance.mockRejectedValueOnce(new Error("Horizon 502 Bad Gateway"));
+      const onClose = vi.fn();
+
+      render(
+        <Web3Provider>
+          <CryptoAuthModal isOpen={true} onClose={onClose} />
+        </Web3Provider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId(`saved-account-${addrB}`)).toBeTruthy();
+      });
+
+      fireEvent.click(screen.getByTestId(`saved-account-${addrB}`));
+
+      await waitFor(() => {
+        expect(screen.getByTestId("crypto-auth-error").textContent).toContain(
+          "Horizon 502 Bad Gateway",
+        );
+      });
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("binds Passkey signing to the selected account and rejects signing with another saved account's key", async () => {
+      const { createMock } = installMockWebAuthn();
+      const first = await registerPasskey("Signer A", { requireUniqueLabel: true });
+      const second = await registerPasskey("Signer B", { requireUniqueLabel: true });
+      expect(createMock).toHaveBeenCalledTimes(2);
+
+      const tx = new TransactionBuilder(new Account(second.stellarAddress, "100"), {
+        fee: "100",
+        networkPassphrase: Networks.TESTNET,
+      })
+        .addOperation(Operation.bumpSequence({ bumpTo: "101" }))
+        .setTimeout(30)
+        .build();
+      const preparedXdr = tx.toXDR();
+
+      // Capture allowCredentials and return B's credential
+      let seenAllowIds: string[] = [];
+      const getSpy = vi.fn(async (opts?: CredentialRequestOptions) => {
+        const allow = opts?.publicKey?.allowCredentials ?? [];
+        seenAllowIds = allow.map((c) => bufferToBase64Url(c.id as ArrayBuffer));
+        const rawChallenge = opts?.publicKey?.challenge as ArrayBuffer;
+        const clientData = JSON.stringify({
+          type: "webauthn.get",
+          challenge: bufferToBase64Url(rawChallenge),
+        });
+        return {
+          rawId: base64UrlToBuffer(second.credentialId).slice().buffer,
+          response: {
+            clientDataJSON: new TextEncoder().encode(clientData).buffer,
+            authenticatorData: new Uint8Array([3, 4]).buffer,
+            signature: new Uint8Array([5, 6]).buffer,
+          },
+        };
+      });
+      Object.defineProperty(navigator, "credentials", {
+        value: { create: createMock, get: getSpy },
+        configurable: true,
+      });
+
+      const signedXdr = await signWalletTransaction(
+        preparedXdr,
+        "passkey",
+        second.stellarAddress,
+      );
+      expect(seenAllowIds).toEqual([second.credentialId]);
+      expect(() =>
+        verifyTransactionSignature(signedXdr, Networks.TESTNET, second.stellarAddress),
+      ).not.toThrow();
+
+      // Now simulate an authenticator returning A's credential when B is selected — MUST fail closed!
+      const rogueGetSpy = vi.fn(async (opts?: CredentialRequestOptions) => {
+        const rawChallenge = opts?.publicKey?.challenge as ArrayBuffer;
+        const clientData = JSON.stringify({
+          type: "webauthn.get",
+          challenge: bufferToBase64Url(rawChallenge),
+        });
+        return {
+          rawId: base64UrlToBuffer(first.credentialId).slice().buffer,
+          response: {
+            clientDataJSON: new TextEncoder().encode(clientData).buffer,
+            authenticatorData: new Uint8Array([3, 4]).buffer,
+            signature: new Uint8Array([5, 6]).buffer,
+          },
+        };
+      });
+      Object.defineProperty(navigator, "credentials", {
+        value: { create: createMock, get: rogueGetSpy },
+        configurable: true,
+      });
+
+      await expect(
+        signXdrWithPasskey(preparedXdr, Networks.TESTNET, second.stellarAddress),
+      ).rejects.toBeInstanceOf(PasskeyVerificationError);
+    });
+
+    it("exposes live HTTP and Soroban simulation failures through the real stellar query helpers while preserving valid 404/absent results", async () => {
+      const actualStellar =
+        await vi.importActual<typeof import("../lib/stellar")>("../lib/stellar");
+      const addr = Keypair.random().publicKey();
+
+      // 1. Real fetchXlmBalance: HTTP 500 throws when throwOnError is true, 404 returns Unfunded
+      const horizonSpy = vi
+        .spyOn(rpcFallbackManager, "executeHorizonFetchWithFallback")
+        .mockResolvedValueOnce(new Response("Service Unavailable", { status: 503 }))
+        .mockResolvedValueOnce(new Response("Not Found", { status: 404 }));
+
+      await expect(
+        actualStellar.fetchXlmBalance(addr, { throwOnError: true }),
+      ).rejects.toThrow(/HTTP 503/);
+      await expect(
+        actualStellar.fetchXlmBalance(addr, { throwOnError: true }),
+      ).resolves.toBe("0.0000000 (Unfunded)");
+      horizonSpy.mockRestore();
+
+      // 2. Real fetchAssetBalances: HTTP 500 throws when throwOnError is true, 404 returns zeroes
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(new Response("Internal Error", { status: 500 }))
+        .mockResolvedValueOnce(new Response("Not Found", { status: 404 }));
+
+      await expect(
+        actualStellar.fetchAssetBalances(addr, { throwOnError: true }),
+      ).rejects.toThrow(/HTTP 500/);
+      await expect(
+        actualStellar.fetchAssetBalances(addr, { throwOnError: true }),
+      ).resolves.toEqual({ XLM: "0.00", USDC: "0.00", EURC: "0.00" });
+      fetchSpy.mockRestore();
+
+      // 3. Real getRoleContractQuery: failed simulation throws when throwOnError is true, absent role returns null
+      const originalContractId = STELLAR_CONFIG.contractId;
+      (STELLAR_CONFIG as { contractId: string }).contractId = StrKey.encodeContract(
+        Buffer.alloc(32, 9),
+      );
+      const simErrorSpy = vi
+        .spyOn(rpcFallbackManager, "executeWithFallback")
+        .mockImplementationOnce(async (fn) =>
+          fn(
+            {
+              simulateTransaction: vi.fn().mockResolvedValue({
+                id: "1",
+                latestLedger: 1,
+                error: "HostError: contract trapped",
+              }),
+            } as unknown as rpc.Server,
+            {} as never,
+          ),
+        )
+        .mockImplementationOnce(async (fn) =>
+          fn(
+            {
+              simulateTransaction: vi.fn().mockResolvedValue({
+                id: "2",
+                latestLedger: 1,
+                transactionData: {},
+                result: { retval: xdr.ScVal.scvVoid() },
+                events: [],
+                minResourceFee: "100",
+              }),
+            } as unknown as rpc.Server,
+            {} as never,
+          ),
+        );
+
+      try {
+        await expect(
+          actualStellar.getRoleContractQuery(addr, { throwOnError: true }),
+        ).rejects.toThrow(/HostError: contract trapped/);
+        await expect(
+          actualStellar.getRoleContractQuery(addr, { throwOnError: true }),
+        ).resolves.toBeNull();
+      } finally {
+        (STELLAR_CONFIG as { contractId: string }).contractId = originalContractId;
+        simErrorSpy.mockRestore();
+      }
+    });
+
+    it("preserves role query errors when a subsequent balance refresh succeeds", async () => {
+      const addr = Keypair.random().publicKey();
+      mockFetchXlmBalance.mockResolvedValueOnce("100.0000");
+      mockFetchAssetBalances.mockResolvedValueOnce({ XLM: "100.0000", USDC: "0.00", EURC: "0.00" });
+      mockGetRoleContractQuery.mockRejectedValueOnce(new Error("Role RPC unavailable"));
+
+      const { result } = renderHook(() => useWeb3(), { wrapper });
+
+      await act(async () => {
+        await result.current.switchPasskeyAccount(addr);
+      });
+      expect(result.current.accountDataError).toContain("Role RPC unavailable");
+
+      mockFetchXlmBalance.mockResolvedValueOnce("150.0000");
+      mockFetchAssetBalances.mockResolvedValueOnce({ XLM: "150.0000", USDC: "5.00", EURC: "0.00" });
+
+      await act(async () => {
+        await result.current.refreshBalances();
+      });
+
+      expect(result.current.xlmBalance).toBe("150.0000");
+      expect(result.current.accountDataError).toContain("Role RPC unavailable");
+    });
+
+    it("guards hydration, auxiliary multisig/allowance helpers, updateUserRole, and authenticateSep10 against account switches", async () => {
+      const addrA = Keypair.random().publicKey();
+      const addrB = Keypair.random().publicKey();
+
+      savePersistedWalletSession({
+        connectorType: "passkey",
+        userAddress: addrA,
+        network: "TESTNET",
+        userRole: "ADVERTISER",
+        persistedAt: Date.now(),
+      });
+
+      const multiSigA = createDeferred<{
+        accountId: string;
+        isMultiSig: boolean;
+        thresholds: { low: number; med: number; high: number };
+        signers: never[];
+      } | null>();
+      const allowanceA = createDeferred<number>();
+      const roleUpdateA = createDeferred<{ success: boolean; address: string; role: string }>();
+
+      mockInspectMultiSigAccount.mockImplementation((addr: string) =>
+        addr === addrA
+          ? multiSigA.promise
+          : Promise.resolve({
+              accountId: addrB,
+              isMultiSig: false,
+              thresholds: { low: 1, med: 1, high: 1 },
+              signers: [],
+            }),
+      );
+      mockGetTokenAllowanceQuery.mockImplementation((owner: string) =>
+        owner === addrA ? allowanceA.promise : Promise.resolve(42),
+      );
+
+      const { result } = renderHook(() => useWeb3(), { wrapper });
+
+      // Start an in-flight role update and SEP-10 auth for A before switching to B
+      mockRegisterUser.mockImplementationOnce(() => roleUpdateA.promise);
+      let pendingRoleUpdate!: Promise<void>;
+      act(() => {
+        pendingRoleUpdate = result.current.updateUserRole("ADMIN");
+      });
+
+      const sep10Deferred = createDeferred<Response>();
+      const staleSep10Promise = authenticateWithSep10(addrA, "ADVERTISER", false, undefined, {
+        fetchFn: () => sep10Deferred.promise,
+        shouldCommit: () => false,
+      });
+
+      // Switch to B while A's hydration and role update are still pending
+      mockFetchXlmBalance.mockResolvedValueOnce("300.0000");
+      mockFetchAssetBalances.mockResolvedValueOnce({ XLM: "300.0000", USDC: "20.00", EURC: "0.00" });
+      mockGetRoleContractQuery.mockResolvedValueOnce("AFFILIATE");
+
+      await act(async () => {
+        await result.current.switchPasskeyAccount(addrB);
+      });
+
+      expect(result.current.userAddress).toBe(addrB);
+      expect(result.current.userRole).toBe("AFFILIATE");
+      expect(result.current.tokenAllowance).toBe(42);
+      expect(result.current.isMultiSigAccount).toBe(false);
+
+      // Now settle A's delayed hydration, multisig, allowance, role update, and SEP-10 auth
+      await act(async () => {
+        multiSigA.resolve({
+          accountId: addrA,
+          isMultiSig: true,
+          thresholds: { low: 2, med: 2, high: 2 },
+          signers: [],
+        });
+        allowanceA.resolve(9999);
+        roleUpdateA.resolve({ success: true, address: addrA, role: "ADMIN" });
+        sep10Deferred.resolve(
+          new Response(JSON.stringify({ transaction: "AAAA" }), { status: 200 }),
+        );
+        await pendingRoleUpdate;
+        await staleSep10Promise;
+      });
+
+      // B's state and persisted session MUST remain untouched
+      expect(result.current.userAddress).toBe(addrB);
+      expect(result.current.userRole).toBe("AFFILIATE");
+      expect(result.current.tokenAllowance).toBe(42);
+      expect(result.current.isMultiSigAccount).toBe(false);
+      expect(loadPersistedWalletSession()?.userAddress).toBe(addrB);
+      expect(getActiveSep10Session()).toBeNull();
+      expect(window.localStorage.getItem(STORAGE_KEY_SEP10_SESSION)).toBeNull();
+    });
+
+    it("releases loading state when switching to Demo mid-switch and skips stale optimistic rollbacks", async () => {
+      const addrA = Keypair.random().publicKey();
+      const addrB = Keypair.random().publicKey();
+      const { result } = renderHook(() => useWeb3(), { wrapper });
+
+      // 1. Start a slow switch to A, then switch to Demo -> isAccountDataLoading must clear
+      const slowXlm = createDeferred<string>();
+      mockFetchXlmBalance.mockReturnValueOnce(slowXlm.promise);
+      mockFetchAssetBalances.mockReturnValueOnce(createDeferred().promise);
+      mockGetRoleContractQuery.mockReturnValueOnce(createDeferred().promise);
+
+      act(() => {
+        void result.current.switchPasskeyAccount(addrA);
+      });
+      await waitFor(() => {
+        expect(result.current.isAccountDataLoading).toBe(true);
+      });
+
+      await act(async () => {
+        await result.current.connectWallet("demo");
+      });
+      expect(result.current.isAccountDataLoading).toBe(false);
+      expect(result.current.connectorType).toBe("demo");
+
+      // 2. Stale optimistic rollback on account A must not overwrite account B's balances
+      mockFetchXlmBalance.mockResolvedValueOnce("100.0000");
+      mockFetchAssetBalances.mockResolvedValueOnce({ XLM: "100.0000", USDC: "10.00", EURC: "0.00" });
+      mockGetRoleContractQuery.mockResolvedValueOnce("ADVERTISER");
+
+      await act(async () => {
+        await result.current.switchPasskeyAccount(addrA);
+      });
+
+      const txDeferred = createDeferred<{ success: boolean; campaignId: number; txHash: string }>();
+      txQueueManager.sequenceFetcher = vi.fn().mockResolvedValue("100");
+      mockCreateCampaignContractCall.mockReturnValueOnce(txDeferred.promise);
+
+      let pendingCampaign!: Promise<unknown>;
+      act(() => {
+        pendingCampaign = result.current.createCampaignOnChain("Race Campaign", 25, 10, 3600, "XLM");
+      });
+
+      await waitFor(() => {
+        expect(mockCreateCampaignContractCall).toHaveBeenCalledTimes(1);
+      });
+
+      // Switch to B while A's campaign tx is still in flight
+      mockFetchXlmBalance.mockResolvedValueOnce("500.0000");
+      mockFetchAssetBalances.mockResolvedValueOnce({ XLM: "500.0000", USDC: "80.00", EURC: "0.00" });
+      mockGetRoleContractQuery.mockResolvedValueOnce("AFFILIATE");
+
+      await act(async () => {
+        await result.current.switchPasskeyAccount(addrB);
+      });
+
+      expect(result.current.xlmBalance).toBe("500.0000");
+
+      // Fail A's in-flight tx -> error must still reject, but B's 500.0000 XLM MUST NOT be rolled back to A's 100.0000
+      const rejectionAssertion = expect(pendingCampaign).rejects.toThrow(/Tx A failed/);
+      txDeferred.reject(new Error("Tx A failed"));
+      await rejectionAssertion;
+      expect(result.current.userAddress).toBe(addrB);
+      expect(result.current.xlmBalance).toBe("500.0000");
+      expect(result.current.assetBalances.USDC).toBe("80.00");
+    });
+
+    it("triggers automatic Testnet Friendbot funding when registering a new unfunded named account", async () => {
+      installMockWebAuthn();
+      mockFetchXlmBalance
+        .mockResolvedValueOnce("0.0000000 (Unfunded)")
+        .mockResolvedValue("10000.0000");
+      mockFetchAssetBalances.mockResolvedValue({ XLM: "0.00", USDC: "0.00", EURC: "0.00" });
+      mockGetRoleContractQuery.mockResolvedValue(null);
+
+      const { result } = renderHook(() => useWeb3(), { wrapper });
+
+      let createdAddr = "";
+      await act(async () => {
+        const rec = await result.current.registerPasskeyAccount("Fresh Funded QA");
+        createdAddr = rec.stellarAddress;
+      });
+
+      await waitFor(() => {
+        expect(mockFundTestnetAccount).toHaveBeenCalledWith(createdAddr);
+      });
+    });
+
+    it("covers same-generation rollback, disconnected multisig clear, SEP-10 stale commit guards, and guarded Soroban delayed refreshes", async () => {
+      const { createMock } = installMockWebAuthn();
+      const first = await registerPasskey("Ops Account A", { requireUniqueLabel: true });
+      const second = await registerPasskey("Ops Account B", { requireUniqueLabel: true });
+
+      const { result } = renderHook(() => useWeb3(), { wrapper });
+
+      // Disconnected multisig refresh clears cleanly
+      await act(async () => {
+        const res = await result.current.refreshMultiSigInfo();
+        expect(res).toBeNull();
+      });
+
+      // Mock & live SEP-10 shouldCommit: false skips session persistence
+      const staleMockSep10 = await authenticateWithSep10(
+        first.stellarAddress,
+        "ADVERTISER",
+        true,
+        undefined,
+        { shouldCommit: () => false },
+      );
+      expect(staleMockSep10.success).toBe(false);
+      expect(getActiveSep10Session()).toBeNull();
+
+      // Live SEP-10 with shouldCommit: false after token exchange must not persist
+      const challengeTx = new TransactionBuilder(new Account(first.stellarAddress, "0"), {
+        fee: "100",
+        networkPassphrase: Networks.TESTNET,
+      })
+        .addOperation(Operation.bumpSequence({ bumpTo: "1" }))
+        .setTimeout(30)
+        .build();
+      Object.defineProperty(navigator, "credentials", {
+        value: {
+          create: createMock,
+          get: vi.fn(async (opts?: CredentialRequestOptions) => {
+            const rawChallenge = opts?.publicKey?.challenge as ArrayBuffer;
+            const clientData = JSON.stringify({
+              type: "webauthn.get",
+              challenge: bufferToBase64Url(rawChallenge),
+            });
+            return {
+              rawId: base64UrlToBuffer(first.credentialId).slice().buffer,
+              response: {
+                clientDataJSON: new TextEncoder().encode(clientData).buffer,
+                authenticatorData: new Uint8Array([3, 4]).buffer,
+                signature: new Uint8Array([5, 6]).buffer,
+              },
+            };
+          }),
+        },
+        configurable: true,
+      });
+
+      const liveFetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              transaction: challengeTx.toXDR(),
+              network_passphrase: Networks.TESTNET,
+            }),
+            { status: 200 },
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ token: "stale.jwt.token", role: "ADVERTISER" }), {
+            status: 200,
+          }),
+        );
+      const staleLiveSep10 = await authenticateWithSep10(
+        first.stellarAddress,
+        "ADVERTISER",
+        false,
+        undefined,
+        {
+          connectorType: "passkey",
+          fetchFn: liveFetchMock as unknown as typeof fetch,
+          apiBaseUrl: "https://api.example.com",
+          shouldCommit: () => false,
+        },
+      );
+      expect(staleLiveSep10.success).toBe(false);
+      expect(getActiveSep10Session()).toBeNull();
+
+      // Switch to B and verify signWalletTransaction binds automatically via activePasskeyAccount
+      await act(async () => {
+        await result.current.switchPasskeyAccount(second.stellarAddress);
+      });
+      const txForB = new TransactionBuilder(new Account(second.stellarAddress, "10"), {
+        fee: "100",
+        networkPassphrase: Networks.TESTNET,
+      })
+        .addOperation(Operation.bumpSequence({ bumpTo: "11" }))
+        .setTimeout(30)
+        .build();
+      Object.defineProperty(navigator, "credentials", {
+        value: {
+          create: createMock,
+          get: vi.fn(async (opts?: CredentialRequestOptions) => {
+            const rawChallenge = opts?.publicKey?.challenge as ArrayBuffer;
+            const clientData = JSON.stringify({
+              type: "webauthn.get",
+              challenge: bufferToBase64Url(rawChallenge),
+            });
+            return {
+              rawId: base64UrlToBuffer(second.credentialId).slice().buffer,
+              response: {
+                clientDataJSON: new TextEncoder().encode(clientData).buffer,
+                authenticatorData: new Uint8Array([3, 4]).buffer,
+                signature: new Uint8Array([5, 6]).buffer,
+              },
+            };
+          }),
+        },
+        configurable: true,
+      });
+      const autoBoundSigned = await signWalletTransaction(txForB.toXDR(), "passkey");
+      expect(() =>
+        verifyTransactionSignature(autoBoundSigned, Networks.TESTNET, second.stellarAddress),
+      ).not.toThrow();
+
+      // Same-generation optimistic failure DOES roll back B's balance
+      txQueueManager.sequenceFetcher = vi.fn().mockResolvedValue("100");
+      mockCreateCampaignContractCall.mockRejectedValueOnce(new Error("Same-gen fail"));
+      await expect(
+        act(async () => {
+          await result.current.createCampaignOnChain("Rollback Campaign", 20, 10, 3600, "XLM");
+        }),
+      ).rejects.toThrow(/Same-gen fail/);
+      expect(result.current.xlmBalance).toBe("120.5000");
+
+      // Guarded delayed refreshes in Soroban ops execute on same generation and skip after switch
+      vi.useFakeTimers();
+      try {
+        await act(async () => {
+          await result.current.createCampaignOnChain("Camp 1", 10, 10, 3600, "XLM");
+          await result.current.claimPayoutOnChain(1, "XLM", 5);
+          await result.current.refundCampaignEscrow(1);
+          await result.current.topUpCampaignEscrow(1, 10, "XLM");
+          await result.current.batchClaimPayoutsOnChain([]);
+        });
+
+        const callsBeforeTimer = mockFetchXlmBalance.mock.calls.length;
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1600);
+        });
+        expect(mockFetchXlmBalance.mock.calls.length).toBeGreaterThan(callsBeforeTimer);
+
+        // Now schedule a delayed refresh on B, switch to A before timer fires, and ensure B's delayed refresh is skipped
+        await act(async () => {
+          await result.current.claimPayoutOnChain(2, "XLM", 5);
+        });
+        const callsBeforeSwitch = mockFetchXlmBalance.mock.calls.length;
+        await act(async () => {
+          await result.current.switchPasskeyAccount(first.stellarAddress);
+        });
+        const callsAfterSwitch = mockFetchXlmBalance.mock.calls.length;
+        expect(callsAfterSwitch).toBeGreaterThan(callsBeforeSwitch);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1600);
+        });
+        // No extra refresh call for old account B after switching to A
+        const callsForB = mockFetchXlmBalance.mock.calls
+          .slice(callsAfterSwitch)
+          .filter((c) => c[0] === second.stellarAddress);
+        expect(callsForB).toHaveLength(0);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

@@ -34,6 +34,16 @@ export function extractTransactionError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export interface SwitchPasskeyAccountOptions {
+  autoFundIfUnfunded?: boolean;
+}
+
+export interface SwitchPasskeyAccountResult {
+  refreshed: boolean;
+  superseded?: boolean;
+  error: string | null;
+}
+
 export type TransactionAnnouncementAmount<T> = string | ((result?: T) => string | undefined);
 
 export interface Web3ContextType {
@@ -126,7 +136,10 @@ export interface Web3ContextType {
   ) => Promise<ExecuteSplitResult>;
 
   registerPasskeyAccount: (userName?: string) => Promise<PasskeyCredentialRecord>;
-  switchPasskeyAccount: (stellarAddress: string) => Promise<void>;
+  switchPasskeyAccount: (
+    stellarAddress: string,
+    options?: SwitchPasskeyAccountOptions,
+  ) => Promise<SwitchPasskeyAccountResult>;
   isAccountDataLoading: boolean;
   accountDataError: string | null;
 
@@ -136,6 +149,7 @@ export interface Web3ContextType {
     spender?: string,
     assetCode?: SupportedEscrowAssetCode,
     ownerAddress?: string,
+    requestId?: number,
   ) => Promise<number>;
   approveTokenAllowance: (
     amount: number,
@@ -159,7 +173,10 @@ export interface Web3ContextType {
   activeMultiSigDescription: string | null;
   openMultiSigModal: (initialXdr?: string, actionDescription?: string) => void;
   closeMultiSigModal: () => void;
-  refreshMultiSigInfo: (address?: string) => Promise<MultiSigAccountInfo | null>;
+  refreshMultiSigInfo: (
+    address?: string,
+    shouldCommit?: () => boolean,
+  ) => Promise<MultiSigAccountInfo | null>;
 
   // RPC Fallback & Multi-Endpoint Status (#109)
   activeRpcEndpoint: RpcEndpointStatus;

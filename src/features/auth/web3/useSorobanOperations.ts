@@ -37,12 +37,15 @@ interface UseSorobanOperationsParams {
   refreshBalance: (
     address: string,
     overrideConnector?: WalletType,
+    requestId?: number,
   ) => Promise<string | void | undefined>;
   refreshTokenAllowance: (
     spender?: string,
     assetCode?: SupportedEscrowAssetCode,
     ownerAddress?: string,
+    requestId?: number,
   ) => Promise<number>;
+  getAccountGeneration?: () => number;
   executeWithOptimismAndQueue: <T>(
     actionType: string,
     description: string,
@@ -88,8 +91,29 @@ export function useSorobanOperations({
   setTokenAllowance,
   refreshBalance,
   refreshTokenAllowance,
+  getAccountGeneration,
   executeWithOptimismAndQueue,
 }: UseSorobanOperationsParams) {
+  const scheduleGuardedRefresh = (
+    targetAddress: string,
+    originGeneration: number | undefined,
+    delayMs: number,
+    allowanceAssetCode?: SupportedEscrowAssetCode,
+  ) => {
+    setTimeout(() => {
+      if (
+        originGeneration !== undefined &&
+        getAccountGeneration &&
+        getAccountGeneration() !== originGeneration
+      ) {
+        return;
+      }
+      void refreshBalance(targetAddress, undefined, originGeneration);
+      if (allowanceAssetCode) {
+        void refreshTokenAllowance(undefined, allowanceAssetCode, targetAddress, originGeneration);
+      }
+    }, delayMs);
+  };
   const createCampaignOnChain = (
     name: string,
     budgetAmount: number,
@@ -98,6 +122,7 @@ export function useSorobanOperations({
     assetCode: SupportedEscrowAssetCode = "XLM",
   ) => {
     if (!userAddress) throw new Error("Wallet not connected");
+    const originGeneration = getAccountGeneration?.();
 
     return executeWithOptimismAndQueue(
       "create_campaign",
@@ -170,10 +195,7 @@ export function useSorobanOperations({
               status: "created",
             });
           }
-          setTimeout(() => {
-            refreshBalance(userAddress);
-            refreshTokenAllowance(undefined, assetCode);
-          }, 1000);
+          scheduleGuardedRefresh(userAddress, originGeneration, 1000, assetCode);
           return res;
         }
 
@@ -275,6 +297,7 @@ export function useSorobanOperations({
     payoutAmount?: number,
   ) => {
     if (!userAddress) throw new Error("Wallet not connected");
+    const originGeneration = getAccountGeneration?.();
     if (isAffiliatePaused(userAddress)) {
       throw new Error(
         `Payout claim rejected: Affiliate address ${userAddress} is paused due to fraud risk review.`,
@@ -322,8 +345,8 @@ export function useSorobanOperations({
               status: "claimed",
             });
           }
-          void refreshBalance(userAddress);
-          setTimeout(() => refreshBalance(userAddress), 1500);
+          void refreshBalance(userAddress, undefined, originGeneration);
+          scheduleGuardedRefresh(userAddress, originGeneration, 1500);
           return res;
         }
 
@@ -373,6 +396,7 @@ export function useSorobanOperations({
 
   const refundCampaignEscrow = async (campaignId: number) => {
     if (!userAddress) throw new Error("Wallet not connected");
+    const originGeneration = getAccountGeneration?.();
 
     return executeWithOptimismAndQueue(
       "refund_escrow",
@@ -395,8 +419,8 @@ export function useSorobanOperations({
             campaignId,
             connectorType,
           );
-          void refreshBalance(userAddress);
-          setTimeout(() => refreshBalance(userAddress), 1500);
+          void refreshBalance(userAddress, undefined, originGeneration);
+          scheduleGuardedRefresh(userAddress, originGeneration, 1500);
           announceCampaignsChanged();
           return res;
         }
@@ -419,6 +443,7 @@ export function useSorobanOperations({
     assetCode: SupportedEscrowAssetCode = "XLM",
   ) => {
     if (!userAddress) throw new Error("Wallet not connected");
+    const originGeneration = getAccountGeneration?.();
 
     return executeWithOptimismAndQueue(
       "topup_escrow",
@@ -455,10 +480,7 @@ export function useSorobanOperations({
             connectorType,
             assetCode,
           );
-          setTimeout(() => {
-            refreshBalance(userAddress);
-            refreshTokenAllowance(undefined, assetCode);
-          }, 1000);
+          scheduleGuardedRefresh(userAddress, originGeneration, 1000, assetCode);
           announceCampaignsChanged();
           return res;
         }
@@ -495,6 +517,7 @@ export function useSorobanOperations({
     autoSwap?: AutoSwapConfig | null,
   ) => {
     if (!userAddress) throw new Error("Wallet not connected");
+    const originGeneration = getAccountGeneration?.();
     if (isAffiliatePaused(userAddress)) {
       throw new Error(
         `Payout claim rejected: Affiliate address ${userAddress} is paused due to fraud risk review.`,
@@ -516,9 +539,15 @@ export function useSorobanOperations({
       autoSwap,
     );
     if (isSandboxConnector(connectorType)) {
-      setXlmBalance((prev) => (parseFloat(prev || "0") + res.totalClaimedXlm).toFixed(2));
+      if (
+        originGeneration === undefined ||
+        !getAccountGeneration ||
+        getAccountGeneration() === originGeneration
+      ) {
+        setXlmBalance((prev) => (parseFloat(prev || "0") + res.totalClaimedXlm).toFixed(2));
+      }
     } else {
-      setTimeout(() => refreshBalance(userAddress), 1000);
+      scheduleGuardedRefresh(userAddress, originGeneration, 1000);
     }
     return res;
   };
