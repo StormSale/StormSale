@@ -9,7 +9,6 @@ export { AutoTopUpSettingsModal } from "./campaigns/AutoTopUpSettingsModal";
 export { ManualTopUpModal } from "./campaigns/ManualTopUpModal";
 
 export { CreateCampaignForm } from "../../components/advertiser/CreateCampaignForm";
-export { CreateCampaignWizard } from "../../components/advertiser/CreateCampaignWizard";
 export { CampaignCreationModal } from "../../components/advertiser/CampaignCreationModal";
 export { BatchCancelConfirmationModal } from "../../components/advertiser/BatchCancelConfirmationModal";
 export { WebhookManager } from "../../components/advertiser/WebhookManager";

@@ -142,14 +142,15 @@ describe("CreateCampaignForm coverage", () => {
   it("renders the reserve panel and supports its controls", async () => {
     await renderForm();
 
-    expect(container.textContent).toContain("Escrow Capacity");
+    expect(container.textContent).toContain("Available to lock");
     expect(container.textContent).toContain("10 XLM");
 
     await click(buttonByText("Max"));
     expect(inputByPlaceholder("e.g., 1000").value).toBe("10");
 
-    await click(buttonByText("24 Hours"));
-    expect(inputByPlaceholder("Or enter custom period in seconds").value).toBe("86400");
+    await click(buttonByText("1 day"));
+    expect(buttonByText("1 day").getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).toContain("Affiliates can withdraw 1 day after a sale.");
 
     const refresh = container.querySelector<HTMLButtonElement>(
       'button[title="Refresh token allowance"]',
@@ -163,15 +164,12 @@ describe("CreateCampaignForm coverage", () => {
 
   it("updates the selected settlement asset", async () => {
     await renderForm();
-    const select = container.querySelector<HTMLSelectElement>("#asset-selector")!;
+    const usdc = container.querySelector<HTMLButtonElement>('[data-testid="asset-option-USDC"]')!;
+    await click(usdc);
 
-    await act(async () => {
-      select.value = "USDC";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-
+    expect(usdc.getAttribute("aria-checked")).toBe("true");
     expect(container.textContent).toContain("USD Coin");
-    expect(container.textContent).toContain("Circle SAC Token");
+    expect(container.textContent).toContain("in USDC, from a budget");
   });
 
   it("disables escrow when the budget exceeds the spendable balance", async () => {

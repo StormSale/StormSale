@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { navigateTo } from "../../lib/appNavigation";
 import {
   BriefcaseBusiness,
   Check,
@@ -40,7 +41,7 @@ export function UserMenu({ onNavigate, compact = false }: UserMenuProps) {
     <WalletUserMenu
       key={userAddress}
       userAddress={userAddress}
-      onNavigate={onNavigate}
+      onNavigate={onNavigate ?? navigateTo}
       compact={compact}
     />
   );
@@ -345,7 +346,7 @@ function WalletUserMenu({
               className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-zinc-700 hover:bg-slate-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
             >
               <Wallet className="h-4 w-4" aria-hidden="true" />
-              Funds: add, cash out, swap
+              Add money, cash out & swap
             </button>
             <button
               type="button"

@@ -13,6 +13,7 @@ import { RpcStatusModal } from "./components/shared/RpcStatusModal";
 import { ZKProofVerifierModal } from "./components/affiliate/ZKProofVerifierModal";
 import { parseProofFromUrl } from "./lib/zkProofEngine";
 import { parseRecruiterInviteFromUrl } from "./lib/referralTree";
+import { NAVIGATE_EVENT } from "./lib/appNavigation";
 import type { ZKRevenueProof } from "./types/zkProof";
 import { loadBrandConfig } from "./lib/branding";
 import { useCheckoutAttribution } from "./hooks/useCheckoutAttribution";
@@ -230,6 +231,18 @@ function Router() {
     if (window.location.pathname.startsWith("/funds") || params.get("view") === "funds") {
       setCurrentPage("funds");
     }
+  }, [setCurrentPage]);
+  // Links without an onNavigate prop (sidebar menu, "Add money" in forms).
+  useEffect(() => {
+    const onNavigateEvent = (event: Event) => {
+      const page = (event as CustomEvent<unknown>).detail;
+      if (typeof page === "string" && VALID_PAGES.includes(page as Page)) {
+        setCurrentPage(page as Page);
+        window.scrollTo?.({ top: 0 });
+      }
+    };
+    window.addEventListener(NAVIGATE_EVENT, onNavigateEvent);
+    return () => window.removeEventListener(NAVIGATE_EVENT, onNavigateEvent);
   }, [setCurrentPage]);
   const [activeBrandSubdomain, setActiveBrandSubdomain] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;

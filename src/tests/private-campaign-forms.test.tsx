@@ -232,7 +232,7 @@ function fillCampaign({ budget = "100" } = {}) {
   });
   fireEvent.change(screen.getByPlaceholderText("e.g., 15 for 15%"), { target: { value: "10" } });
   fireEvent.change(screen.getByPlaceholderText("e.g., 1000"), { target: { value: budget } });
-  fireEvent.click(screen.getByRole("button", { name: "24 Hours" }));
+  fireEvent.click(screen.getByRole("button", { name: "1 day" }));
 }
 
 // The reserve-aware submit guard waits for the account reserve lookup to settle,
@@ -375,7 +375,7 @@ describe("CreateCampaignForm", () => {
     render(<CreateCampaignForm />);
     await waitFor(() => expect(web3.refreshTokenAllowance).toHaveBeenCalled());
     fillCampaign();
-    await screen.findByText(/Escrow Ready/);
+    await screen.findByText(/one signature launches it/);
     await submitCampaign();
     await waitFor(() => expect(titles()).toContain("Campaign Escrow Live on Stellar!"));
     expect(web3.approveTokenAllowance).not.toHaveBeenCalled();
@@ -407,12 +407,11 @@ describe("CreateCampaignForm", () => {
   it("refreshes the allowance on request and switches the escrow asset", async () => {
     web3.refreshTokenAllowance.mockResolvedValue(42);
     render(<CreateCampaignForm />);
+    fireEvent.change(screen.getByPlaceholderText("e.g., 1000"), { target: { value: "10" } });
     fireEvent.click(screen.getByTitle("Refresh token allowance"));
     await waitFor(() => expect(titles()).toContain("Allowance Refreshed"));
 
-    fireEvent.change(screen.getByLabelText("Escrow Settlement Currency"), {
-      target: { value: "USDC" },
-    });
+    fireEvent.click(screen.getByRole("radio", { name: /USDC/ }));
     await waitFor(() =>
       expect(web3.refreshTokenAllowance).toHaveBeenLastCalledWith(undefined, "USDC"),
     );

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 /**
- * CreateCampaignForm and CreateCampaignWizard against a configured contract:
+ * CreateCampaignForm against a configured contract:
  * the on-chain role check (#694), the simulated fee (#697) and the receipt
  * (#698). The RPC reads are stubbed at the advertiserLive boundary.
  */
@@ -39,7 +39,6 @@ vi.mock("../lib/advertiserLive", async (importOriginal) => {
 });
 
 import { CreateCampaignForm } from "../components/advertiser/CreateCampaignForm";
-import { CreateCampaignWizard } from "../components/advertiser/CreateCampaignWizard";
 import { CAMPAIGNS_CHANGED_EVENT } from "../lib/advertiserLive";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -268,102 +267,5 @@ describe("CreateCampaignForm live pre-flight", () => {
     expect(byTestId("campaign-receipt-link")).toBeNull();
     // No confirmed live id, so no metadata may be POSTed for it (#702).
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-});
-
-describe("CreateCampaignWizard live flow", () => {
-  async function goToEscrowStep() {
-    await mount(<CreateCampaignWizard />);
-    await act(async () => buttonByText("Next: Budget").click());
-    await act(async () => buttonByText("Next: Escrow").click());
-  }
-
-  it("signs with the entered values and shows the real receipt and link (#697, #698)", async () => {
-    const onCampaignCreated = vi.fn();
-    await mount(<CreateCampaignWizard onCampaignCreated={onCampaignCreated} />);
-    await act(async () => buttonByText("Next: Budget").click());
-    await act(async () => buttonByText("Next: Escrow").click());
-    await waitFor(() => expect(byTestId("funding-breakdown-sum")).not.toBeNull(), {
-      timeout: 2000,
-    });
-    expect(byTestId("funding-breakdown-sum")!.textContent).toContain("1,000 USDC budget");
-
-    await act(async () => byTestId("wizard-sign-escrow")!.click());
-    expect(web3.current.createCampaignOnChain).toHaveBeenCalledWith(
-      "Summer Promo 2026",
-      1000,
-      10,
-      86400,
-      "USDC",
-    );
-    expect(onCampaignCreated).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 7, txHash: HASH }),
-    );
-    expect(byTestId("campaign-receipt-tx")!.getAttribute("href")).toContain(`/tx/${HASH}`);
-
-    await act(async () => buttonByText("Next: Review").click());
-    await act(async () => buttonByText("Next: Generate").click());
-    const link = byTestId("shareable-affiliate-link") as HTMLInputElement;
-    expect(link.value).toBe(`${window.location.origin}/c/7?ref=${ADDRESS}`);
-    await act(async () => byTestId("copy-affiliate-link")!.click());
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(link.value);
-  });
-
-  it("blocks unauthorized roles before the wallet prompt (#694)", async () => {
-    live.role.mockResolvedValue("Auditor");
-    await goToEscrowStep();
-    await waitFor(() => expect(byTestId("advertiser-role-banner")).not.toBeNull());
-    expect((byTestId("wizard-sign-escrow") as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it("has no fallback id or hash when the contract result is unreadable (#698)", async () => {
-    web3.current = makeWeb3({
-      createCampaignOnChain: vi.fn().mockResolvedValue({ campaignId: null, txHash: undefined }),
-    });
-    await goToEscrowStep();
-    await waitFor(() => expect(byTestId("funding-breakdown-sum")).not.toBeNull(), {
-      timeout: 2000,
-    });
-    await act(async () => byTestId("wizard-sign-escrow")!.click());
-    expect(byTestId("campaign-receipt-no-tx")).not.toBeNull();
-    expect(byTestId("campaign-receipt-no-id")).not.toBeNull();
-    expect(container.textContent).not.toMatch(/0x9f8b|#101/);
-
-    await act(async () => buttonByText("Next: Review").click());
-    await act(async () => buttonByText("Next: Generate").click());
-    expect((byTestId("shareable-affiliate-link") as HTMLInputElement).value).toBe("");
-    expect((byTestId("copy-affiliate-link") as HTMLButtonElement).disabled).toBe(true);
-    expect(container.textContent).toContain("did not report this campaign's id");
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("refuses to sign without a wallet or with invalid inputs", async () => {
-    web3.current = null;
-    await goToEscrowStep();
-    await act(async () => byTestId("wizard-sign-escrow")!.click());
-    expect(titles()).toContain("Wallet Not Connected");
-
-    await act(async () => root.unmount());
-    container.remove();
-    web3.current = makeWeb3();
-    await mount(<CreateCampaignWizard />);
-    await act(async () => buttonByText("Next: Budget").click());
-    setInput(container.querySelector<HTMLInputElement>("#wizard-budget")!, "-5");
-    await act(async () => buttonByText("Next: Escrow").click());
-    await act(async () => byTestId("wizard-sign-escrow")?.click());
-    expect(web3.current.createCampaignOnChain).not.toHaveBeenCalled();
-  });
-
-  it("reports a failed deposit", async () => {
-    web3.current = makeWeb3({
-      createCampaignOnChain: vi.fn().mockRejectedValue(new Error("user rejected")),
-    });
-    await goToEscrowStep();
-    await waitFor(() => expect(byTestId("funding-breakdown-sum")).not.toBeNull(), {
-      timeout: 2000,
-    });
-    await act(async () => byTestId("wizard-sign-escrow")!.click());
-    expect(titles()).toContain("Signature or Escrow Failed");
-    expect(byTestId("escrow-confirmed-box")).toBeNull();
   });
 });

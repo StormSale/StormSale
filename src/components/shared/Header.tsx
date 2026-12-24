@@ -16,11 +16,13 @@ import {
   LoaderCircle,
   CheckCircle2,
   Building2,
+  PlusCircle,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import logo from "../../assets/logo2.png";
 import { UserMenu } from "./UserMenu";
+import { navigateTo } from "../../lib/appNavigation";
 import { useOrganization } from "../../context/OrganizationContext";
 import {
   checkContractIntegrity,
@@ -369,6 +371,16 @@ export const Header = ({ onNavigate }: HeaderProps) => {
                       : currentRole || "Member"}
                 </span>
               </div>
+
+              <Button
+                size="sm"
+                onClick={() => (onNavigate ? onNavigate("funds") : navigateTo("funds"))}
+                className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs"
+                data-testid="header-add-money"
+              >
+                <PlusCircle className="w-3.5 h-3.5 mr-1" />
+                Add money
+              </Button>
 
               <UserMenu onNavigate={onNavigate} />
 

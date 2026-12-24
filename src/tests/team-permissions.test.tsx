@@ -651,8 +651,8 @@ describe("Team Permission Management & Multi-User Organization Dashboard (#154)"
       it("renders interactive form when user has campaign:create capability (Admin / Editor)", () => {
         const html = renderWithRole("ADMIN", <CreateCampaignForm />);
 
-        expect(html).toContain("Create Campaign &amp; Escrow Funding");
-        expect(html).toContain("Configure affiliate rates");
+        expect(html).toContain("Create a campaign");
+        expect(html).toContain("Describe your offer");
         expect(html).not.toContain("Campaign Creation Locked");
       });
 
