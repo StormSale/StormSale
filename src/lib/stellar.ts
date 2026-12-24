@@ -2656,7 +2656,180 @@ export async function isOperatorContractQuery(
     return false;
   }
 }
+/* -------------------------------------------------------------------------- */
+/* Live Escrow Solvency Verification                                          */
+/* -------------------------------------------------------------------------- */
 
+/** Outcome of comparing the live contract token balance against the required payout. */
+export type EscrowSolvencyStatus = "verified" | "insufficient" | "unavailable";
+
+/** Live on-chain escrow solvency snapshot for a pending payout claim. */
+export interface EscrowSolvencyCheck {
+  status: EscrowSolvencyStatus;
+  /** Live token balance held by the campaign contract, in base units. */
+  contractBalance: bigint | null;
+  /** Required commission amount, normalized to base units. */
+  requiredAmount: bigint;
+  /** Unix timestamp (ms) when the check completed. */
+  checkedAt: number;
+  error?: string;
+}
+
+export interface ContractTokenBalanceParams {
+  contractId?: string;
+  tokenAddress?: string;
+  network?: string;
+}
+
+export interface ContractEscrowSolvencyParams extends ContractTokenBalanceParams {
+  requiredAmount: bigint | number | string;
+  /** Optional balance fetcher override (used by tests). */
+  fetchBalance?: (params: ContractTokenBalanceParams) => Promise<bigint>;
+}
+
+/**
+ * Normalizes a required escrow amount into bigint base units.
+ */
+export function normalizeEscrowAmount(amount: bigint | number | string): bigint {
+  if (typeof amount === "bigint") return amount;
+  if (typeof amount === "number") {
+    if (!Number.isFinite(amount)) {
+      throw new Error("Invalid required escrow amount: value must be finite.");
+    }
+    if (!Number.isInteger(amount)) {
+      throw new Error(`Invalid required escrow amount: ${amount}`);
+  }
+    return BigInt(amount);
+  }
+  const trimmed = amount.trim();
+  if (!/^-?\d+$/.test(trimmed)) {
+    throw new Error(`Invalid required escrow amount: ${amount}`);
+  }
+  return BigInt(trimmed);
+}
+
+/**
+ * Queries the live token contract balance held by a campaign escrow contract.
+ * Throws on missing configuration or a failed Soroban simulation — never returns
+ * a synthesized or cached balance.
+ */
+export async function fetchContractTokenBalance({
+  contractId,
+  tokenAddress,
+  network,
+}: ContractTokenBalanceParams): Promise<bigint> {
+  const resolvedContractId = (contractId ?? STELLAR_CONFIG.contractId ?? "").trim();
+  if (!resolvedContractId) {
+    throw new Error("Missing campaign contract id for escrow solvency query.");
+  }
+
+  const resolvedTokenAddress = (
+    tokenAddress ??
+    SUPPORTED_ESCROW_ASSETS.XLM?.contractAddress ??
+    CONTRACT_ADDRESSES.NATIVE_XLM_SAC ??
+    ""
+  ).trim();
+  if (!resolvedTokenAddress) {
+    throw new Error("Missing token contract address for escrow solvency query.");
+  }
+
+  const resolvedNetwork = (network ?? STELLAR_CONFIG.network ?? "").trim();
+  const configuredNetwork = (STELLAR_CONFIG.network ?? "").trim();
+  if (resolvedNetwork && resolvedNetwork.toUpperCase() !== configuredNetwork.toUpperCase()) {
+    throw new Error(
+      `Escrow solvency query requested network ${resolvedNetwork}, but the configured network is ${STELLAR_CONFIG.network}.`,
+    );
+  }
+  if (!STELLAR_CONFIG.networkPassphrase) {
+    throw new Error(
+      `Missing Stellar network passphrase for escrow solvency query (${resolvedNetwork || "unknown network"}).`,
+    );
+  }
+
+  return rpcFallbackManager.executeWithFallback(async (server) => {
+    const tokenContract = new Contract(resolvedTokenAddress);
+    const dummyAccount = new Account(
+      "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "0",
+    );
+
+    const tx = new TransactionBuilder(dummyAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+      .addOperation(tokenContract.call("balance", new Address(resolvedContractId).toScVal()))
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) {
+      throw new Error(`Soroban token balance query failed: ${sim.error}`);
+    }
+    if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) {
+      throw new Error("Soroban token balance query returned no result.");
+    }
+
+    const nativeBalance = scValToNative(sim.result.retval);
+    if (typeof nativeBalance === "bigint") return nativeBalance;
+    if (typeof nativeBalance === "number" && Number.isFinite(nativeBalance)) {
+      return BigInt(Math.trunc(nativeBalance));
+    }
+    if (typeof nativeBalance === "string" && /^-?\d+$/.test(nativeBalance.trim())) {
+      return BigInt(nativeBalance.trim());
+    }
+
+    throw new Error("Token contract returned a non-numeric balance.");
+  });
+}
+
+/**
+ * Verifies whether the campaign contract's live token balance covers the
+ * affiliate's required payout (`sale.commission`). Any RPC/lookup failure is
+ * reported as `unavailable` rather than fabricating a mock balance.
+ */
+export async function checkContractEscrowSolvency({
+  contractId,
+  tokenAddress,
+  requiredAmount,
+  network,
+  fetchBalance,
+}: ContractEscrowSolvencyParams): Promise<EscrowSolvencyCheck> {
+  let normalizedRequired: bigint;
+  try {
+    normalizedRequired = normalizeEscrowAmount(requiredAmount);
+  } catch (error) {
+    return {
+      status: "unavailable",
+      contractBalance: null,
+      requiredAmount: 0n,
+      checkedAt: Date.now(),
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+
+  try {
+    const balanceFetcher = fetchBalance ?? fetchContractTokenBalance;
+    const contractBalance = await balanceFetcher({
+      contractId,
+      tokenAddress,
+      network,
+    });
+    return {
+      status: contractBalance >= normalizedRequired ? "verified" : "insufficient",
+      contractBalance,
+      requiredAmount: normalizedRequired,
+      checkedAt: Date.now(),
+    };
+  } catch (error) {
+    return {
+      status: "unavailable",
+      contractBalance: null,
+      requiredAmount: normalizedRequired,
+      checkedAt: Date.now(),
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
 
 /**
  * Queries an address's on-chain role (`get_role`).

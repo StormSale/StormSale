@@ -2,7 +2,19 @@ import { useState, useEffect } from "react";
 import { fetchCampaignOnChain, fetchSaleOnChain, isContractPaused } from "../../lib/stellar";
 import { Button } from "../ui/button";
 import { useWeb3 } from "../../hooks/useWeb3";
-import { decodeSorobanContractError } from "../../lib/stellar";
+import {
+  checkContractEscrowSolvency,
+  decodeSorobanContractError,
+  parseUnitsToBigInt,
+  type EscrowSolvencyCheck,
+} from "../../lib/stellar";
+import { SUPPORTED_ESCROW_ASSETS, STELLAR_CONFIG } from "../../config/stellar";
+import {
+  checkSep24WithdrawAvailability,
+  getAutoSwapAvailability,
+  resolveAnchorDomain,
+  type FeatureAvailability,
+} from "../../lib/anchorHealth";
 import { dispatchClaimPayoutEvent } from "../../lib/affiliateKpis";
 import { useNotification } from "../../context/NotificationContext";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
@@ -93,6 +105,8 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
   const [claimingId, setClaimingId] = useState<number | null>(null);
   const [claimedTxHashes, setClaimedTxHashes] = useState<Record<number, string>>({});
   const [receipt, setReceipt] = useState<BatchClaimReceipt | null>(null);
+  const [escrowSolvency, setEscrowSolvency] = useState<EscrowSolvencyCheck | null>(null);
+  const [isCheckingEscrow, setIsCheckingEscrow] = useState(false);
 
   const [isFrozen, setIsFrozen] = useState(() =>
     userAddress ? isAffiliatePaused(userAddress) : false,
@@ -120,6 +134,28 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
 
   // SEP-0024 Fiat Payout Bridge (Issue #137)
   const [sep24ModalOpen, setSep24ModalOpen] = useState(false);
+
+  // Issue #733: the off-ramp and Auto-Swap controls are gated on what the
+  // active network can actually settle. The anchor's live /info endpoint is
+  // checked before the withdrawal flow can open, and nothing is simulated
+  // silently: an unavailable feature says why.
+  const isTestnet = STELLAR_CONFIG.network !== "PUBLIC";
+  const anchorDomain = resolveAnchorDomain();
+  const [anchorAvailability, setAnchorAvailability] = useState<FeatureAvailability | "checking">(
+    "checking",
+  );
+  useEffect(() => {
+    let active = true;
+    setAnchorAvailability("checking");
+    void checkSep24WithdrawAvailability(anchorDomain, "USDC").then((result) => {
+      if (active) setAnchorAvailability(result);
+    });
+    return () => {
+      active = false;
+    };
+  }, [anchorDomain]);
+  const autoSwapAvailability = getAutoSwapAvailability();
+  const sep24Available = anchorAvailability !== "checking" && anchorAvailability.status === "available";
 
   // Daily Commission Payout Cap per Affiliate per 24-Hour Window (Issue #156)
   const DAILY_PAYOUT_CAP_XLM = 1000;
@@ -203,6 +239,45 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
   const isBatchBelowMin = isBelowMinClaimThreshold(totalWithdrawableXlm, "XLM");
   const maturedCount = campaigns.filter((c) => c.status === "matured").length;
 
+  const settlementAssetCode = selectedCampaigns[0]?.assetCode ?? "XLM";
+
+  useEffect(() => {
+    let active = true;
+    if (totalWithdrawableXlm <= 0) {
+      setEscrowSolvency(null);
+      setIsCheckingEscrow(false);
+      return;
+    }
+
+    const assetConfig =
+      SUPPORTED_ESCROW_ASSETS[settlementAssetCode as keyof typeof SUPPORTED_ESCROW_ASSETS] ??
+      SUPPORTED_ESCROW_ASSETS.XLM;
+    let requiredAmount: bigint;
+    try {
+      requiredAmount = parseUnitsToBigInt(totalWithdrawableXlm, assetConfig.decimals);
+    } catch {
+      setEscrowSolvency(null);
+      setIsCheckingEscrow(false);
+      return;
+    }
+
+    setIsCheckingEscrow(true);
+    checkContractEscrowSolvency({
+      tokenAddress: assetConfig.contractAddress,
+      requiredAmount,
+    })
+      .then((result) => {
+        if (active) setEscrowSolvency(result);
+      })
+      .finally(() => {
+        if (active) setIsCheckingEscrow(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [totalWithdrawableXlm, settlementAssetCode]);
+
   const earningsUsd =
     cumulativeEarningsUsd ??
     campaigns.reduce((sum, c) => sum + c.claimableXlm, 0) * xlmUsd;
@@ -230,7 +305,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
   // Build the auto-swap config from current selections. Disabled when the
   // affiliate targets XLM (their native payout) or has the toggle off.
   const autoSwapConfig: AutoSwapConfig | null =
-    autoSwapEnabled && targetToken !== "XLM"
+    autoSwapEnabled && autoSwapAvailability.status === "available" && targetToken !== "XLM"
       ? { enabled: true, tokenIn: "XLM", targetToken, maxSlippageBps }
       : null;
 
@@ -613,6 +688,35 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
               )}
             </div>
 
+            {(isCheckingEscrow || escrowSolvency || totalWithdrawableXlm > 0) && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border ${
+                  escrowSolvency?.status === "verified"
+                    ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-300"
+                    : escrowSolvency?.status === "insufficient"
+                      ? "bg-rose-500/20 border-rose-400/40 text-rose-300"
+                      : "bg-amber-500/20 border-amber-400/40 text-amber-300"
+                }`}
+                data-testid="escrow-solvency-badge"
+                data-solvency-status={
+                  isCheckingEscrow ? "loading" : (escrowSolvency?.status ?? "unavailable")
+                }
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>
+                  {isCheckingEscrow
+                    ? "Verifying Escrow On-Chain..."
+                    : escrowSolvency?.status === "verified"
+                      ? "Escrow Verified On-Chain"
+                      : escrowSolvency?.status === "insufficient"
+                        ? "Escrow Insufficient On-Chain"
+                        : "Escrow Check Unavailable"}
+                </span>
+              </div>
+            )}
+
             <Button
               size="lg"
               onClick={handleBatchClaim}
@@ -652,14 +756,25 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
             {/* SEP-0024 Fiat Payout Bridge (Issue #137) â€“ AC1 */}
             <Button
               variant="outline"
-              onClick={() => setSep24ModalOpen(true)}
-              disabled={isFrozen || !userAddress}
+              onClick={() => sep24Available && setSep24ModalOpen(true)}
+              disabled={isFrozen || !userAddress || !sep24Available}
               className="w-full rounded-2xl border-2 border-indigo-400/40 dark:border-indigo-600/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 font-bold text-xs h-10 transition-colors"
               data-testid="btn-sep24-withdraw"
             >
               <Building2 className="w-4 h-4 mr-2" />
               Withdraw to Local Bank (SEP-0024)
             </Button>
+            <p
+              className="text-[11px] text-zinc-500 dark:text-zinc-400 text-center"
+              data-testid="sep24-anchor-status"
+              role="status"
+            >
+              {anchorAvailability === "checking"
+                ? `Checking ${anchorDomain ?? "the anchor"} for live withdrawal availability…`
+                : anchorAvailability.status === "available"
+                  ? `Bank withdrawals are live on ${isTestnet ? "Testnet" : "Mainnet"} via ${anchorDomain}.`
+                  : `Bank withdrawals are unavailable on ${isTestnet ? "Testnet" : "Mainnet"}: ${anchorAvailability.reason}`}
+            </p>
           </div>
         </div>
       </motion.div>
@@ -680,6 +795,16 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                   Route claimed XLM through Soroban DEX pools (Soroswap / Phoenix) into your target
                   token atomically — the swap settles in the same transaction as the claim.
                 </p>
+                <p
+                  className="text-[11px] font-semibold mt-1 text-amber-700 dark:text-amber-400"
+                  data-testid="auto-swap-availability"
+                >
+                  {autoSwapAvailability.status === "unavailable"
+                    ? `Unavailable on Mainnet: ${autoSwapAvailability.reason}`
+                    : autoSwapAvailability.preview
+                      ? "Testnet preview: quotes use illustrative pool reserves and are estimates, not live DEX prices."
+                      : null}
+                </p>
               </div>
             </div>
 
@@ -688,7 +813,8 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
               role="switch"
               aria-checked={autoSwapEnabled}
               data-testid="auto-swap-toggle"
-              onClick={() => setAutoSwapEnabled((v) => !v)}
+              disabled={autoSwapAvailability.status === "unavailable"}
+              onClick={() => autoSwapAvailability.status === "available" && setAutoSwapEnabled((v) => !v)}
               className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
                 autoSwapEnabled ? "bg-sky-600" : "bg-slate-200 dark:bg-zinc-700"
               }`}
@@ -1045,6 +1171,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
           open={sep24ModalOpen}
           onClose={() => setSep24ModalOpen(false)}
           userAddress={userAddress ?? ""}
+          anchorDomain={anchorDomain ?? undefined}
           assetCode="USDC"
           data-testid="sep24-withdraw-modal-root"
         />
