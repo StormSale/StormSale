@@ -54,7 +54,7 @@ describe("validateDisputeInput (#717)", () => {
   it.each([
     [{ campaignId: "abc" }, "numeric on-chain campaign ID"],
     [{ campaignId: "-1" }, "numeric on-chain campaign ID"],
-    [{ affiliate: "nope" }, "valid Stellar wallet"],
+    [{ affiliate: "nope" }, "valid StormSale account"],
     [{ txHash: "123" }, "64-character transaction hash"],
     [{ reason: "bogus" as never }, "dispute reason"],
     [{ description: "short" }, "at least 10"],

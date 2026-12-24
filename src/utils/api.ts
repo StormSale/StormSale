@@ -135,7 +135,7 @@ export function enforceRoleMiddleware(
     return {
       authorized: false,
       status: 403,
-      error: `403 Forbidden: Action requires [${allowed.join(", ")}] permissions, but wallet has role '${callerRole || "UNREGISTERED"}'`,
+      error: `403 Forbidden: Action requires [${allowed.join(", ")}] permissions, but this account has role '${callerRole || "UNREGISTERED"}'`,
     };
   }
 
@@ -195,7 +195,8 @@ export const createCampaignApi = async (
     if (res.status === 403) {
       const errJson = await res.json().catch(() => ({}));
       const error = new Error(
-        errJson.error || "403 Forbidden: Wallet role is not authorized for advertiser actions",
+        errJson.error ||
+          "403 Forbidden: this account's role is not authorized for advertiser actions",
       ) as ApiError;
       error.status = 403;
       throw error;

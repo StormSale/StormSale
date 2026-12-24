@@ -408,7 +408,7 @@ export const MyCampaignsList = () => {
       });
 
       if (!userAddress) {
-        throw new Error("Connect your wallet before extending contract TTL.");
+        throw new Error("Sign in before extending contract TTL.");
       }
       const res = await extendContractInstanceTTL({
         contractId: contractAddress,
@@ -552,8 +552,8 @@ export const MyCampaignsList = () => {
       if (!isConnected) {
         showNotification({
           type: "error",
-          title: "Wallet Not Connected",
-          message: "Please connect your wallet before pre-authorizing escrow allowance.",
+          title: "Not Signed In",
+          message: "Sign in with your passkey before pre-authorizing escrow allowance.",
         });
         return;
       }
@@ -619,8 +619,8 @@ export const MyCampaignsList = () => {
       if (!isConnected) {
         showNotification({
           type: "error",
-          title: "Wallet Not Connected",
-          message: "Please connect your wallet to execute escrow top-up.",
+          title: "Not Signed In",
+          message: "Sign in with your passkey to execute escrow top-up.",
         });
         return false;
       }
@@ -874,7 +874,7 @@ export const MyCampaignsList = () => {
     if (!isConnected) {
       showNotification({
         type: "error",
-        title: "Wallet Not Connected",
+        title: "Not Signed In",
         message: "Sign in with your passkey to execute the escrow refund",
       });
       return;
@@ -951,7 +951,7 @@ export const MyCampaignsList = () => {
         type: "success",
         title: "Escrow Refund Confirmed!",
         message: `Successfully refunded ${refundAmount.toLocaleString()} XLM to ${
-          userAddress ? formatStellarAddress(userAddress) : "your wallet"
+          userAddress ? formatStellarAddress(userAddress) : "your account"
         }.${expertUrl ? ` View on Stellar Expert: ${expertUrl}` : ""}`,
       });
     } catch (error: unknown) {
@@ -1306,7 +1306,7 @@ export const MyCampaignsList = () => {
             </h3>
             <p className="text-zinc-500 dark:text-zinc-400 mb-8">
               {isConnected && campaigns.length === 0
-                ? "No on-chain campaigns were found for your connected wallet."
+                ? "No on-chain campaigns were found for your account."
                 : "Try adjusting your search query or filter settings."}
             </p>
           </CardContent>

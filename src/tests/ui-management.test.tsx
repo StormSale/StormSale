@@ -432,7 +432,7 @@ describe("UI management components", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("renders connected header controls and switches to Stellar when prompted", async () => {
+  it("renders connected header controls with the network badge", async () => {
     mockWeb3.isMultiSigAccount = true;
     mockWeb3.multiSigInfo = { signers: ["G1", "G2"] };
     mockWeb3.isStellarNetwork = false;
@@ -443,27 +443,22 @@ describe("UI management components", () => {
       </TooltipProvider>,
     );
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Verify wallet network" })[0]);
-    await waitFor(() =>
-      expect(
-        screen
-          .getAllByRole("status")
-          .some((el) => el.textContent?.includes("Wallet is on FUTURENET")),
-      ).toBe(true),
-    );
+    // Passkey accounts sign for the app's network: a badge, not a wallet switch.
+    expect(screen.getAllByLabelText("Stellar Futurenet").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/wallet network/i)).toBeNull();
     expect(screen.getByRole("button", { name: /Multi-Sig \(2\)/ })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Menu" }));
-    expect(screen.getByText("CONNECTED WALLET")).toBeTruthy();
+    expect(screen.getByText("SIGNED IN AS")).toBeTruthy();
     fireEvent.click(screen.getByText("Multi-Sig Escrow Approvals").closest("button")!);
     expect(mockWeb3.openMultiSigModal).toHaveBeenCalledOnce();
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Menu" }));
     fireEvent.click(screen.getAllByRole("link", { name: "About Us" })[1]);
-    await waitFor(() => expect(screen.queryByText("CONNECTED WALLET")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("SIGNED IN AS")).toBeNull());
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Menu" }));
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect Wallet" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(mockWeb3.disconnectWallet).toHaveBeenCalledOnce();
     act(() => {
       mockWeb3.isConnected = false;
@@ -474,8 +469,8 @@ describe("UI management components", () => {
         </TooltipProvider>,
       );
     });
-    await waitFor(() => expect(screen.queryByText("CONNECTED WALLET")).toBeNull());
-    expect(screen.queryByRole("button", { name: "Disconnect Wallet" })).toBeNull();
+    await waitFor(() => expect(screen.queryByText("SIGNED IN AS")).toBeNull());
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
   });
 
   it("shows passkey sign-in and passphrase recovery actions when disconnected in desktop and mobile navigation", () => {

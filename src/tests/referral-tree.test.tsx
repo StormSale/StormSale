@@ -63,7 +63,7 @@ describe("Two-Tier Referral Tree Architecture & Sub-Affiliate Override Commissio
       const split = calculateTwoTierCommission(
         saleAmount,
         10.0, // 10% total commission
-        2.0,  // 2% recruiter override
+        2.0, // 2% recruiter override
         MASTER_WALLET,
         SUB_WALLET_1,
       );
@@ -292,7 +292,9 @@ describe("Two-Tier Referral Tree Architecture & Sub-Affiliate Override Commissio
     });
 
     it("returns null recruiter address for invalid or malformed URLs", () => {
-      const parsed = parseRecruiterInviteFromUrl("https://stormsale.xyz/affiliate?recruiter=INVALID_KEY");
+      const parsed = parseRecruiterInviteFromUrl(
+        "https://stormsale.xyz/affiliate?recruiter=INVALID_KEY",
+      );
       expect(parsed.recruiterAddress).toBeNull();
     });
   });
@@ -319,7 +321,9 @@ describe("Two-Tier Referral Tree Architecture & Sub-Affiliate Override Commissio
 
       // Verify updated storage
       const updatedRelations = loadReferralRelations();
-      const updatedAlice = updatedRelations.find((r) => r.childAddress === initialAlice.childAddress)!;
+      const updatedAlice = updatedRelations.find(
+        (r) => r.childAddress === initialAlice.childAddress,
+      )!;
 
       expect(updatedAlice.totalSalesVolumeXlm).toBe(initialVolume + 1000);
       expect(updatedAlice.totalOverrideEarnedXlm).toBe(initialOverride + 20.0);
@@ -390,7 +394,7 @@ describe("Two-Tier Referral Tree Architecture & Sub-Affiliate Override Commissio
 
       expect(split.hasRecruiter).toBe(true);
       expect(split.sellingAffiliateCommissionXlm).toBe(16.0); // 8% of 200
-      expect(split.recruiterOverrideCommissionXlm).toBe(4.0);  // 2% of 200
+      expect(split.recruiterOverrideCommissionXlm).toBe(4.0); // 2% of 200
     });
 
     it("provides safe fallback context when rendered outside ReferralTreeProvider", () => {
@@ -464,14 +468,12 @@ describe("Two-Tier Referral Tree Architecture & Sub-Affiliate Override Commissio
 
   describe("8. RecruiterInviteModal Component UI & Simulator", () => {
     it("renders recruiter invite URL, override slider, and QR download options", () => {
-      const html = renderWithProviders(
-        <RecruiterInviteModal isOpen={true} onClose={() => {}} />,
-      );
+      const html = renderWithProviders(<RecruiterInviteModal isOpen={true} onClose={() => {}} />);
 
       expect(html).toContain("Invite Marketers &amp; Earn Passive Overrides");
       expect(html).toContain("Your Master Recruiter Link");
       expect(html).toContain("Passive Earnings Calculator");
-      expect(html).toContain("Directly Bind a Sub-Affiliate Wallet");
+      expect(html).toContain("Directly Bind a Sub-Affiliate Account");
       expect(html).toContain("Share to Telegram");
       expect(html).toContain("input-recruiter-link");
     });
@@ -485,9 +487,7 @@ describe("Two-Tier Referral Tree Architecture & Sub-Affiliate Override Commissio
       const alice = mockRelations.find((r) => r.childName.includes("Alice"))!;
       expect(alice).toBeDefined();
 
-      const html = renderWithProviders(
-        <LogSaleForm />,
-      );
+      const html = renderWithProviders(<LogSaleForm />);
 
       expect(html).toContain("Log Encrypted Sale");
       expect(html).toContain("Affiliate Address");

@@ -138,7 +138,7 @@ export const ComplianceReport: React.FC<ComplianceReportProps> = ({ defaultTab =
       endDate,
       statusFilter,
       auditorName: "Independent Protocol Auditor",
-      auditorAddress: userAddress || "Unattributed (Wallet Not Connected)",
+      auditorAddress: userAddress || "Unattributed (Not Signed In)",
     };
     return buildSignedAuditReport(opts, DEFAULT_COMPLIANCE_STANDARDS, DEFAULT_AUDIT_RECORDS);
   }, [startDate, endDate, statusFilter, userAddress]);
@@ -149,7 +149,7 @@ export const ComplianceReport: React.FC<ComplianceReportProps> = ({ defaultTab =
   const handleQuickExport = async () => {
     setIsExporting(true);
     try {
-      const activeAuditor = userAddress || "Unattributed (Wallet Not Connected)";
+      const activeAuditor = userAddress || "Unattributed (Not Signed In)";
       const { controls } = await fetchLiveNistControls(network);
       await exportFullCompliancePack(activeAuditor, controls, network);
       showNotification({
@@ -388,7 +388,10 @@ export const ComplianceReport: React.FC<ComplianceReportProps> = ({ defaultTab =
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     {/* Start Date */}
                     <div className="space-y-1.5">
-                      <label htmlFor="compliance-export-start-date" className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                      <label
+                        htmlFor="compliance-export-start-date"
+                        className="text-xs font-bold text-zinc-700 dark:text-zinc-300"
+                      >
                         Start Date:
                       </label>
                       <input
@@ -402,7 +405,10 @@ export const ComplianceReport: React.FC<ComplianceReportProps> = ({ defaultTab =
 
                     {/* End Date */}
                     <div className="space-y-1.5">
-                      <label htmlFor="compliance-export-end-date" className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                      <label
+                        htmlFor="compliance-export-end-date"
+                        className="text-xs font-bold text-zinc-700 dark:text-zinc-300"
+                      >
                         End Date:
                       </label>
                       <input
@@ -416,7 +422,10 @@ export const ComplianceReport: React.FC<ComplianceReportProps> = ({ defaultTab =
 
                     {/* Standards Filter */}
                     <div className="space-y-1.5">
-                      <label htmlFor="compliance-export-status-filter" className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                      <label
+                        htmlFor="compliance-export-status-filter"
+                        className="text-xs font-bold text-zinc-700 dark:text-zinc-300"
+                      >
                         Standards Filter:
                       </label>
                       <select

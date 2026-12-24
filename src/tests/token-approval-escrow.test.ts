@@ -74,7 +74,7 @@ describe("[Advertiser] Token Approval & Escrow Flow (#33)", () => {
 
     it("rejects approval when wallet address is missing", async () => {
       await expect(approveTokenContractCall("", 500, undefined, "mock")).rejects.toThrow(
-        "Wallet not connected",
+        "Not signed in",
       );
     });
 

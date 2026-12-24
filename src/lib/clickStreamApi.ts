@@ -44,7 +44,7 @@ async function errorDetail(res: Response): Promise<string> {
  */
 export async function fetchClickStreamEvents(wallet: string): Promise<ClickStreamEvent[]> {
   const trimmed = wallet.trim();
-  if (!trimmed) throw new Error("Connect a wallet to load the click stream.");
+  if (!trimmed) throw new Error("Sign in to load the click stream.");
   const res = await fetch(`${CLICK_STREAM_API}?wallet=${encodeURIComponent(trimmed)}`);
   if (!res.ok) {
     throw new Error(`Failed to load click stream (${res.status})${await errorDetail(res)}`);

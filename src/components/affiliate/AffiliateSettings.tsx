@@ -10,10 +10,7 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { useNotification } from "../../context/NotificationContext";
-import {
-  type SplitDestination,
-  validateSplitPlan,
-} from "../../lib/commissionSplit";
+import { type SplitDestination, validateSplitPlan } from "../../lib/commissionSplit";
 import {
   Sun,
   Moon,
@@ -67,9 +64,7 @@ export const SETTINGS_STORAGE_KEY = "stormsale_affiliate_settings";
 export function sanitizeSplitDestinations(raw: unknown): SplitDestination[] {
   if (!Array.isArray(raw)) return [];
   return raw
-    .filter(
-      (d): d is Record<string, unknown> => d !== null && typeof d === "object",
-    )
+    .filter((d): d is Record<string, unknown> => d !== null && typeof d === "object")
     .map((d, i) => ({
       id:
         typeof d.id === "string" && d.id.length > 0
@@ -118,7 +113,7 @@ export type NotificationTriggerEvent = "commission" | "clearing" | "payout";
 
 export function shouldDeliverAffiliateNotification(
   event: NotificationTriggerEvent,
-  prefs: AffiliatePreferences = loadAffiliatePreferences()
+  prefs: AffiliatePreferences = loadAffiliatePreferences(),
 ): boolean {
   if (prefs.notificationFrequency === "muted") return false;
   if (event === "commission" && !prefs.notifyOnCommission) return false;
@@ -135,7 +130,7 @@ export function syncSystemThemeListener(
     addListener?: any;
     removeListener?: any;
   },
-  onThemeChange?: (isDark: boolean) => void
+  onThemeChange?: (isDark: boolean) => void,
 ): () => void {
   const applySystemTheme = () => {
     const isDark = Boolean(mediaQuery.matches);
@@ -293,7 +288,7 @@ export const AffiliateSettings: React.FC = () => {
           ? [
               {
                 id: `split-main-${Math.random().toString(36).slice(2, 9)}`,
-                label: "Main Wallet",
+                label: "Main Account",
                 address: "",
                 percentage: 70,
               },
@@ -353,7 +348,8 @@ export const AffiliateSettings: React.FC = () => {
       showNotification({
         type: "error",
         title: "Split Plan Incomplete",
-        message: splitValidation.errors[0] || "Auto-split destinations must be valid and total 100%.",
+        message:
+          splitValidation.errors[0] || "Auto-split destinations must be valid and total 100%.",
       });
       setTimeout(() => setSaveFailed(false), 3500);
       return;
@@ -664,8 +660,8 @@ export const AffiliateSettings: React.FC = () => {
                   saveFailed
                     ? "bg-rose-600 hover:bg-rose-500 text-white shadow-md shadow-rose-500/25"
                     : isSaved
-                    ? "bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/25"
-                    : "bg-indigo-600 hover:bg-indigo-500 text-white shadow-md hover:shadow-indigo-500/25"
+                      ? "bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/25"
+                      : "bg-indigo-600 hover:bg-indigo-500 text-white shadow-md hover:shadow-indigo-500/25"
                 }`}
               >
                 {saveFailed ? (
@@ -739,7 +735,9 @@ export const AffiliateSettings: React.FC = () => {
                         </Label>
                         <Input
                           value={dest.label}
-                          onChange={(e) => handleSplitDestinationChange(dest.id, { label: e.target.value })}
+                          onChange={(e) =>
+                            handleSplitDestinationChange(dest.id, { label: e.target.value })
+                          }
                           placeholder="e.g. Cold Storage Vault"
                           className="rounded-xl h-10 bg-white dark:bg-zinc-900 text-sm"
                         />

@@ -254,7 +254,7 @@ export async function topUpCampaignEscrowContractCall(
   walletType: WalletType = "passkey",
   assetCode: SupportedEscrowAssetCode = "XLM",
 ): Promise<{ success: boolean; txHash: string; toppedUpAmount: number }> {
-  if (!advertiserAddress) throw new Error("Wallet not connected");
+  if (!advertiserAddress) throw new Error("Not signed in");
   if (amount <= 0) throw new Error("Top-up amount must be greater than zero");
 
   if (

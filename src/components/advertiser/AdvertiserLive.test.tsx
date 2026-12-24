@@ -37,7 +37,7 @@ describe("AdvertiserRoleBanner (#694)", () => {
     expect(screen.getByRole("alert").textContent).toContain("Auditor");
     expect(screen.getByTestId("advertiser-role-address").textContent).toBe(ADDRESS);
 
-    fireEvent.click(screen.getByRole("button", { name: "Copy wallet address" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy account address" }));
     await waitFor(() => expect(screen.getByText("Copied")).toBeTruthy());
     expect(writeText).toHaveBeenCalledWith(ADDRESS);
   });
@@ -45,7 +45,7 @@ describe("AdvertiserRoleBanner (#694)", () => {
   it("does not claim a copy that the browser blocked", async () => {
     writeText.mockRejectedValue(new Error("denied"));
     banner({});
-    fireEvent.click(screen.getByRole("button", { name: "Copy wallet address" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy account address" }));
     await waitFor(() => expect(writeText).toHaveBeenCalled());
     expect(screen.queryByText("Copied")).toBeNull();
   });
@@ -186,7 +186,9 @@ const liveKpis: AdvertiserKpis = {
 
 describe("AdvertiserKpiCards (#699)", () => {
   it("renders live figures with no placeholder numbers", () => {
-    render(<AdvertiserKpiCards state={{ status: "ready", kpis: liveKpis }} onCreateCampaign={vi.fn()} />);
+    render(
+      <AdvertiserKpiCards state={{ status: "ready", kpis: liveKpis }} onCreateCampaign={vi.fn()} />,
+    );
     expect(screen.getByTestId("kpi-locked-escrow").textContent).toBe("1,234.5 XLM");
     expect(screen.getByTestId("kpi-active-campaigns").textContent).toBe("2");
     expect(screen.getByTestId("kpi-verified-sales").textContent).toBe("7");
@@ -201,13 +203,18 @@ describe("AdvertiserKpiCards (#699)", () => {
 
   it("shows zeros and an onboarding prompt when there are no campaigns", () => {
     const onCreateCampaign = vi.fn();
-    render(<AdvertiserKpiCards state={{ status: "idle", kpis: null }} onCreateCampaign={onCreateCampaign} />);
+    render(
+      <AdvertiserKpiCards
+        state={{ status: "idle", kpis: null }}
+        onCreateCampaign={onCreateCampaign}
+      />,
+    );
     expect(screen.getByTestId("kpi-locked-escrow").textContent).toBe("0 XLM");
     expect(screen.getByTestId("kpi-active-campaigns").textContent).toBe("0");
     expect(screen.getByTestId("kpi-verified-sales").textContent).toBe("0");
     expect(screen.getByText("No escrow is locked in an active campaign.")).toBeTruthy();
     expect(screen.getByTestId("advertiser-kpi-source").textContent).toContain(
-      "once a Stellar wallet is connected",
+      "once you're signed in",
     );
     fireEvent.click(screen.getByRole("button", { name: /Create your first campaign/ }));
     expect(onCreateCampaign).toHaveBeenCalled();
@@ -230,7 +237,10 @@ describe("AdvertiserKpiCards (#699)", () => {
       "Could not refresh from Stellar Testnet: rpc down. Showing the last figures read.",
     );
     rerender(
-      <AdvertiserKpiCards state={{ status: "error", kpis: null, error: "x" }} onCreateCampaign={vi.fn()} />,
+      <AdvertiserKpiCards
+        state={{ status: "error", kpis: null, error: "x" }}
+        onCreateCampaign={vi.fn()}
+      />,
     );
     expect(screen.getByTestId("advertiser-kpi-source").textContent).not.toContain("last figures");
   });

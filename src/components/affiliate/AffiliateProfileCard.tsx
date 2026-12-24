@@ -158,7 +158,7 @@ export const AffiliateProfileCard: React.FC<AffiliateProfileCardProps> = ({
 
               <p className="text-xs font-mono text-zinc-400 max-w-sm break-all">
                 {profile.isPrivacyMasked
-                  ? "Wallet address masked for stealth competition privacy."
+                  ? "Account address masked for stealth competition privacy."
                   : profile.address}
               </p>
 

@@ -131,7 +131,7 @@ describe("Private campaigns & affiliate applications", () => {
 
     it("refuses the campaign's own advertiser and malformed wallets", () => {
       expect(() => apply(ADVERTISER)).toThrow(/own this campaign/);
-      expect(() => apply("not-a-wallet")).toThrow(/valid Stellar wallet/);
+      expect(() => apply("not-a-wallet")).toThrow(/valid StormSale account/);
     });
 
     it("validates channel URLs by protocol and host", () => {

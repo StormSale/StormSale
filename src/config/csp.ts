@@ -98,7 +98,7 @@ export const DOMAIN_ALLOWLIST_DOCUMENTATION = [
   {
     domain: "https://public.chainalysis.com",
     directive: "connect-src",
-    reason: "Chainalysis sanctions screening for connected wallet addresses when configured.",
+    reason: "Chainalysis sanctions screening for signed-in account addresses when configured.",
   },
   {
     domain: "https://api.coingecko.com",

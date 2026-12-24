@@ -289,7 +289,7 @@ describe("Mock Web3 Connection & Chain-Switch Logic Suite (#89)", () => {
               legacy as unknown as Parameters<typeof result.current.connectWallet>[0],
             );
           }),
-        ).rejects.toThrow(/cannot connect in this build/);
+        ).rejects.toThrow(/isn't available/);
       }
 
       expect(result.current.isConnected).toBe(false);

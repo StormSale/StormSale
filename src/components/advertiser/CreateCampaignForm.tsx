@@ -307,7 +307,7 @@ export const CreateCampaignForm = () => {
     if (!isConnected) {
       showNotification({
         type: "error",
-        title: "Wallet Not Connected",
+        title: "Not Signed In",
         message: "Sign in with your passkey first",
       });
       return;
@@ -393,7 +393,7 @@ export const CreateCampaignForm = () => {
     if (!isConnected) {
       showNotification({
         type: "error",
-        title: "Wallet Not Connected",
+        title: "Not Signed In",
         message: "Sign in with your passkey first",
       });
       return;
@@ -402,7 +402,7 @@ export const CreateCampaignForm = () => {
     if (!isSigningWallet) {
       showNotification({
         type: "error",
-        title: "Signing Wallet Required",
+        title: "Passkey Sign-In Required",
         message:
           "Campaign creation requires signing in with your passkey or recovery passphrase. Read-only and demo connections cannot create campaigns.",
       });
@@ -432,7 +432,7 @@ export const CreateCampaignForm = () => {
       showNotification({
         type: "error",
         title: "Advertiser Role Required",
-        message: `This wallet's on-chain role is ${onChainRole.role}. Ask a StormSale admin to grant the Advertiser role before creating a campaign.`,
+        message: `This account's on-chain role is ${onChainRole.role}. Ask a StormSale admin to grant the Advertiser role before creating a campaign.`,
       });
       return;
     }

@@ -149,8 +149,8 @@ export const TelegramCampaignBrowser = () => {
     if (!isConnected || !userAddress) {
       showNotification({
         type: "warning",
-        title: "Wallet Required",
-        message: "Please connect your wallet to copy referral links.",
+        title: "Sign-In Required",
+        message: "Sign in with your passkey to copy referral links.",
       });
       return;
     }
@@ -185,8 +185,8 @@ export const TelegramCampaignBrowser = () => {
     if (!isConnected || !userAddress) {
       showNotification({
         type: "warning",
-        title: "Wallet Required",
-        message: "Please connect your wallet before sharing referral links.",
+        title: "Sign-In Required",
+        message: "Sign in with your passkey before sharing referral links.",
       });
       return;
     }
@@ -434,7 +434,7 @@ export const TelegramCampaignBrowser = () => {
                       readOnly
                       value={
                         !isConnected || !userAddress
-                          ? "Connect wallet to view referral link"
+                          ? "Sign in to view referral link"
                           : !hasPositiveBalance
                             ? "Fund account with balance to activate link"
                             : referralUrl
@@ -450,7 +450,7 @@ export const TelegramCampaignBrowser = () => {
                       className="h-9 px-3 rounded-lg border-slate-200 dark:border-zinc-800 shrink-0 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed"
                       title={
                         !canPerformAffiliateAction
-                          ? "Connect funded wallet to copy"
+                          ? "Sign in with a funded account to copy"
                           : "Copy Link (triggers haptic)"
                       }
                     >

@@ -85,7 +85,7 @@ export function useSorobanOperations({
     clearingPeriodSecs: number,
     assetCode: SupportedEscrowAssetCode = "XLM",
   ) => {
-    if (!userAddress) throw new Error("Wallet not connected");
+    if (!userAddress) throw new Error("Not signed in");
 
     return executeWithOptimismAndQueue(
       "create_campaign",
@@ -184,7 +184,7 @@ export function useSorobanOperations({
     recruiterAddress?: string,
     commissionRatePercent?: number,
   ) => {
-    if (!userAddress) throw new Error("Wallet not connected");
+    if (!userAddress) throw new Error("Not signed in");
 
     return executeWithOptimismAndQueue(
       "log_sale",
@@ -262,7 +262,7 @@ export function useSorobanOperations({
     assetCode?: SupportedEscrowAssetCode,
     payoutAmount?: number,
   ) => {
-    if (!userAddress) throw new Error("Wallet not connected");
+    if (!userAddress) throw new Error("Not signed in");
     if (isAffiliatePaused(userAddress)) {
       throw new Error(
         `Payout claim rejected: Affiliate address ${userAddress} is paused due to fraud risk review.`,
@@ -360,7 +360,7 @@ export function useSorobanOperations({
   };
 
   const refundCampaignEscrow = async (campaignId: number) => {
-    if (!userAddress) throw new Error("Wallet not connected");
+    if (!userAddress) throw new Error("Not signed in");
 
     return executeWithOptimismAndQueue(
       "refund_escrow",
@@ -406,7 +406,7 @@ export function useSorobanOperations({
     amount: number,
     assetCode: SupportedEscrowAssetCode = "XLM",
   ) => {
-    if (!userAddress) throw new Error("Wallet not connected");
+    if (!userAddress) throw new Error("Not signed in");
 
     return executeWithOptimismAndQueue(
       "topup_escrow",
@@ -482,7 +482,7 @@ export function useSorobanOperations({
     splitPlan?: SplitPlan | null,
     autoSwap?: AutoSwapConfig | null,
   ) => {
-    if (!userAddress) throw new Error("Wallet not connected");
+    if (!userAddress) throw new Error("Not signed in");
     if (isAffiliatePaused(userAddress)) {
       throw new Error(
         `Payout claim rejected: Affiliate address ${userAddress} is paused due to fraud risk review.`,
@@ -495,7 +495,7 @@ export function useSorobanOperations({
     }
     await assertNotSanctioned(userAddress, "batch-claim-payout");
     const { executeBatchCommissionClaim } = await import("../../../lib/batchClaim");
-    if (!connectorType) throw new Error("Wallet not connected");
+    if (!connectorType) throw new Error("Not signed in");
     const res = await executeBatchCommissionClaim(
       userAddress,
       campaigns,
@@ -563,7 +563,7 @@ export function useSorobanOperations({
   });
 
   const auditSaleOnChain = async (campaignId: number, affiliateAddress: string) => {
-    if (!userAddress) throw new Error("Wallet not connected");
+    if (!userAddress) throw new Error("Not signed in");
     return executeWithOptimismAndQueue(
       "audit_sale",
       `Approve sale for ${affiliateAddress.slice(0, 6)}… on Campaign #${campaignId}`,
@@ -575,7 +575,7 @@ export function useSorobanOperations({
         },
       }),
       async () => {
-        if (!connectorType) throw new Error("Wallet not connected");
+        if (!connectorType) throw new Error("Not signed in");
         const signerMode: WalletType = isSandboxConnector(connectorType) ? "demo" : connectorType;
         return auditSaleContractCall(userAddress, campaignId, affiliateAddress, signerMode);
       },
@@ -583,7 +583,7 @@ export function useSorobanOperations({
   };
 
   const executeSplitOnChain = async (campaignId: number, amount: number) => {
-    if (!userAddress) throw new Error("Wallet not connected");
+    if (!userAddress) throw new Error("Not signed in");
     return executeWithOptimismAndQueue(
       "execute_split",
       `Execute commission split for Campaign #${campaignId}`,
@@ -595,7 +595,7 @@ export function useSorobanOperations({
         },
       }),
       async () => {
-        if (!connectorType) throw new Error("Wallet not connected");
+        if (!connectorType) throw new Error("Not signed in");
         const signerMode: WalletType = isSandboxConnector(connectorType) ? "demo" : connectorType;
         return executeSplitContractCall(userAddress, campaignId, amount, signerMode);
       },

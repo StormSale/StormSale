@@ -224,7 +224,7 @@ function WalletUserMenu({
         >
           <div className="border-b border-slate-100 px-3 py-2.5 dark:border-zinc-800">
             <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              {displayName || "Wallet profile"}
+              {displayName || "Account"}
             </p>
             <p className="mt-0.5 truncate font-mono text-xs text-zinc-500 dark:text-zinc-400">
               {shortAddress}

@@ -320,7 +320,12 @@ export async function executeBatchCommissionClaim(
     if (amountIn <= 0n) {
       throw new Error("Nothing to auto-swap: claimed amount must be greater than zero.");
     }
-    swapQuote = quoteSwap(amountIn, autoSwap.tokenIn, autoSwap.targetToken, autoSwap.maxSlippageBps);
+    swapQuote = quoteSwap(
+      amountIn,
+      autoSwap.tokenIn,
+      autoSwap.targetToken,
+      autoSwap.maxSlippageBps,
+    );
   }
   const autoSwapReceipt = swapQuote ? toAutoSwapReceipt(swapQuote) : undefined;
 
@@ -328,7 +333,7 @@ export async function executeBatchCommissionClaim(
   // Explicit sandbox/test modes return a deterministic-shape simulated receipt.
   // Readonly wallets cannot sign, so claiming is rejected instead of faked.
   if (walletType === "readonly") {
-    throw new Error("Readonly wallet cannot sign a batch claim transaction.");
+    throw new Error("Watch-only sessions cannot sign a batch claim. Sign in with your passkey.");
   }
   if (
     walletType === "demo" ||
@@ -405,7 +410,7 @@ export async function executeBatchCommissionClaim(
   const preparedTx = rpc.assembleTransaction(preliminaryTx, simResponse).build();
   const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType);
   if (!signedXdr || typeof signedXdr !== "string") {
-    throw new Error("Batch claim failed: wallet did not return a signed transaction.");
+    throw new Error("Batch claim failed: the transaction was not signed.");
   }
   const signedTx = TransactionBuilder.fromXDR(signedXdr, STELLAR_CONFIG.networkPassphrase);
   const sendResponse = await server.sendTransaction(signedTx);

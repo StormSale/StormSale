@@ -204,13 +204,24 @@ describe("Team Permission Management & Multi-User Organization Dashboard (#154)"
       expect(result).toBe(true);
     });
 
-    it("verifies simulated authorization signature", () => {
+    it("rejects made-up signature strings", () => {
       const kp = Keypair.random();
       const challenge = generateOrganizationAuthChallenge("org-test-1", kp.publicKey());
-      const simulatedSig = `SIG_${kp.publicKey()}_TEST_VERIFIED`;
+      for (const fake of [
+        `SIG_${kp.publicKey()}_TEST_VERIFIED`,
+        `SIMULATED_${kp.publicKey()}`,
+        "MOCK_VERIFIED",
+      ]) {
+        expect(verifyMemberWalletSignature(kp.publicKey(), fake, challenge)).toBe(false);
+      }
+    });
 
-      const result = verifyMemberWalletSignature(kp.publicKey(), simulatedSig, challenge);
-      expect(result).toBe(true);
+    it("accepts a SEP-53 signature from the account key (passkey signer)", async () => {
+      const { sep53SignWithKeypair } = await import("../lib/accountMessageSigner");
+      const kp = Keypair.random();
+      const challenge = generateOrganizationAuthChallenge("org-test-1", kp.publicKey());
+      const signature = await sep53SignWithKeypair(kp, challenge.messageToSign);
+      expect(verifyMemberWalletSignature(kp.publicKey(), signature, challenge)).toBe(true);
     });
 
     it("fails verification when signature is invalid or address mismatch", () => {
@@ -336,7 +347,7 @@ describe("Team Permission Management & Multi-User Organization Dashboard (#154)"
 
       const result = await orgCtx.addTeamMember("NOT_A_VALID_STELLAR_KEY", "Invalid Guy", "VIEWER");
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/Invalid Stellar wallet address/i);
+      expect(result.error).toMatch(/Invalid Stellar account address/i);
     });
 
     it("rejects duplicate team member addresses", async () => {
@@ -352,7 +363,7 @@ describe("Team Permission Management & Multi-User Organization Dashboard (#154)"
       const result = await orgCtx.addTeamMember(existingAddress, "Duplicate Person", "FINANCE");
 
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/already an authorized member/i);
+      expect(result.error).toMatch(/already a member/i);
     });
 
     it("allows switching active role view and updating current permissions", () => {
@@ -466,44 +477,6 @@ describe("Team Permission Management & Multi-User Organization Dashboard (#154)"
       expect(saved.members.length).toBe(initialCount - 1);
     });
 
-    it("executes cryptographic wallet signature challenge verification for current member", async () => {
-      let orgCtx!: OrganizationContextType;
-      const TestComponent = () => {
-        orgCtx = useOrganization();
-        return null;
-      };
-
-      renderWithProviders(<TestComponent />);
-
-      const verified = await orgCtx.verifyCurrentMemberSignature();
-      expect(verified).toBe(true);
-
-      const saved = loadOrganizationState();
-      const current = saved.members.find(
-        (m: TeamMember) => m.walletAddress === orgCtx.organization.ownerAddress,
-      );
-      expect(current?.authSignatureStatus).toBe("verified");
-    });
-
-    it("handles signature failure when verifyMemberWalletSignature throws or fails", async () => {
-      let orgCtx!: OrganizationContextType;
-      const TestComponent = () => {
-        orgCtx = useOrganization();
-        return null;
-      };
-
-      renderWithProviders(<TestComponent />);
-
-      // Spy on verifyMemberWalletSignature to return false
-      const teamPerms = await import("../lib/teamPermissions");
-      const spy = vi.spyOn(teamPerms, "verifyMemberWalletSignature").mockReturnValueOnce(false);
-
-      const verified = await orgCtx.verifyCurrentMemberSignature();
-      expect(verified).toBe(false);
-      expect(spy).toHaveBeenCalled();
-      spy.mockRestore();
-    });
-
     it("provides safe fallback context when useOrganization is invoked outside OrganizationProvider", async () => {
       let fallbackCtx!: OrganizationContextType;
       const BareComponent = () => {
@@ -589,7 +562,7 @@ describe("Team Permission Management & Multi-User Organization Dashboard (#154)"
 
       expect(html).toContain("Team Permissions &amp; Organization");
       expect(html).toContain("Multi-User RBAC Active");
-      expect(html).toContain("Add Authorized Team Wallet");
+      expect(html).toContain("Add Team Member");
       expect(html).toContain("Capability Matrix &amp; Access Boundaries");
       expect(html).toContain("Authorized Team Roster");
       expect(html).toContain("Active Role Perspective:");

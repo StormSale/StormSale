@@ -176,7 +176,7 @@ export function setCampaignVisibility(
   visibility: CampaignVisibility,
 ): CampaignAccessPolicy {
   const id = normalizeCampaignId(campaignId);
-  if (!advertiser) throw new Error("Connect the advertiser wallet first.");
+  if (!advertiser) throw new Error("Sign in as the advertiser first.");
   const policies = read<CampaignAccessPolicy>(POLICY_KEY);
   const existing = policies.find((p) => p.campaignId === id);
   if (existing && !sameAccount(existing.advertiser, advertiser)) {
@@ -260,7 +260,8 @@ export interface ApplicationInput {
 export function prepareApplication(input: ApplicationInput): AffiliateApplication {
   const campaignId = normalizeCampaignId(input.campaignId);
   const affiliate = input.affiliate.trim();
-  if (!isStellarAccount(affiliate)) throw new Error("Connect a valid Stellar wallet to apply.");
+  if (!isStellarAccount(affiliate))
+    throw new Error("Sign in with a valid StormSale account to apply.");
 
   const policy = getCampaignPolicy(campaignId);
   if (!policy || policy.visibility !== "private") {
@@ -458,7 +459,8 @@ export function buildTrackingLink(
   origin: string = typeof window !== "undefined" ? window.location.origin : "https://stormsale.app",
 ): string {
   const id = normalizeCampaignId(campaignId);
-  if (!isStellarAccount(affiliate)) throw new Error("Connect a valid Stellar wallet first.");
+  if (!isStellarAccount(affiliate))
+    throw new Error("Sign in with a valid StormSale account first.");
   assertAffiliateAllowed(id, affiliate);
   const url = new URL("/", origin);
   url.searchParams.set("campaign", id);

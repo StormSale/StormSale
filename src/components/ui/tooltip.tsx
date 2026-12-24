@@ -193,7 +193,7 @@ export const TERMINOLOGY_DICTIONARY: Record<string, TermDefinition> = {
     category: "Security / Cryptography",
     shortDescription: "Cryptographic challenge-response authentication protocol.",
     definition:
-      "Stellar Ecosystem Proposal 10 (SEP-0010) enables users to authenticate against StormSale backend services by cryptographically signing an ephemeral transaction challenge using their Stellar wallet private key.",
+      "Stellar Ecosystem Proposal 10 (SEP-0010) enables users to authenticate against StormSale backend services by cryptographically signing an ephemeral transaction challenge with their account key, which their passkey unlocks on the device.",
     learnMoreUrl: "https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0010.md",
     relatedTerms: ["Auditor"],
   },
@@ -234,7 +234,7 @@ export const TERMINOLOGY_DICTIONARY: Record<string, TermDefinition> = {
     category: "Role / Access",
     shortDescription: "Traffic promoter earning on-chain commissions.",
     definition:
-      "Affiliates generate unique referral tracking links, drive conversions, and claim unlocked escrow funds directly to their Stellar wallets.",
+      "Affiliates generate unique referral tracking links, drive conversions, and claim unlocked escrow funds directly to their StormSale accounts.",
     relatedTerms: ["Advertiser", "Clearing Period"],
   },
   AUDITOR: {

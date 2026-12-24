@@ -83,7 +83,7 @@ describe("TelegramAlertsCard", () => {
   it("asks for a wallet, or for a signing account when the connection is read-only", () => {
     web3.userAddress = null;
     const { rerender } = render(<TelegramAlertsCard />);
-    expect(screen.getByText(/Connect your wallet/)).toBeTruthy();
+    expect(screen.getByText(/Sign in to set up Telegram alerts/)).toBeTruthy();
     web3.userAddress = "GABC";
     web3.connectorType = "readonly";
     vi.mocked(fetchTelegramStatus).mockResolvedValue(off);

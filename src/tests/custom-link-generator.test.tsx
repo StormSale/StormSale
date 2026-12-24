@@ -169,9 +169,7 @@ describe("LinkGeneratorModal", () => {
     mocks.useWeb3.mockReturnValue({ userAddress: null });
     mocks.computeWalletFingerprint.mockRejectedValueOnce(new Error("Fingerprint unavailable"));
     render(<LinkGeneratorModal isOpen onClose={vi.fn()} />);
-    expect(
-      screen.getByText("Connect a Stellar wallet to generate a tracked short link."),
-    ).toBeTruthy();
+    expect(screen.getByText("Sign in to generate a tracked short link.")).toBeTruthy();
     expect(
       (screen.getByRole("button", { name: "Generate Short Link" }) as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -190,7 +188,7 @@ describe("LinkGeneratorModal", () => {
     expect(await screen.findByText("Available!")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Generate Short Link" }));
     expect(mocks.showNotification).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Invalid Wallet Address" }),
+      expect.objectContaining({ title: "Invalid Account Address" }),
     );
     expect(mocks.createCustomShortLink).not.toHaveBeenCalled();
   });

@@ -66,7 +66,7 @@ export function AdvertiserRoleBanner({
         <div className="font-bold">Advertiser role required</div>
         <p>
           The StormSale contract only lets accounts with the <strong>Advertiser</strong> or{" "}
-          <strong>Admin</strong> role create campaigns. This wallet's on-chain role is{" "}
+          <strong>Admin</strong> role create campaigns. This account's on-chain role is{" "}
           <strong>{role}</strong>, so signing <code>create_campaign</code> would fail. Send this
           address to a StormSale admin to request activation:
         </p>
@@ -77,7 +77,7 @@ export function AdvertiserRoleBanner({
           <button
             type="button"
             onClick={async () => setCopied(await copyText(address))}
-            aria-label="Copy wallet address"
+            aria-label="Copy account address"
             className="shrink-0 inline-flex items-center gap-1 underline font-semibold"
           >
             <Copy className="w-3 h-3" />

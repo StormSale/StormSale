@@ -153,7 +153,7 @@ const LocalDisputesManager: React.FC = () => {
                 </label>
                 <textarea
                   data-testid="textarea-dispute-description"
-                  placeholder="Explain why commission is due, client wallet address, and timestamp..."
+                  placeholder="Explain why commission is due, client account address, and timestamp..."
                   value={description}
                   onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                     setDescription(e.target.value)

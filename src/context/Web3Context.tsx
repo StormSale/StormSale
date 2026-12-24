@@ -118,7 +118,7 @@ export function Web3Provider({
 
   const authenticateSep10 = useCallback(
     async (roleOverride?: string): Promise<Sep10AuthResult> => {
-      if (!userAddress) throw new Error("Wallet not connected");
+      if (!userAddress) throw new Error("Not signed in");
       const targetRole = roleOverride || userRole || "affiliate";
       const isMock = connectorType === "demo" || connectorType === "mock";
       const result = await authenticateWithSep10(userAddress, targetRole, isMock);
@@ -165,7 +165,7 @@ export function Web3Provider({
 
   const approveAllowance = useCallback(
     async (tokenAddress: string, spenderAddress: string, amount: number) => {
-      if (!userAddress) throw new Error("Wallet not connected");
+      if (!userAddress) throw new Error("Not signed in");
       return approveTokenAllowanceCall(
         userAddress,
         tokenAddress,
@@ -208,7 +208,7 @@ export function Web3Provider({
 
   const approveTokenAllowance = useCallback(
     async (amount: number, spender?: string, assetCode: SupportedEscrowAssetCode = "XLM") => {
-      if (!userAddress) throw new Error("Wallet not connected");
+      if (!userAddress) throw new Error("Not signed in");
       if (connectorType === "demo" || connectorType === "mock") {
         setTokenAllowance(amount);
         return { success: true, txHash: "sim_allowance", allowance: amount };
@@ -355,7 +355,7 @@ export function Web3Provider({
         setXlmBalance("10000.00");
       } else {
         throw new Error(
-          `Wallet type "${type}" cannot connect in this build. Connect with Passkey or Passphrase and retry.`,
+          `Sign-in method "${type}" isn't available. Sign in with your passkey or recovery passphrase.`,
         );
       }
 

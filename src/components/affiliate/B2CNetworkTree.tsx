@@ -374,7 +374,7 @@ export const B2CNetworkTree: React.FC<B2CNetworkTreeProps> = ({
               ) : (
                 <>
                   <Eye className="w-3.5 h-3.5 text-zinc-500" />
-                  <span>Mask Wallet Addresses</span>
+                  <span>Mask Account Addresses</span>
                 </>
               )}
             </Button>

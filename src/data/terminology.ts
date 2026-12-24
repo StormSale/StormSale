@@ -106,7 +106,7 @@ export const TERMINOLOGY_DICTIONARY: Record<string, TerminologyItem> = {
     aliases: ["allowance", "token approval", "token allowance", "spender permission"],
     category: "smart-contracts",
     shortDefinition:
-      "The on-chain authorization granting the escrow smart contract permission to debit a specific token quota from the advertiser's wallet.",
+      "The on-chain authorization granting the escrow smart contract permission to debit a specific token quota from the advertiser's account.",
     fullDefinition:
       "Following the SEP-41 token standard, advertisers must approve an allowance before the campaign contract can draw down funds to establish the escrow pool. This ensures non-custodial wallet security without granting open-ended access to total balances.",
     examples: ["Approving 1,000 XLM for Campaign #4", "Revoking spender allowance"],

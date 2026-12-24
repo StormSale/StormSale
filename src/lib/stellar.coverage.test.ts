@@ -363,11 +363,11 @@ describe("contract call wrappers", () => {
     // A simulated/mock invocation returns no on-chain campaign id; inventing
     // one would bind live metadata to a campaign that does not exist.
     await expect(stellar.createCampaignContractCall(PUBKEY, 10, 3600, 100, "mock")).rejects.toThrow(
-      /signing wallet|did not return a numeric campaign ID/,
+      /signing in with your passkey|did not return a numeric campaign ID/,
     );
     await expect(
       stellar.createCampaignContractCall("GASTORMSALE7DEMO", 10, 3600, 100, "passkey", "USDC"),
-    ).rejects.toThrow(/signing wallet|did not return a numeric campaign ID/);
+    ).rejects.toThrow(/signing in with your passkey|did not return a numeric campaign ID/);
 
     const invoke = vi
       .spyOn(stellar.stellarOperations, "invokeSorobanMethod")
@@ -542,7 +542,7 @@ describe("contract call wrappers", () => {
   });
 
   it("approves SAC token contracts with validation", async () => {
-    await expect(stellar.approveTokenContractCall("", 1)).rejects.toThrow(/not connected/);
+    await expect(stellar.approveTokenContractCall("", 1)).rejects.toThrow(/Not signed in/);
     await expect(stellar.approveTokenContractCall(PUBKEY, 0)).rejects.toThrow(/greater than zero/);
 
     const mocked = await stellar.approveTokenContractCall(PUBKEY, 10, SPENDER, "mock");

@@ -141,7 +141,7 @@ describe("Soroban Contract State Archival & TTL Restorer (#132)", () => {
           walletType: "mock",
           server: server as never,
         }),
-      ).rejects.toThrow("real wallet signature");
+      ).rejects.toThrow("needs a real signature");
     });
   });
 });

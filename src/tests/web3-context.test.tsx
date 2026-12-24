@@ -205,9 +205,7 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
   it("throws when topUpCampaignEscrow is called while disconnected", async () => {
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
-    await expect(result.current.topUpCampaignEscrow(1, 1000)).rejects.toThrow(
-      "Wallet not connected",
-    );
+    await expect(result.current.topUpCampaignEscrow(1, 1000)).rejects.toThrow("Not signed in");
   });
 
   it("executes mock topUpCampaignEscrow successfully when connectorType is mock", async () => {
@@ -328,7 +326,7 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
         result.current.connectWallet(
           legacy as unknown as Parameters<typeof result.current.connectWallet>[0],
         ),
-      ).rejects.toThrow(/cannot connect in this build/);
+      ).rejects.toThrow(/isn't available/);
     }
     expect(result.current.isConnected).toBe(false);
   });

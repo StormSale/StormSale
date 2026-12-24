@@ -141,7 +141,7 @@ export function TelegramAlertsCard({ signer, openLink = defaultOpen }: TelegramA
       </CardHeader>
       <CardContent className="p-8 space-y-4">
         {!userAddress ? (
-          <p className="text-sm text-zinc-500">Connect your wallet to set up Telegram alerts.</p>
+          <p className="text-sm text-zinc-500">Sign in to set up Telegram alerts.</p>
         ) : !canSign ? (
           <p className="text-sm text-zinc-500">
             Telegram alerts need a signature from your account key to prove you own it. Sign in with

@@ -144,7 +144,7 @@ export const OrganizationManagement: React.FC = () => {
     if (!isAdmin) return;
 
     if (!newWalletAddress.trim()) {
-      setAddressError("Stellar wallet address is required");
+      setAddressError("Account address is required");
       return;
     }
     if (!isValidStellarAddress(newWalletAddress.trim())) {
@@ -188,7 +188,7 @@ export const OrganizationManagement: React.FC = () => {
             <div className="flex items-center space-x-3 mb-3">
               <span className="px-3 py-1 bg-indigo-500/20 border border-indigo-500/30 rounded-full text-indigo-400 text-xs font-bold uppercase tracking-wider flex items-center">
                 <ShieldCheck className="w-3.5 h-3.5 mr-1.5" />
-                Stellar SEP-0010 Signature Auth
+                Passkey-Verified Seats
               </span>
               <span className="px-3 py-1 bg-emerald-500/20 border border-emerald-500/30 rounded-full text-emerald-400 text-xs font-bold uppercase tracking-wider">
                 Multi-User RBAC Active
@@ -198,9 +198,9 @@ export const OrganizationManagement: React.FC = () => {
               Team Permissions & Organization
             </h1>
             <p className="text-zinc-400 font-medium text-base max-w-2xl">
-              Authorize team members using individual Stellar wallet signatures without sharing
-              private keys. Capability checks enforce access across campaign editing, sale logging,
-              and refunds.
+              Give each teammate their own StormSale account and a role. Nobody shares keys: each
+              person verifies their seat with their own passkey, and roles decide who can create
+              campaigns, log sales and issue refunds.
             </p>
           </div>
 
@@ -210,7 +210,7 @@ export const OrganizationManagement: React.FC = () => {
             className="bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl px-6 h-12 text-sm font-bold shadow-lg shadow-indigo-500/25 flex items-center gap-2 shrink-0 transition-all"
           >
             <KeyRound className="w-4 h-4" />
-            <span>{isSigningChallenge ? "Signing Challenge..." : "Sign Wallet Auth"}</span>
+            <span>{isSigningChallenge ? "Confirming…" : "Verify my seat with passkey"}</span>
           </Button>
         </div>
       </div>
@@ -341,7 +341,7 @@ export const OrganizationManagement: React.FC = () => {
         })}
       </div>
 
-      {/* 5. Add Authorized Team Wallet Card */}
+      {/* 5. Add Team Member Card */}
       <Card
         className={`border rounded-3xl transition-all shadow-sm ${
           isAdmin
@@ -358,10 +358,10 @@ export const OrganizationManagement: React.FC = () => {
               </div>
               <div>
                 <CardTitle className="text-lg font-bold text-zinc-900 dark:text-white">
-                  Add Authorized Team Wallet
+                  Add Team Member
                 </CardTitle>
                 <CardDescription className="text-xs text-zinc-500 dark:text-zinc-400">
-                  Assign granular capabilities to a team member's personal Stellar wallet
+                  Add a teammate by their StormSale account address and choose their role
                 </CardDescription>
               </div>
             </div>
@@ -378,10 +378,10 @@ export const OrganizationManagement: React.FC = () => {
         <CardContent className="p-6 md:p-8">
           <form onSubmit={handleAddMember} className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {/* Wallet Address Input */}
+              {/* Account Address Input */}
               <div className="space-y-2">
                 <label className="text-xs font-bold uppercase tracking-wider text-zinc-700 dark:text-zinc-300 flex items-center justify-between">
-                  <span>Stellar Wallet Address (Public Key)</span>
+                  <span>Account Address</span>
                   <span className="text-[10px] text-zinc-400 font-mono">
                     Starts with G (56 chars)
                   </span>
@@ -599,7 +599,7 @@ export const OrganizationManagement: React.FC = () => {
               <span>Authorized Team Roster ({members.length})</span>
             </CardTitle>
             <CardDescription className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-              Active members, assigned roles, and individual Stellar wallet verification status
+              Members, their roles, and whether each has verified their seat with a passkey
             </CardDescription>
           </div>
 
@@ -617,7 +617,7 @@ export const OrganizationManagement: React.FC = () => {
               <thead>
                 <tr className="border-b border-slate-100 dark:border-zinc-800/60 bg-slate-50/50 dark:bg-zinc-950/40 text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                   <th className="py-4 px-6">Member & Name</th>
-                  <th className="py-4 px-6">Stellar Wallet Address</th>
+                  <th className="py-4 px-6">Account Address</th>
                   <th className="py-4 px-6">Assigned Role</th>
                   <th className="py-4 px-6">Signature Verification</th>
                   <th className="py-4 px-6 text-right">Actions</th>
@@ -670,7 +670,7 @@ export const OrganizationManagement: React.FC = () => {
                           </div>
                         ) : (
                           <span className="italic text-zinc-400 text-xs">
-                            Pending wallet connection
+                            Waiting for the invitee to sign in
                           </span>
                         )}
                       </td>
@@ -770,7 +770,7 @@ export const OrganizationManagement: React.FC = () => {
                             className="h-8 rounded-lg text-xs font-semibold border-indigo-500/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30"
                             data-testid={`btn-sign-challenge-${member.id}`}
                           >
-                            Sign Challenge
+                            Verify with passkey
                           </Button>
                         )}
 
@@ -824,7 +824,7 @@ export const OrganizationManagement: React.FC = () => {
             <span>Capability Matrix & Access Boundaries</span>
           </CardTitle>
           <CardDescription className="text-xs text-zinc-500 dark:text-zinc-400">
-            Enforced action limits mapped to Stellar wallet identities across the protocol
+            What each role can do. Limits apply to the verified account behind each seat
           </CardDescription>
         </CardHeader>
         <CardContent className="p-6 md:p-8">

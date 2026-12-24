@@ -400,7 +400,7 @@ describe("Stellar Multi-Signature & SEP-0030 Campaign Escrow Approvals (#122)", 
       expect(html).toContain("Registered Account Signers");
       expect(html).toContain("Export &amp; SEP-0030 Share");
       expect(html).toContain("Import &amp; Co-Sign XDR");
-      expect(html).toContain("Sign with Connected Wallet");
+      expect(html).toContain("Sign with Your Passkey");
     });
   });
 });

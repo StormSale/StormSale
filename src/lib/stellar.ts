@@ -846,7 +846,7 @@ export async function createCampaignContractCall(
     // Simulated creation must never mint a campaign id/tx hash that live
     // metadata or visibility could bind to.
     throw new Error(
-      "Campaign creation requires a connected Stellar signing wallet; simulated/demo creation does not create an on-chain campaign.",
+      "Campaign creation requires signing in with your passkey or recovery passphrase; demo sessions do not create on-chain campaigns.",
     );
   }
   // The deployed Soroban contract's create_campaign entrypoint accepts exactly 4 arguments:
@@ -912,7 +912,7 @@ export async function createTargetedCampaignContractCall(
     // Simulated creation must never mint a campaign id/tx hash that live
     // metadata or visibility could bind to.
     throw new Error(
-      "Campaign creation requires a connected Stellar signing wallet; simulated/demo creation does not create an on-chain campaign.",
+      "Campaign creation requires signing in with your passkey or recovery passphrase; demo sessions do not create on-chain campaigns.",
     );
   }
 
@@ -999,7 +999,7 @@ export async function logSaleContractCall(
 const SOROBAN_CONTRACT_ERRORS: Record<number, string> = {
   1: "Contract is already initialized. No action is needed — refresh and continue with the existing contract.",
   2: "Escrow contract is not initialized yet. Ask the contract admin to initialize it before retrying.",
-  3: "Unauthorized: this wallet does not have the required on-chain role. Use Request Role to ask for the Advertiser or Auditor role, then retry.",
+  3: "Unauthorized: this account does not have the required on-chain role. Use Request Role to ask for the Advertiser or Auditor role, then retry.",
   4: "Invalid amount: the value must be greater than zero. Check the amount and try again.",
   5: "Campaign not found on-chain. Verify the campaign ID and try again.",
   6: "No recorded sale found for this campaign and affiliate. Log the sale first, then retry.",
@@ -1683,7 +1683,7 @@ export async function approveTokenContractCall(
   tokenContractId: string = CONTRACT_ADDRESSES.NATIVE_XLM_SAC,
   decimals: number = 7,
 ): Promise<{ success: boolean; txHash: string; allowance: number }> {
-  if (!ownerAddress) throw new Error("Wallet not connected");
+  if (!ownerAddress) throw new Error("Not signed in");
   if (amount <= 0) throw new Error("Approval amount must be greater than zero");
 
   if (

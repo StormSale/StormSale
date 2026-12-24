@@ -208,7 +208,7 @@ describe("CreateCampaignForm coverage", () => {
     await submitForm();
 
     expect(notification.showNotification).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Wallet Not Connected" }),
+      expect.objectContaining({ title: "Not Signed In" }),
     );
     expect(web3.current.createCampaignOnChain).not.toHaveBeenCalled();
   });

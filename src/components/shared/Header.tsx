@@ -4,7 +4,7 @@ import { useTelegram } from "../../hooks/useTelegram";
 import { ThemeToggle } from "./ThemeToggle";
 import { TerminologyTooltip, TerminologyGuideButton } from "../ui/tooltip";
 import {
-  Wallet,
+  Fingerprint,
   Menu,
   X,
   Coins,
@@ -39,23 +39,7 @@ interface HeaderProps {
 }
 
 /**
- * Resolves network verification details. The device key always signs for the
- * app's configured network, so only the mock connector reports its own.
- */
-export const resolveWalletNetwork = async (
-  connectorType: string | null,
-  network: string,
-): Promise<{ network: string; isStellarNetwork: boolean } | null> => {
-  if (!connectorType) return null;
-  const upper = network.toUpperCase();
-  return {
-    network,
-    isStellarNetwork: upper === "TESTNET" || upper === "PUBLIC",
-  };
-};
-
-/**
- * Application header with wallet navigation, status indicators, and network verification controls.
+ * Application header: navigation, account menu, network and status indicators.
  */
 export const Header = ({ onNavigate }: HeaderProps) => {
   const {
@@ -69,7 +53,6 @@ export const Header = ({ onNavigate }: HeaderProps) => {
     activeRpcEndpoint,
     openRpcModal,
     network,
-    connectorType,
     txQueueStatus,
     isTxQueueBusy,
   } = useWeb3();
@@ -78,12 +61,6 @@ export const Header = ({ onNavigate }: HeaderProps) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [showDevHud, setShowDevHud] = useState(false);
-  const [isSwitchingNetwork, setIsSwitchingNetwork] = useState(false);
-  const [networkSwitchMessage, setNetworkSwitchMessage] = useState<string | null>(null);
-  const [verifiedNetwork, setVerifiedNetwork] = useState<{
-    network: string;
-    isStellarNetwork: boolean;
-  } | null>(null);
   const [contractIntegrity, setContractIntegrity] = useState<ContractIntegrityResult>(() =>
     checkContractIntegrity(undefined, network),
   );
@@ -104,53 +81,14 @@ export const Header = ({ onNavigate }: HeaderProps) => {
     return unsubscribe;
   }, [network]);
 
-  useEffect(() => {
-    let cancelled = false;
-    if (!isConnected) {
-      setVerifiedNetwork(null);
-      return;
-    }
-
-    const verify = async () => {
-      const result = await resolveWalletNetwork(connectorType, network);
-      if (!cancelled) setVerifiedNetwork(result);
-    };
-
-    void verify();
-    return () => {
-      cancelled = true;
-    };
-  }, [connectorType, isConnected, network]);
-
-  const handleNetworkSwitch = async () => {
-    if (isSwitchingNetwork) return;
-    setIsSwitchingNetwork(true);
-    setNetworkSwitchMessage(null);
-    try {
-      const result = await resolveWalletNetwork(connectorType, network);
-      setVerifiedNetwork(result);
-      if (!result) {
-        setNetworkSwitchMessage(
-          "This wallet's network could not be verified. Check it in your wallet.",
-        );
-      } else if (!result.isStellarNetwork) {
-        setNetworkSwitchMessage(
-          `Wallet is on ${result.network}. Switch to Stellar in your wallet, then verify again.`,
-        );
-      } else {
-        setNetworkSwitchMessage(`Wallet network verified: ${result.network}.`);
-      }
-    } catch {
-      setNetworkSwitchMessage(
-        "Could not verify the wallet network. Check the wallet and try again.",
-      );
-    } finally {
-      setIsSwitchingNetwork(false);
-    }
-  };
+  const networkLabel =
+    network.toUpperCase() === "PUBLIC" || network.toUpperCase() === "MAINNET"
+      ? "Mainnet"
+      : network.charAt(0).toUpperCase() + network.slice(1).toLowerCase();
+  const networkTitle = `Your account signs transactions on Stellar ${networkLabel}`;
 
   const formatAddress = (address: string) => `${address.slice(0, 4)}...${address.slice(-4)}`;
-  const walletText = userAddress ? formatAddress(userAddress) : "";
+  const accountText = userAddress ? formatAddress(userAddress) : "";
 
   const navLinks = [
     { label: "Home", href: "/" },
@@ -203,32 +141,14 @@ export const Header = ({ onNavigate }: HeaderProps) => {
             <>
               <TerminologyGuideButton />
               {isConnected && (
-                <button
-                  type="button"
-                  onClick={() => void handleNetworkSwitch()}
-                  disabled={isSwitchingNetwork}
-                  aria-label={
-                    verifiedNetwork?.isStellarNetwork
-                      ? `Verified Stellar ${verifiedNetwork.network} wallet network`
-                      : "Verify wallet network"
-                  }
-                  title="Switch networks in your wallet, then verify the active network here"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white/70 px-2.5 text-xs font-semibold text-zinc-700 transition-colors hover:bg-slate-100 disabled:cursor-default dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                <span
+                  data-testid="header-network-badge"
+                  title={networkTitle}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white/70 px-2.5 text-xs font-semibold text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-200"
                 >
-                  {isSwitchingNetwork ? (
-                    <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Network
-                      className={`h-3.5 w-3.5 ${verifiedNetwork?.isStellarNetwork ? "text-emerald-600" : "text-amber-600"}`}
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span>
-                    {verifiedNetwork
-                      ? `Wallet: ${verifiedNetwork.network}`
-                      : "Verify wallet network"}
-                  </span>
-                </button>
+                  <Network className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                  Stellar {networkLabel}
+                </span>
               )}
               {/* RPC Status Indicator Pill */}
               <button
@@ -402,7 +322,7 @@ export const Header = ({ onNavigate }: HeaderProps) => {
               onClick={() => setIsAuthOpen(true)}
               className="h-10 px-5 rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-bold text-xs sm:text-sm shadow-md transition-all"
             >
-              <Wallet className="w-4 h-4 mr-2" />
+              <Fingerprint className="w-4 h-4 mr-2" />
               Sign In
             </Button>
           )}
@@ -433,26 +353,9 @@ export const Header = ({ onNavigate }: HeaderProps) => {
           </button>
 
           {isConnected && (
-            <button
-              type="button"
-              onClick={() => void handleNetworkSwitch()}
-              disabled={isSwitchingNetwork}
-              aria-label={
-                verifiedNetwork?.isStellarNetwork
-                  ? `Verified Stellar ${verifiedNetwork.network} wallet network`
-                  : "Verify wallet network"
-              }
-              className="p-2 rounded-xl text-zinc-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:cursor-default"
-            >
-              {isSwitchingNetwork ? (
-                <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Network
-                  className={`h-4 w-4 ${verifiedNetwork?.isStellarNetwork ? "text-emerald-600" : "text-amber-600"}`}
-                  aria-hidden="true"
-                />
-              )}
-            </button>
+            <span title={networkTitle} aria-label={`Stellar ${networkLabel}`} className="p-2">
+              <Network className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+            </span>
           )}
 
           {/* Mobile Contract Integrity Indicator Button */}
@@ -491,7 +394,7 @@ export const Header = ({ onNavigate }: HeaderProps) => {
               onClick={() => setIsAuthOpen(true)}
               className="h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs"
             >
-              <Wallet className="w-3.5 h-3.5 mr-1" />
+              <Fingerprint className="w-3.5 h-3.5 mr-1" />
               Sign In
             </Button>
           ) : (
@@ -506,15 +409,6 @@ export const Header = ({ onNavigate }: HeaderProps) => {
           </button>
         </div>
       </div>
-
-      {networkSwitchMessage && (
-        <p
-          role="status"
-          className="border-t border-slate-100 bg-slate-50 px-4 py-2 text-center text-xs text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
-        >
-          {networkSwitchMessage}
-        </p>
-      )}
 
       {/* Mobile Dropdown Navigation Drawer */}
       <AnimatePresence>
@@ -532,9 +426,9 @@ export const Header = ({ onNavigate }: HeaderProps) => {
                     <ShieldCheck className="w-4 h-4" />
                   </div>
                   <div>
-                    <div className="text-[11px] font-bold text-zinc-400">CONNECTED WALLET</div>
+                    <div className="text-[11px] font-bold text-zinc-400">SIGNED IN AS</div>
                     <div className="text-xs font-mono font-bold text-zinc-900 dark:text-white">
-                      {walletText}
+                      {accountText}
                     </div>
                   </div>
                 </div>
@@ -595,7 +489,7 @@ export const Header = ({ onNavigate }: HeaderProps) => {
                   }}
                   className="w-full rounded-xl text-xs font-bold text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-900/50 hover:bg-rose-50 dark:hover:bg-rose-950/20"
                 >
-                  Disconnect Wallet
+                  Sign out
                 </Button>
               ) : (
                 <Button
@@ -605,7 +499,7 @@ export const Header = ({ onNavigate }: HeaderProps) => {
                   }}
                   className="w-full rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs"
                 >
-                  <Wallet className="w-3.5 h-3.5 mr-2" />
+                  <Fingerprint className="w-3.5 h-3.5 mr-2" />
                   Sign In
                 </Button>
               )}

@@ -83,7 +83,7 @@ export const ContractTTLRestorer: React.FC<ContractTTLRestorerProps> = ({
 
     try {
       if (!userAddress) {
-        throw new Error("Connect your wallet before extending contract TTL.");
+        throw new Error("Sign in before extending contract TTL.");
       }
       const sim = await simulateExtendContractTTL(
         contractAddress,

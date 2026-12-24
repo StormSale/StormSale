@@ -296,7 +296,7 @@ function Router() {
           >
             {selfReferralBlocked ? (
               <p className="text-rose-600 dark:text-rose-400 font-semibold">
-                Self-referral is not allowed: the connected wallet is the attributed affiliate, so
+                Self-referral is not allowed: the signed-in account is the attributed affiliate, so
                 no affiliate will be credited for this checkout.
               </p>
             ) : checkoutAttribution ? (

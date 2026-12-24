@@ -411,7 +411,7 @@ describe("Soroban Footprint Optimization & Multi-Operation Batches (#133)", () =
     it("should reject batch execution when wallet is readonly", async () => {
       const sales = generateSalesList(2);
       await expect(executeBatchSaleLogging(dummyMerchant, sales, "readonly")).rejects.toThrow(
-        /Read-only wallet cannot sign/,
+        /Watch-only sessions cannot sign/,
       );
     });
 

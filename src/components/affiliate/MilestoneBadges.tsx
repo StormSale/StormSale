@@ -46,8 +46,8 @@ export const MilestoneBadges: React.FC = () => {
     if (!userAddress) {
       showNotification({
         type: "error",
-        title: "Wallet Required",
-        message: "Please connect your Stellar wallet to claim milestone badges.",
+        title: "Sign-In Required",
+        message: "Sign in with your passkey to claim milestone badges.",
       });
       return;
     }

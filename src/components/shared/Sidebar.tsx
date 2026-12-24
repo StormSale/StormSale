@@ -212,7 +212,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/20"
                 >
                   <LogOut className="w-3.5 h-3.5 mr-1" />
-                  Disconnect
+                  Sign out
                 </Button>
               </div>
             </motion.div>
@@ -374,7 +374,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               "w-full h-12 rounded-xl transition-all duration-200 group flex items-center border border-transparent hover:border-red-200 dark:hover:border-red-900/50 hover:bg-red-50 dark:hover:bg-red-950/20 text-zinc-600 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400",
               isCollapsed ? "justify-center px-0" : "justify-start px-4",
             )}
-            title="Disconnect Wallet"
+            title="Sign out"
           >
             <LogOut
               className={cn(
@@ -388,7 +388,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 animate={{ opacity: 1, x: 0 }}
                 className="font-medium truncate"
               >
-                Disconnect Wallet
+                Sign out
               </motion.span>
             )}
           </Button>

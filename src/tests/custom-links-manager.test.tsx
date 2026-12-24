@@ -108,7 +108,7 @@ describe("CustomLinksManager", () => {
     expect(screen.getByText("1,250")).toBeTruthy();
     expect(screen.getAllByText("/c/tech-deals").length).toBeGreaterThan(0);
 
-    const search = screen.getByPlaceholderText("Search custom slugs, campaigns, wallets...");
+    const search = screen.getByPlaceholderText("Search custom slugs, campaigns, addresses...");
     for (const query of ["tech", "Technology", "electronics", "Gwallet-one"]) {
       fireEvent.change(search, { target: { value: query } });
       expect(screen.getAllByText("/c/tech-deals").length).toBeGreaterThan(0);
@@ -180,7 +180,7 @@ describe("CustomLinksManager", () => {
   it("shows the search-specific empty state without the create action", async () => {
     render(<CustomLinksManager />);
     expect(await screen.findAllByText("/c/tech-deals")).not.toHaveLength(0);
-    fireEvent.change(screen.getByPlaceholderText("Search custom slugs, campaigns, wallets..."), {
+    fireEvent.change(screen.getByPlaceholderText("Search custom slugs, campaigns, addresses..."), {
       target: { value: "not-found" },
     });
     expect(screen.getByText("Try adjusting your search criteria.")).toBeTruthy();

@@ -265,7 +265,7 @@ describe("CreateCampaignForm", () => {
     render(<CreateCampaignForm />);
     fillCampaign();
     await submitCampaign();
-    await waitFor(() => expect(titles()).toContain("Wallet Not Connected"));
+    await waitFor(() => expect(titles()).toContain("Not Signed In"));
   });
 
   it("approves, creates, and records a private campaign against its advertiser", async () => {
@@ -401,7 +401,7 @@ describe("CreateCampaignForm", () => {
     // Re-render so the form reads the disconnected wallet.
     fireEvent.change(screen.getByPlaceholderText("e.g., 1000"), { target: { value: "101" } });
     fireEvent.click(screen.getByRole("button", { name: /Approve Allowance Only/ }));
-    await waitFor(() => expect(titles()).toContain("Wallet Not Connected"));
+    await waitFor(() => expect(titles()).toContain("Not Signed In"));
   });
 
   it("refreshes the allowance on request and switches the escrow asset", async () => {
@@ -465,7 +465,7 @@ describe("LogSaleForm", () => {
     render(<LogSaleForm />);
     await fillSale("7");
     submitSale();
-    await waitFor(() => expect(titles()).toContain("Wallet Not Connected"));
+    await waitFor(() => expect(titles()).toContain("Not Signed In"));
   });
 
   it("refuses a sale for an affiliate the advertiser rejected on a private campaign", async () => {

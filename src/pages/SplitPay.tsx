@@ -114,7 +114,7 @@ export function SplitPay() {
 
   const validateForm = (): string | null => {
     if (isPaused) return "Contract is currently paused for maintenance.";
-    if (!isConnected || !publicKey) return "Please connect your Stellar wallet first.";
+    if (!isConnected || !publicKey) return "Sign in with your passkey first.";
     const amount = Number(totalAmount);
     if (!Number.isFinite(amount) || amount <= 0) return "Enter a valid positive XLM amount.";
     if (filledRecipients.length === 0) return "Add at least one teammate address.";

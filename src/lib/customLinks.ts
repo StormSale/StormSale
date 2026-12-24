@@ -396,7 +396,7 @@ export async function createCustomShortLink(input: CreateShortLinkInput): Promis
   // 2. Wallet validation
   if (!input.affiliateWallet || !isValidStellarAddress(input.affiliateWallet)) {
     throw new Error(
-      "Invalid cryptographic wallet identifier. Must be a valid Stellar public key (G...) or contract address (C...).",
+      "Invalid account address. It must be a Stellar public key (G...) or contract address (C...).",
     );
   }
 
@@ -487,7 +487,7 @@ export async function deleteCustomShortLink(
   const wallet = affiliateWallet || cached?.affiliateWallet;
 
   if (!wallet) {
-    throw new Error("Connect the owning wallet to delete this link.");
+    throw new Error("Sign in with the account that owns this link to delete it.");
   }
 
   const res = await apiFetch(CUSTOM_LINKS_API.delete(slug, wallet), {

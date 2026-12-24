@@ -889,7 +889,7 @@ export async function fetchLiveNistControls(
  * Generates the complete, formal NIST SP 800-53 Compliance Audit Pack.
  */
 export async function generateCompliancePackJson(
-  auditorAddress: string = "Unattributed (Wallet Not Connected)",
+  auditorAddress: string = "Unattributed (Not Signed In)",
   customControls?: NistControl[],
   networkOverride?: string,
 ): Promise<ComplianceAuditPack> {

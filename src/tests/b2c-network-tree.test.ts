@@ -287,7 +287,7 @@ describe("B2C Two-Tier Referral Network Tree Component & Engine (#451)", () => {
         }),
       );
 
-      expect(html).toContain("Mask Wallet Addresses");
+      expect(html).toContain("Mask Account Addresses");
       expect(html).toContain(formatAffiliateAddress(T1_ALICE_WALLET));
     });
   });
@@ -691,7 +691,7 @@ describe("B2C Two-Tier Referral Network Tree Component & Engine (#451)", () => {
 
       // Toggle off
       fireEvent.click(toggleBtn);
-      expect(toggleBtn.textContent).toContain("Mask Wallet Addresses");
+      expect(toggleBtn.textContent).toContain("Mask Account Addresses");
 
       // Toggle on
       fireEvent.click(toggleBtn);

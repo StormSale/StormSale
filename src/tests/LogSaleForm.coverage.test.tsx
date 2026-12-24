@@ -164,7 +164,7 @@ describe("LogSaleForm coverage", () => {
     await submit();
 
     expect(notification.showNotification).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Wallet Not Connected" }),
+      expect.objectContaining({ title: "Not Signed In" }),
     );
     expect(cryptoMocks.generateAESKey).not.toHaveBeenCalled();
   });
