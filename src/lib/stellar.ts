@@ -98,9 +98,9 @@ export interface AssetBalancesResult {
   balances: Record<SupportedEscrowAssetCode, string>;
 }
 
-export function parseHorizonAccountState(status: number): HorizonAccountState {
+export function parseHorizonAccountState(status?: number): HorizonAccountState {
   if (status === 404) return "unfunded";
-  if (status >= 200 && status < 300) return "active";
+  if (typeof status === "number" && status >= 200 && status < 300) return "active";
   return "offline";
 }
 
@@ -111,7 +111,7 @@ async function fetchHorizonAccountData(
     const response = await rpcFallbackManager.executeHorizonFetchWithFallback(
       (horizonBaseUrl) => `${horizonBaseUrl}/accounts/${address}`,
     );
-    const state = parseHorizonAccountState(response.status);
+    const state = response.ok ? "active" : parseHorizonAccountState(response.status);
     if (state !== "active") {
       return { state, data: null };
     }
