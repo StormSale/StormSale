@@ -6,7 +6,16 @@ import logo from "../assets/logo2.png";
 import { Button } from "../components/ui/button";
 import { useWeb3 } from "../hooks/useWeb3";
 import { useDashboardCache } from "../hooks/useDashboardCache";
-import { Megaphone, Users, Eye, ArrowRight, Shield, CheckCircle2, ShieldAlert } from "lucide-react";
+import {
+  Megaphone,
+  Users,
+  Eye,
+  ArrowRight,
+  Shield,
+  CheckCircle2,
+  ShieldAlert,
+  PlusCircle,
+} from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 interface DashboardProps {
@@ -165,13 +174,25 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
 
           <div className="flex items-center space-x-2 sm:space-x-3">
             <ThemeToggle />
+            {isConnected && (
+              <Button
+                onClick={() => onNavigate("funds")}
+                size="sm"
+                data-testid="dashboard-add-money"
+                className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs"
+              >
+                <PlusCircle className="w-3.5 h-3.5 sm:mr-1.5" />
+                <span className="hidden sm:inline">Add money</span>
+                <span className="sr-only sm:hidden">Add money</span>
+              </Button>
+            )}
             {isConnected && <UserMenu onNavigate={onNavigate} />}
             {isConnected && (
               <Button
                 onClick={() => disconnectWallet()}
                 variant="outline"
                 size="sm"
-                aria-label="Disconnect"
+                aria-label="Sign out"
                 className="h-9 px-3 rounded-xl font-semibold text-xs"
               >
                 Sign Out

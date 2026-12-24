@@ -1,10 +1,5 @@
 import { expect, test } from "@playwright/test";
-import {
-  mockBackend,
-  connectWithDemoAccount,
-  visible,
-  DEMO_ADDRESS_SHORT,
-} from "./helpers";
+import { mockBackend, connectWithDemoAccount, visible, DEMO_ADDRESS_SHORT } from "./helpers";
 
 test.describe("Automated Passkey-Only Auth & Dashboard Entry (#775)", () => {
   test.beforeEach(async ({ page }) => {
@@ -42,7 +37,7 @@ test.describe("Automated Passkey-Only Auth & Dashboard Entry (#775)", () => {
     await expect(page.getByRole("heading", { name: "Auditor", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Admin", exact: true })).toBeVisible();
 
-    await page.getByRole("button", { name: "Disconnect" }).first().click();
+    await page.getByRole("button", { name: "Sign out" }).first().click();
     await expect(visible(page.getByRole("button", { name: /Sign Up \/ Log In/i }))).toBeVisible();
   });
 

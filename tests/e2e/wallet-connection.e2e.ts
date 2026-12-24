@@ -10,9 +10,9 @@ test.describe("Journey: sign-in session", () => {
 
   test("visitor connects with the demo account and disconnects", async ({ page }) => {
     await connectWithDemoAccount(page);
-    await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
 
-    await page.getByRole("button", { name: "Disconnect" }).click();
+    await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeHidden();
     await expect(visible(page.getByRole("button", { name: /Sign Up \/ Log In/i }))).toBeVisible();
   });
