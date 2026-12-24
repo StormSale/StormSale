@@ -86,32 +86,64 @@ export async function signWalletTransaction(
   );
 }
 
-/**
- * Queries the Stellar Horizon API for the account's XLM balance with silent multi-endpoint failover.
- */
-export async function fetchXlmBalance(address: string): Promise<string> {
+export type HorizonAccountState = "active" | "unfunded" | "offline";
+
+export interface XlmBalanceResult {
+  state: HorizonAccountState;
+  balance: string;
+}
+
+export interface AssetBalancesResult {
+  state: HorizonAccountState;
+  balances: Record<SupportedEscrowAssetCode, string>;
+}
+
+export function parseHorizonAccountState(status?: number): HorizonAccountState {
+  if (status === 404) return "unfunded";
+  if (typeof status === "number" && status >= 200 && status < 300) return "active";
+  return "offline";
+}
+
+async function fetchHorizonAccountData(
+  address: string,
+): Promise<{ state: HorizonAccountState; data: any | null }> {
   try {
     const response = await rpcFallbackManager.executeHorizonFetchWithFallback(
       (horizonBaseUrl) => `${horizonBaseUrl}/accounts/${address}`,
     );
-    if (!response.ok) {
-      if (response.status === 404) {
-        return "0.0000000 (Unfunded)";
-      }
-      return "0.00";
+    const state = response.ok ? "active" : parseHorizonAccountState(response.status);
+    if (state !== "active") {
+      return { state, data: null };
     }
-    const data = await response.json();
-    const nativeBalance = data.balances?.find((b: any) => b.asset_type === "native");
-    return nativeBalance ? parseFloat(nativeBalance.balance).toFixed(4) : "0.0000";
+    return { state, data: await response.json() };
   } catch (error) {
-    console.warn("Error fetching Horizon account balance:", error);
-    return "0.00";
+    console.warn("Error fetching Horizon account:", error);
+    return { state: "offline", data: null };
   }
 }
 
+export async function fetchXlmBalanceWithState(address: string): Promise<XlmBalanceResult> {
+  const { state, data } = await fetchHorizonAccountData(address);
+  if (state === "unfunded") {
+    return { state, balance: "0.0000000 (Unfunded)" };
+  }
+  if (state === "offline") {
+    return { state, balance: "0.00" };
+  }
+  const nativeBalance = data?.balances?.find((b: any) => b.asset_type === "native");
+  return {
+    state,
+    balance: nativeBalance ? parseFloat(nativeBalance.balance).toFixed(4) : "0.0000",
+  };
+}
+
 /**
- * Queries the Stellar Horizon API for all supported escrow assets (XLM, USDC, EURC).
+ * Queries the Stellar Horizon API for the account's XLM balance with silent multi-endpoint failover.
  */
+export async function fetchXlmBalance(address: string): Promise<string> {
+  return (await fetchXlmBalanceWithState(address)).balance;
+}
+
 /**
  * Helper to convert decimal amount string/number to BigInt stroops/units at given decimal precision
  * without floating-point inaccuracies.
@@ -130,41 +162,51 @@ export function parseUnitsToBigInt(amount: number | string, decimals: number = 7
   return BigInt(combined);
 }
 
-export async function fetchAssetBalances(
+export async function fetchAssetBalancesWithState(
   address: string,
-): Promise<Record<SupportedEscrowAssetCode, string>> {
-  try {
-    const response = await fetch(`${STELLAR_CONFIG.horizonUrl}/accounts/${address}`);
-    if (!response.ok) {
-      return { XLM: "0.00", USDC: "0.00", EURC: "0.00" };
-    }
-    const data = await response.json();
-    const balances = data.balances || [];
-
-    const native = balances.find((b: any) => b.asset_type === "native");
-    const usdc = balances.find(
-      (b: any) =>
-        b.asset_code === "USDC" &&
-        (!SUPPORTED_ESCROW_ASSETS.USDC.issuer ||
-          b.asset_issuer === SUPPORTED_ESCROW_ASSETS.USDC.issuer),
-    );
-
-    const eurc = balances.find(
-      (b: any) =>
-        b.asset_code === "EURC" &&
-        (!SUPPORTED_ESCROW_ASSETS.EURC.issuer ||
-          b.asset_issuer === SUPPORTED_ESCROW_ASSETS.EURC.issuer),
-    );
-
+): Promise<AssetBalancesResult> {
+  const { state, data } = await fetchHorizonAccountData(address);
+  if (state !== "active") {
     return {
+      state,
+      balances: { XLM: "0.00", USDC: "0.00", EURC: "0.00" },
+    };
+  }
+
+  const balances = data?.balances || [];
+
+  const native = balances.find((b: any) => b.asset_type === "native");
+  const usdc = balances.find(
+    (b: any) =>
+      b.asset_code === "USDC" &&
+      (!SUPPORTED_ESCROW_ASSETS.USDC.issuer ||
+        b.asset_issuer === SUPPORTED_ESCROW_ASSETS.USDC.issuer),
+  );
+
+  const eurc = balances.find(
+    (b: any) =>
+      b.asset_code === "EURC" &&
+      (!SUPPORTED_ESCROW_ASSETS.EURC.issuer ||
+        b.asset_issuer === SUPPORTED_ESCROW_ASSETS.EURC.issuer),
+  );
+
+  return {
+    state,
+    balances: {
       XLM: native ? parseFloat(native.balance).toFixed(4) : "0.00",
       USDC: usdc ? parseFloat(usdc.balance).toFixed(2) : "0.00",
       EURC: eurc ? parseFloat(eurc.balance).toFixed(2) : "0.00",
-    };
-  } catch (error) {
-    console.warn("Error fetching multi-asset Horizon balances:", error);
-    return { XLM: "0.00", USDC: "0.00", EURC: "0.00" };
-  }
+    },
+  };
+}
+
+/**
+ * Queries the Stellar Horizon API for all supported escrow assets (XLM, USDC, EURC).
+ */
+export async function fetchAssetBalances(
+  address: string,
+): Promise<Record<SupportedEscrowAssetCode, string>> {
+  return (await fetchAssetBalancesWithState(address)).balances;
 }
 
 export const stellarOperations = {
