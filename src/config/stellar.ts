@@ -1,18 +1,240 @@
 /**
- * Stellar & Soroban Network Configuration for StormSale
+ * Stellar & Soroban Network Configuration and Runtime Env Validator for StormSale
  */
-export const STELLAR_CONFIG = {
-  network: (import.meta.env.VITE_STELLAR_NETWORK as "TESTNET" | "PUBLIC") || "TESTNET",
-  networkPassphrase:
-    import.meta.env.VITE_STELLAR_NETWORK_PASSPHRASE || "Test SDF Network ; September 2015",
-  rpcUrl: import.meta.env.VITE_STELLAR_RPC_URL || "https://soroban-testnet.stellar.org",
-  horizonUrl: import.meta.env.VITE_STELLAR_HORIZON_URL || "https://horizon-testnet.stellar.org",
-  explorerUrl: "https://stellar.expert/explorer/testnet",
+import { Asset, Networks, StrKey } from "@stellar/stellar-sdk";
 
-  // Deployed Soroban Contract ID on Stellar Testnet
-  contractId:
-    import.meta.env.VITE_STORMSALE_CONTRACT_ID ||
-    "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+export type StellarNetworkName = "TESTNET" | "PUBLIC";
+
+export const PLACEHOLDER_CONTRACT_ID = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+export const STELLAR_NETWORKS = {
+  TESTNET: {
+    name: "Testnet",
+    passphrase: "Test SDF Network ; September 2015",
+    rpcUrl: "https://soroban-testnet.stellar.org",
+    horizonUrl: "https://horizon-testnet.stellar.org",
+    explorerUrl: "https://stellar.expert/explorer/testnet",
+  },
+  PUBLIC: {
+    name: "Public (Mainnet)",
+    passphrase: "Public Global Stellar Network ; September 2015",
+    rpcUrl: "https://soroban-rpc.mainnet.stellar.org",
+    horizonUrl: "https://horizon.stellar.org",
+    explorerUrl: "https://stellar.expert/explorer/public",
+  },
+};
+
+export interface RuntimeEnvInput {
+  DEV?: boolean;
+  MODE?: string;
+  VITE_STELLAR_NETWORK?: string;
+  VITE_STELLAR_NETWORK_PASSPHRASE?: string;
+  VITE_STELLAR_RPC_URL?: string;
+  VITE_STELLAR_HORIZON_URL?: string;
+  VITE_SOROBAN_CONTRACT_ID?: string;
+  VITE_STORMSALE_CONTRACT_ID?: string;
+  VITE_API_URL?: string;
+  VITE_SENTRY_DSN?: string;
+  VITE_USDC_ISSUER?: string;
+}
+
+export interface EnvValidationIssue {
+  variable: string;
+  code:
+    | "INVALID_NETWORK"
+    | "MISSING_CONTRACT_ID"
+    | "INVALID_CONTRACT_ID"
+    | "INVALID_USDC_ISSUER"
+    | "INVALID_URL"
+    | "NETWORK_URL_MISMATCH";
+  message: string;
+}
+
+export interface RuntimeEnvValidationResult {
+  valid: boolean;
+  network: StellarNetworkName;
+  contractId: string;
+  isLiveContract: boolean;
+  warnings: EnvValidationIssue[];
+  errors: EnvValidationIssue[];
+}
+
+function readTrimmed(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function isValidHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeStellarNetwork(raw?: string): StellarNetworkName {
+  const normalized = readTrimmed(raw).toUpperCase();
+  return normalized === "PUBLIC" || normalized === "MAINNET" ? "PUBLIC" : "TESTNET";
+}
+
+export function isConfiguredContractId(contractId: string): boolean {
+  const trimmed = readTrimmed(contractId);
+  return trimmed !== PLACEHOLDER_CONTRACT_ID && StrKey.isValidContract(trimmed);
+}
+
+function readCurrentImportMetaEnv(): RuntimeEnvInput {
+  return {
+    DEV: import.meta.env.DEV,
+    MODE: import.meta.env.MODE,
+    VITE_STELLAR_NETWORK: import.meta.env.VITE_STELLAR_NETWORK,
+    VITE_STELLAR_NETWORK_PASSPHRASE: import.meta.env.VITE_STELLAR_NETWORK_PASSPHRASE,
+    VITE_STELLAR_RPC_URL: import.meta.env.VITE_STELLAR_RPC_URL,
+    VITE_STELLAR_HORIZON_URL: import.meta.env.VITE_STELLAR_HORIZON_URL,
+    VITE_SOROBAN_CONTRACT_ID: import.meta.env.VITE_SOROBAN_CONTRACT_ID,
+    VITE_STORMSALE_CONTRACT_ID: import.meta.env.VITE_STORMSALE_CONTRACT_ID,
+    VITE_API_URL: import.meta.env.VITE_API_URL,
+    VITE_SENTRY_DSN: import.meta.env.VITE_SENTRY_DSN,
+    VITE_USDC_ISSUER: import.meta.env.VITE_USDC_ISSUER,
+  };
+}
+
+/**
+ * Validates runtime Vite environment variables for live Testnet and Mainnet deploys.
+ */
+export function validateStellarRuntimeEnv(
+  env: RuntimeEnvInput = readCurrentImportMetaEnv(),
+): RuntimeEnvValidationResult {
+  const warnings: EnvValidationIssue[] = [];
+  const errors: EnvValidationIssue[] = [];
+
+  const rawNetwork = readTrimmed(env.VITE_STELLAR_NETWORK).toUpperCase();
+  const network = normalizeStellarNetwork(rawNetwork);
+  if (rawNetwork && rawNetwork !== "TESTNET" && rawNetwork !== "PUBLIC" && rawNetwork !== "MAINNET") {
+    warnings.push({
+      variable: "VITE_STELLAR_NETWORK",
+      code: "INVALID_NETWORK",
+      message: `Unrecognized VITE_STELLAR_NETWORK="${rawNetwork}". Expected "TESTNET" or "PUBLIC"; defaulting to TESTNET.`,
+    });
+  }
+
+  const rawContractId =
+    readTrimmed(env.VITE_SOROBAN_CONTRACT_ID) || readTrimmed(env.VITE_STORMSALE_CONTRACT_ID);
+  const isLiveContract = isConfiguredContractId(rawContractId);
+
+  if (!rawContractId || rawContractId === PLACEHOLDER_CONTRACT_ID) {
+    warnings.push({
+      variable: "VITE_SOROBAN_CONTRACT_ID",
+      code: "MISSING_CONTRACT_ID",
+      message:
+        "VITE_SOROBAN_CONTRACT_ID is unset. Copy .env.example to .env.local and set a deployed Soroban contract ID (C...) for live Stellar execution.",
+    });
+  } else if (!StrKey.isValidContract(rawContractId)) {
+    errors.push({
+      variable: "VITE_SOROBAN_CONTRACT_ID",
+      code: "INVALID_CONTRACT_ID",
+      message:
+        "VITE_SOROBAN_CONTRACT_ID must be a valid 56-character Stellar contract StrKey starting with 'C'.",
+    });
+  }
+
+  const rawUsdcIssuer = readTrimmed(env.VITE_USDC_ISSUER);
+  if (rawUsdcIssuer && !StrKey.isValidEd25519PublicKey(rawUsdcIssuer)) {
+    errors.push({
+      variable: "VITE_USDC_ISSUER",
+      code: "INVALID_USDC_ISSUER",
+      message:
+        "VITE_USDC_ISSUER must be a valid 56-character Stellar public key starting with 'G'.",
+    });
+  }
+
+  const rawRpcUrl = readTrimmed(env.VITE_STELLAR_RPC_URL);
+  if (rawRpcUrl && !isValidHttpUrl(rawRpcUrl)) {
+    errors.push({
+      variable: "VITE_STELLAR_RPC_URL",
+      code: "INVALID_URL",
+      message: "VITE_STELLAR_RPC_URL must be a valid http(s) URL.",
+    });
+  }
+
+  const rawHorizonUrl = readTrimmed(env.VITE_STELLAR_HORIZON_URL);
+  if (rawHorizonUrl && !isValidHttpUrl(rawHorizonUrl)) {
+    errors.push({
+      variable: "VITE_STELLAR_HORIZON_URL",
+      code: "INVALID_URL",
+      message: "VITE_STELLAR_HORIZON_URL must be a valid http(s) URL.",
+    });
+  }
+
+  if (
+    network === "PUBLIC" &&
+    ((rawRpcUrl && rawRpcUrl.toLowerCase().includes("testnet")) ||
+      (rawHorizonUrl && rawHorizonUrl.toLowerCase().includes("testnet")))
+  ) {
+    warnings.push({
+      variable: "VITE_STELLAR_NETWORK",
+      code: "NETWORK_URL_MISMATCH",
+      message:
+        "VITE_STELLAR_NETWORK is set to PUBLIC (Mainnet) while RPC or Horizon URL points to Testnet.",
+    });
+  }
+
+  return {
+    valid: errors.length === 0,
+    network,
+    contractId: rawContractId || PLACEHOLDER_CONTRACT_ID,
+    isLiveContract,
+    warnings,
+    errors,
+  };
+}
+
+let hasLoggedMissingContractWarning = false;
+
+export function resetSorobanContractWarningForTests(): void {
+  hasLoggedMissingContractWarning = false;
+}
+
+/**
+ * Emits a single clean warning in development if VITE_SOROBAN_CONTRACT_ID is unset.
+ */
+export function warnIfSorobanContractUnset(
+  env: RuntimeEnvInput = readCurrentImportMetaEnv(),
+): boolean {
+  if (!env.DEV || env.MODE === "test" || hasLoggedMissingContractWarning) {
+    return false;
+  }
+
+  const configuredId =
+    readTrimmed(env.VITE_SOROBAN_CONTRACT_ID) || readTrimmed(env.VITE_STORMSALE_CONTRACT_ID);
+
+  if (isConfiguredContractId(configuredId)) {
+    return false;
+  }
+
+  hasLoggedMissingContractWarning = true;
+  console.warn(
+    "[StormSale] VITE_SOROBAN_CONTRACT_ID is not configured. Copy .env.example to .env.local and set a live Testnet/Mainnet Soroban contract ID before executing on-chain actions.",
+  );
+  return true;
+}
+
+const resolvedNetwork = normalizeStellarNetwork(import.meta.env.VITE_STELLAR_NETWORK);
+const resolvedDefaults = STELLAR_NETWORKS[resolvedNetwork];
+const resolvedContractId =
+  readTrimmed(import.meta.env.VITE_SOROBAN_CONTRACT_ID) ||
+  readTrimmed(import.meta.env.VITE_STORMSALE_CONTRACT_ID) ||
+  PLACEHOLDER_CONTRACT_ID;
+
+export const STELLAR_CONFIG = {
+  network: resolvedNetwork,
+  networkPassphrase:
+    readTrimmed(import.meta.env.VITE_STELLAR_NETWORK_PASSPHRASE) || resolvedDefaults.passphrase,
+  rpcUrl: readTrimmed(import.meta.env.VITE_STELLAR_RPC_URL) || resolvedDefaults.rpcUrl,
+  horizonUrl: readTrimmed(import.meta.env.VITE_STELLAR_HORIZON_URL) || resolvedDefaults.horizonUrl,
+  explorerUrl: resolvedDefaults.explorerUrl,
+
+  // Deployed Soroban Contract ID (prefers VITE_SOROBAN_CONTRACT_ID, falls back to VITE_STORMSALE_CONTRACT_ID)
+  contractId: resolvedContractId,
 
   nativeAsset: "XLM",
   nativeDecimals: 7,
@@ -25,7 +247,7 @@ export const STELLAR_CONFIG = {
   federationTimeoutMs: 8000,
 };
 
-import { Asset, Networks } from "@stellar/stellar-sdk";
+warnIfSorobanContractUnset();
 
 export interface EscrowAsset {
   code: "XLM" | "USDC" | "EURC";
@@ -65,6 +287,17 @@ export function safeAssetContractId(asset: Asset, passphrase: string, fallback: 
   } catch {
     return fallback;
   }
+}
+
+export function resolveUsdcIssuer(
+  network: StellarNetworkName,
+  envUsdcIssuer: string | undefined = import.meta.env.VITE_USDC_ISSUER,
+): string {
+  const override = readTrimmed(envUsdcIssuer);
+  if (override && StrKey.isValidEd25519PublicKey(override)) {
+    return override;
+  }
+  return ISSUERS[network].USDC;
 }
 
 export const NETWORK_ESCROW_ASSETS = {
@@ -107,7 +340,8 @@ export const NETWORK_ESCROW_ASSETS = {
 } as const;
 
 export function getSupportedEscrowAssets(
-  network: "TESTNET" | "PUBLIC" = STELLAR_CONFIG.network,
+  network: StellarNetworkName = STELLAR_CONFIG.network,
+  usdcIssuerOverride?: string,
 ): Record<"XLM" | "USDC" | "EURC", EscrowAsset> {
   const net = network === "PUBLIC" ? "PUBLIC" : "TESTNET";
   const passphrase = net === "PUBLIC" ? Networks.PUBLIC : Networks.TESTNET;
@@ -115,6 +349,15 @@ export function getSupportedEscrowAssets(
     net === "PUBLIC"
       ? "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA"
       : "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+  const usdcIssuer = resolveUsdcIssuer(net, usdcIssuerOverride);
+  const usdcContractAddress =
+    usdcIssuer === ISSUERS[net].USDC
+      ? NETWORK_ESCROW_ASSETS[net].USDC.contractAddress
+      : safeAssetContractId(
+          new Asset("USDC", usdcIssuer),
+          passphrase,
+          NETWORK_ESCROW_ASSETS[net].USDC.contractAddress,
+        );
   return {
     XLM: {
       code: "XLM",
@@ -126,8 +369,8 @@ export function getSupportedEscrowAssets(
       code: "USDC",
       name: "USD Coin (Circle SAC)",
       decimals: 7,
-      contractAddress: NETWORK_ESCROW_ASSETS[net].USDC.contractAddress,
-      issuer: ISSUERS[net].USDC,
+      contractAddress: usdcContractAddress,
+      issuer: usdcIssuer,
     },
     EURC: {
       code: "EURC",
@@ -143,18 +386,3 @@ export const SUPPORTED_ESCROW_ASSETS: Record<"XLM" | "USDC" | "EURC", EscrowAsse
   getSupportedEscrowAssets(STELLAR_CONFIG.network);
 
 export type SupportedEscrowAssetCode = keyof typeof SUPPORTED_ESCROW_ASSETS;
-
-export const STELLAR_NETWORKS = {
-  TESTNET: {
-    name: "Testnet",
-    passphrase: "Test SDF Network ; September 2015",
-    rpcUrl: "https://soroban-testnet.stellar.org",
-    horizonUrl: "https://horizon-testnet.stellar.org",
-  },
-  PUBLIC: {
-    name: "Public (Mainnet)",
-    passphrase: "Public Global Stellar Network ; September 2015",
-    rpcUrl: "https://soroban-rpc.mainnet.stellar.org",
-    horizonUrl: "https://horizon.stellar.org",
-  },
-};

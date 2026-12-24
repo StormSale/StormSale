@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+.env
 *.local
 
 upload_issues.js
@@ -20,6 +21,7 @@ label_issues.js
 !scripts/check-coverage.cjs
 !scripts/check-security-headers.cjs
 !scripts/malware-scanner.cjs
+!scripts/check-prod-bundle.cjs
 coverage/
 coverage-audit-report.md
 !.github/scripts/

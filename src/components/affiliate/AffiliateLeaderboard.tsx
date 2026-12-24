@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo } from "react";
 import { z } from "zod";
 import {
   Trophy,
@@ -10,6 +10,7 @@ import {
   EyeOff,
   ShieldCheck,
   ChevronRight,
+  ExternalLink,
 } from "lucide-react";
 import { Card, CardContent } from "../ui/card";
 import { Button } from "../ui/button";
@@ -26,6 +27,17 @@ import { useFilterState } from "../../hooks/useFilterState";
 import { useNotification } from "../../context/NotificationContext";
 import { AffiliateProfileCard } from "./AffiliateProfileCard";
 import { motion } from "framer-motion";
+import {
+  affiliateExplorerUrl,
+  fetchLiveLeaderboard,
+  rankLiveLeaderboard,
+  type LeaderboardEntry,
+} from "../../lib/liveLeaderboard";
+
+type LiveLeaderboardState =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ready"; entries: LeaderboardEntry[] };
 
 interface AffiliateLeaderboardProps {
   onSelectMilestones?: () => void;
@@ -47,8 +59,11 @@ const DEFAULT_LEADERBOARD_FILTERS: LeaderboardFilters = {
 export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
   onSelectMilestones,
 }) => {
-  const { userAddress } = useWeb3();
+  const { userAddress, isConnected, connectorType } = useWeb3();
   const { showNotification } = useNotification();
+  // #714: live wallets see rankings built from indexed payout/claimed events;
+  // the seeded board stays for the mock connector and the disconnected preview.
+  const live = Boolean(isConnected && connectorType && connectorType !== "mock");
 
   const [filters, setFilters] = useFilterState<LeaderboardFilters>(
     LEADERBOARD_FILTERS_KEY,
@@ -70,9 +85,46 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
   const [selectedProfileAddress, setSelectedProfileAddress] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
+  const [liveState, setLiveState] = useState<LiveLeaderboardState>({ status: "loading" });
+  const liveRequest = live ? `${timeframe}:${refreshKey}` : null;
+  const [loadedRequest, setLoadedRequest] = useState<string | null>(null);
+  if (liveRequest !== loadedRequest) {
+    setLoadedRequest(liveRequest);
+    setLiveState({ status: "loading" });
+  }
+
+  useEffect(() => {
+    if (!live) return;
+    let active = true;
+    fetchLiveLeaderboard(timeframe)
+      .then((entries) => active && setLiveState({ status: "ready", entries }))
+      .catch(
+        (err: unknown) =>
+          active &&
+          setLiveState({
+            status: "error",
+            message: err instanceof Error ? err.message : "Leaderboard unavailable.",
+          }),
+      );
+    return () => {
+      active = false;
+    };
+  }, [live, timeframe, refreshKey]);
+
   const data = useMemo(() => {
+    if (live) {
+      return rankLiveLeaderboard(liveState.status === "ready" ? liveState.entries : [], {
+        search: searchQuery,
+        sortBy,
+      });
+    }
     return getLeaderboardRankings(timeframe, searchQuery, sortBy, userAddress);
-  }, [timeframe, searchQuery, sortBy, userAddress, isPrivacyMasked, refreshKey]);
+    // isPrivacyMasked / refreshKey re-read local privacy and badge state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, liveState, timeframe, searchQuery, sortBy, userAddress, isPrivacyMasked, refreshKey]);
+  const formatVolume = (value: number) =>
+    live ? `${value.toLocaleString()} XLM` : `$${value.toLocaleString()}`;
+  const noPayoutsYet = live && liveState.status === "ready" && liveState.entries.length === 0;
 
   const refreshLeaderboard = () => {
     setRefreshKey((k) => k + 1);
@@ -82,7 +134,7 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
     if (!userAddress) {
       showNotification({
         type: "info",
-        title: "Connect Wallet",
+        title: "Sign in with Passkey",
         message: "Connect your Stellar wallet to customize your leaderboard privacy.",
       });
       return;
@@ -175,9 +227,13 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
               Monthly Volume
             </div>
             <div className="text-xl sm:text-2xl font-black text-zinc-900 dark:text-white">
-              ${data.stats.totalMonthlyVolume.toLocaleString()}
+              {formatVolume(data.stats.totalMonthlyVolume)}
             </div>
-            <p className="text-[10px] text-emerald-500 font-bold mt-1">+24.5% vs last month</p>
+            {live ? (
+              <p className="text-[10px] text-zinc-400 mt-1">Claimed on-chain</p>
+            ) : (
+              <p className="text-[10px] text-emerald-500 font-bold mt-1">+24.5% vs last month</p>
+            )}
           </CardContent>
         </Card>
 
@@ -187,7 +243,7 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
               Top Marketer Volume
             </div>
             <div className="text-xl sm:text-2xl font-black text-amber-500">
-              ${data.stats.topAffiliateMonthlyVolume.toLocaleString()}
+              {formatVolume(data.stats.topAffiliateMonthlyVolume)}
             </div>
             <p className="text-[10px] text-zinc-400 mt-1">#1 Monthly Titan</p>
           </CardContent>
@@ -317,13 +373,13 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
               <div className="my-4 p-3 rounded-2xl bg-slate-100 dark:bg-zinc-950/70">
                 <div className="text-xs font-bold text-zinc-400 uppercase">Verified Volume</div>
                 <div className="text-2xl font-black text-zinc-900 dark:text-white mt-0.5">
-                  $
-                  {(timeframe === "weekly"
-                    ? top3[1].weeklyGrossSales
-                    : timeframe === "all-time"
-                      ? top3[1].allTimeGrossSales
-                      : top3[1].monthlyGrossSales
-                  ).toLocaleString()}
+                  {formatVolume(
+                    timeframe === "weekly"
+                      ? top3[1].weeklyGrossSales
+                      : timeframe === "all-time"
+                        ? top3[1].allTimeGrossSales
+                        : top3[1].monthlyGrossSales,
+                  )}
                 </div>
               </div>
 
@@ -376,16 +432,18 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
                   Verified Volume
                 </div>
                 <div className="text-3xl font-black text-zinc-900 dark:text-white mt-0.5">
-                  $
-                  {(timeframe === "weekly"
-                    ? top3[0].weeklyGrossSales
-                    : timeframe === "all-time"
-                      ? top3[0].allTimeGrossSales
-                      : top3[0].monthlyGrossSales
-                  ).toLocaleString()}
+                  {formatVolume(
+                    timeframe === "weekly"
+                      ? top3[0].weeklyGrossSales
+                      : timeframe === "all-time"
+                        ? top3[0].allTimeGrossSales
+                        : top3[0].monthlyGrossSales,
+                  )}
                 </div>
                 <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
-                  {top3[0].verifiedSalesCount} sales · {top3[0].conversionRate}% conv.
+                  {live
+                    ? `${top3[0].verifiedSalesCount} payouts claimed`
+                    : `${top3[0].verifiedSalesCount} sales · ${top3[0].conversionRate}% conv.`}
                 </div>
               </div>
 
@@ -437,13 +495,13 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
               <div className="my-4 p-3 rounded-2xl bg-slate-100 dark:bg-zinc-950/70">
                 <div className="text-xs font-bold text-zinc-400 uppercase">Verified Volume</div>
                 <div className="text-2xl font-black text-zinc-900 dark:text-white mt-0.5">
-                  $
-                  {(timeframe === "weekly"
-                    ? top3[2].weeklyGrossSales
-                    : timeframe === "all-time"
-                      ? top3[2].allTimeGrossSales
-                      : top3[2].monthlyGrossSales
-                  ).toLocaleString()}
+                  {formatVolume(
+                    timeframe === "weekly"
+                      ? top3[2].weeklyGrossSales
+                      : timeframe === "all-time"
+                        ? top3[2].allTimeGrossSales
+                        : top3[2].monthlyGrossSales,
+                  )}
                 </div>
               </div>
 
@@ -510,7 +568,35 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60 text-sm">
-              {data.items.length === 0 ? (
+              {live && liveState.status !== "ready" ? (
+                <tr>
+                  <td colSpan={6} className="py-12 text-center text-sm font-medium">
+                    {liveState.status === "loading" ? (
+                      <span role="status" className="text-zinc-400">
+                        Loading on-chain payout rankings…
+                      </span>
+                    ) : (
+                      <span role="alert" className="text-rose-500">
+                        Leaderboard could not be loaded: {liveState.message}{" "}
+                        <button
+                          type="button"
+                          onClick={refreshLeaderboard}
+                          className="underline font-bold"
+                        >
+                          Retry
+                        </button>
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              ) : noPayoutsYet ? (
+                <tr>
+                  <td colSpan={6} className="py-12 text-center text-zinc-400 text-sm font-medium">
+                    No payouts have been claimed on-chain yet. Rankings appear after the first
+                    claim_payout.
+                  </td>
+                </tr>
+              ) : data.items.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-zinc-400 text-sm font-medium">
                     No affiliates matched your search criteria.
@@ -593,11 +679,13 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
                       {/* Verified Sales Volume */}
                       <td className="py-4 px-4 text-right">
                         <div className="font-black text-sm text-zinc-900 dark:text-white">
-                          ${volume.toLocaleString()}
+                          {formatVolume(volume)}
                         </div>
-                        <div className="text-[11px] text-zinc-400">
-                          {affiliate.commissionEarnedXlm.toLocaleString()} XLM earned
-                        </div>
+                        {!live && (
+                          <div className="text-[11px] text-zinc-400">
+                            {affiliate.commissionEarnedXlm.toLocaleString()} XLM earned
+                          </div>
+                        )}
                       </td>
 
                       {/* Conversions */}
@@ -606,7 +694,7 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
                           {affiliate.verifiedSalesCount}
                         </div>
                         <div className="text-[10px] text-zinc-400 font-medium">
-                          {affiliate.conversionRate}% conv.
+                          {live ? "payouts" : `${affiliate.conversionRate}% conv.`}
                         </div>
                       </td>
 
@@ -637,6 +725,18 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
 
                       {/* Actions */}
                       <td className="py-4 px-4 sm:px-6 text-right">
+                        {live && !affiliate.isPrivacyMasked && (
+                          <a
+                            href={affiliateExplorerUrl(affiliate.address)}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={`View ${affiliate.maskedAddress} on Stellar Expert`}
+                            className="inline-flex items-center gap-1 mr-2 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                          >
+                            Stellar Expert
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
                         <Button
                           onClick={() => setSelectedProfileAddress(affiliate.address)}
                           size="sm"
