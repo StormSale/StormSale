@@ -1,7 +1,20 @@
 import { useState, useEffect } from "react";
+import { fetchCampaignOnChain, fetchSaleOnChain, isContractPaused } from "../../lib/stellar";
 import { Button } from "../ui/button";
 import { useWeb3 } from "../../hooks/useWeb3";
-import { decodeSorobanContractError } from "../../lib/stellar";
+import {
+  checkContractEscrowSolvency,
+  decodeSorobanContractError,
+  parseUnitsToBigInt,
+  type EscrowSolvencyCheck,
+} from "../../lib/stellar";
+import { SUPPORTED_ESCROW_ASSETS, STELLAR_CONFIG } from "../../config/stellar";
+import {
+  checkSep24WithdrawAvailability,
+  getAutoSwapAvailability,
+  resolveAnchorDomain,
+  type FeatureAvailability,
+} from "../../lib/anchorHealth";
 import { dispatchClaimPayoutEvent } from "../../lib/affiliateKpis";
 import { useNotification } from "../../context/NotificationContext";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
@@ -37,7 +50,6 @@ import {
   formatTimeUntilReset,
 } from "../../lib/payoutCap";
 import { loadAffiliatePreferences, shouldDeliverAffiliateNotification } from "./AffiliateSettings";
-import { getStellarNetwork } from "../../lib/stellar";
 import { resolveActiveSplitPlan } from "../../lib/commissionSplit";
 import {
   type AutoSwapConfig,
@@ -65,8 +77,7 @@ import { TaxStatusBanner } from "./TaxStatusBanner";
 import { motion, AnimatePresence } from "framer-motion";
 import { Sep24WithdrawModal } from "./Sep24WithdrawModal";
 import { BatchClaimReceiptModal } from "../../features/b2c/payouts/BatchClaimReceiptModal";
-
-const DEFAULT_XLM_USD_RATE = 0.125;
+import { useLiveRates } from "../../hooks/useLiveRates";
 
 const SWAP_TARGET_TOKENS: SwapToken[] = ["USDC", "EURC", "XLM"];
 const SLIPPAGE_PRESETS = [50, 100, 300];
@@ -77,22 +88,10 @@ export interface ClaimPayoutsProps {
 }
 
 export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
-  const { userAddress, connectorType, xlmBalance, batchClaimPayoutsOnChain, claimPayoutOnChain, refreshBalances } =
+  const { userAddress, connectorType, batchClaimPayoutsOnChain, claimPayoutOnChain, refreshBalances } =
     useWeb3();
   const { showNotification } = useNotification();
-
-  const [prevXlmBalance, setPrevXlmBalance] = useState<number | null>(null);
-  const [balanceDelta, setBalanceDelta] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (typeof xlmBalance === 'number') {
-      if (prevXlmBalance === null) {
-        setPrevXlmBalance(xlmBalance);
-      } else if (xlmBalance > prevXlmBalance) {
-        setBalanceDelta(xlmBalance - prevXlmBalance);
-      }
-    }
-  }, [xlmBalance, prevXlmBalance]);
+  const { xlmUsd, isStale } = useLiveRates();
   // Affiliate tax compliance (Issue #457)
   const [submittedTaxStatus, setSubmittedTaxStatus] = useState<TaxStatus | null>(null);
   const [taxModalRequested, setTaxModalRequested] = useState(false);
@@ -100,24 +99,18 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
   const taxStatus = submittedTaxStatus ?? loadTaxStatus(userAddress || "");
 
   const [campaigns, setCampaigns] = useState<ClaimableCampaignItem[]>([]);
+  const [campaignPreflights, setCampaignPreflights] = useState<Record<number, { blocker: string | null; canClaim: boolean }>>({});
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [isBatchClaiming, setIsBatchClaiming] = useState(false);
   const [claimingId, setClaimingId] = useState<number | null>(null);
   const [claimedTxHashes, setClaimedTxHashes] = useState<Record<number, string>>({});
   const [receipt, setReceipt] = useState<BatchClaimReceipt | null>(null);
+  const [escrowSolvency, setEscrowSolvency] = useState<EscrowSolvencyCheck | null>(null);
+  const [isCheckingEscrow, setIsCheckingEscrow] = useState(false);
 
   const [isFrozen, setIsFrozen] = useState(() =>
     userAddress ? isAffiliatePaused(userAddress) : false,
   );
-  const [payoutHistory, setPayoutHistory] = useState<Array<{
-    id: string;
-    campaignId: number;
-    amount: string;
-    asset: string;
-    timestamp: number;
-    txHash: string;
-  }>>([]);
-  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -142,6 +135,28 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
   // SEP-0024 Fiat Payout Bridge (Issue #137)
   const [sep24ModalOpen, setSep24ModalOpen] = useState(false);
 
+  // Issue #733: the off-ramp and Auto-Swap controls are gated on what the
+  // active network can actually settle. The anchor's live /info endpoint is
+  // checked before the withdrawal flow can open, and nothing is simulated
+  // silently: an unavailable feature says why.
+  const isTestnet = STELLAR_CONFIG.network !== "PUBLIC";
+  const anchorDomain = resolveAnchorDomain();
+  const [anchorAvailability, setAnchorAvailability] = useState<FeatureAvailability | "checking">(
+    "checking",
+  );
+  useEffect(() => {
+    let active = true;
+    setAnchorAvailability("checking");
+    void checkSep24WithdrawAvailability(anchorDomain, "USDC").then((result) => {
+      if (active) setAnchorAvailability(result);
+    });
+    return () => {
+      active = false;
+    };
+  }, [anchorDomain]);
+  const autoSwapAvailability = getAutoSwapAvailability();
+  const sep24Available = anchorAvailability !== "checking" && anchorAvailability.status === "available";
+
   // Daily Commission Payout Cap per Affiliate per 24-Hour Window (Issue #156)
   const DAILY_PAYOUT_CAP_XLM = 1000;
   const [current24hVolume, setCurrent24hVolume] = useState<number>(0);
@@ -149,9 +164,10 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
 
   const refreshQuota = () => {
     if (!userAddress) return;
-    const vol = getRolling24HourClaimVolume(userAddress);
+    getRolling24HourClaimVolume(userAddress).then((vol) => {
     setCurrent24hVolume(vol);
     setResetTimeMs(getNextResetTimeMs(userAddress));
+    });
   };
 
   useEffect(() => {
@@ -171,41 +187,49 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
       // Select all matured campaigns by default
       const matured = data.filter((c) => c.status === "matured").map((c) => c.campaignId);
       setSelectedIds(matured);
+
+      const preflightMap: Record<number, { blocker: string | null; canClaim: boolean }> = {};
+      const paused = await isContractPaused();
+      const now = Math.floor(Date.now() / 1000);
+
+      for (const camp of data) {
+        if (camp.status === "claimed") {
+          preflightMap[camp.campaignId] = { blocker: null, canClaim: false };
+          continue;
+    }
+        try {
+          const sale = await fetchSaleOnChain(camp.campaignId);
+          const campaignData = await fetchCampaignOnChain(camp.campaignId);
+
+          if (paused) {
+            preflightMap[camp.campaignId] = { blocker: "Protocol Paused", canClaim: false };
+          } else if (sale && sale.claimed) {
+            preflightMap[camp.campaignId] = { blocker: "Already Claimed", canClaim: false };
+          } else if (sale && !sale.approved_by_auditor) {
+            preflightMap[camp.campaignId] = { blocker: "Waiting for Auditor", canClaim: false };
+          } else if (campaignData && sale) {
+            const clearingPeriod = campaignData.clearing_period || (camp.clearingPeriodDays * 86400);
+            const maturityTime = sale.timestamp + clearing_period;
+            if (now < maturityTime) {
+              const diffSec = maturityTime - now;
+              const hours = Math.floor(diffSec / 3600);
+              const mins = Math.floor((diffSec % 3600) / 60);
+              const timeStr = hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
+              preflightMap[camp.campaignId] = { blocker: `Clears in ${timeStr}`, canClaim: false };
+            } else {
+              preflightMap[camp.campaignId] = { blocker: null, canClaim: true };
+            }
+          } else {
+            preflightMap[camp.campaignId] = { blocker: null, canClaim: camp.status === "matured" };
+          }
+        } catch {
+          preflightMap[camp.campaignId] = { blocker: null, canClaim: camp.status === "matured" };
+        }
+      }
+      setCampaignPreflights(preflightMap);
     }
     loadClaims();
   }, [userAddress, connectorType]);
-
-  useEffect(() => {
-    let active = true;
-    async function fetchPayoutHistory() {
-      if (!userAddress) {
-        setPayoutHistory([]);
-        return;
-      }
-      setIsLoadingHistory(true);
-      try {
-        const res = await fetch(`/api/payouts?affiliate=${encodeURIComponent(userAddress)}`);
-        if (res.ok) {
-          const json = await res.json();
-          if (active && Array.isArray(json)) {
-            setPayoutHistory(json);
-            return;
-          }
-        }
-      } catch {
-        // Fallback or empty on error
-      }
-      // Also query Soroban ('payout', 'claimed') events or fallback gracefully
-      if (active) {
-        setPayoutHistory([]);
-      }
-      if (active) setIsLoadingHistory(false);
-    }
-    fetchPayoutHistory();
-    return () => {
-      active = false;
-    };
-  }, [userAddress]);
 
   const selectedCampaigns = campaigns.filter((c) => selectedIds.includes(c.campaignId));
   const totalWithdrawableXlm = calculateTotalClaimableXlm(selectedCampaigns);
@@ -215,10 +239,50 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
   const isBatchBelowMin = isBelowMinClaimThreshold(totalWithdrawableXlm, "XLM");
   const maturedCount = campaigns.filter((c) => c.status === "matured").length;
 
+  const settlementAssetCode = selectedCampaigns[0]?.assetCode ?? "XLM";
+
+  useEffect(() => {
+    let active = true;
+    if (totalWithdrawableXlm <= 0) {
+      setEscrowSolvency(null);
+      setIsCheckingEscrow(false);
+      return;
+    }
+
+    const assetConfig =
+      SUPPORTED_ESCROW_ASSETS[settlementAssetCode as keyof typeof SUPPORTED_ESCROW_ASSETS] ??
+      SUPPORTED_ESCROW_ASSETS.XLM;
+    let requiredAmount: bigint;
+    try {
+      requiredAmount = parseUnitsToBigInt(totalWithdrawableXlm, assetConfig.decimals);
+    } catch {
+      setEscrowSolvency(null);
+      setIsCheckingEscrow(false);
+      return;
+    }
+
+    setIsCheckingEscrow(true);
+    checkContractEscrowSolvency({
+      tokenAddress: assetConfig.contractAddress,
+      requiredAmount,
+    })
+      .then((result) => {
+        if (active) setEscrowSolvency(result);
+      })
+      .finally(() => {
+        if (active) setIsCheckingEscrow(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [totalWithdrawableXlm, settlementAssetCode]);
+
   const earningsUsd =
     cumulativeEarningsUsd ??
-    campaigns.reduce((sum, c) => sum + c.claimableXlm, 0) * DEFAULT_XLM_USD_RATE;
+    campaigns.reduce((sum, c) => sum + c.claimableXlm, 0) * xlmUsd;
   const taxFormRequired = isTaxFormRequired(earningsUsd, taxStatus);
+  const totalWithdrawableUsd = totalWithdrawableXlm * xlmUsd;
   const withholdingPct = resolveWithholdingPct(earningsUsd, taxStatus);
   const withholding = computeWithholding(totalWithdrawableXlm, withholdingPct);
 
@@ -241,7 +305,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
   // Build the auto-swap config from current selections. Disabled when the
   // affiliate targets XLM (their native payout) or has the toggle off.
   const autoSwapConfig: AutoSwapConfig | null =
-    autoSwapEnabled && targetToken !== "XLM"
+    autoSwapEnabled && autoSwapAvailability.status === "available" && targetToken !== "XLM"
       ? { enabled: true, tokenIn: "XLM", targetToken, maxSlippageBps }
       : null;
 
@@ -296,7 +360,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
     }
 
     // Verify rolling 24-hour payout cap constraint (Issue #156)
-    const capCheck = checkDailyPayoutCap(
+    const capCheck = await checkDailyPayoutCap(
       userAddress || "",
       totalWithdrawableXlm,
       DAILY_PAYOUT_CAP_XLM,
@@ -330,21 +394,21 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
       );
       setReceipt(resultReceipt);
 
-      // Record claims to enforce 24-hour rolling cap
-      selectedCampaigns.forEach((c) => {
-        recordAffiliateClaim(userAddress || "", c.campaignId, c.claimableXlm);
+      const successfulCampaignIds = resultReceipt.itemizedClaims.map((item) => item.campaignId);
+
+      if (successfulCampaignIds.length > 0) {
+        successfulCampaignIds.forEach((id) => {
+          const camp = selectedCampaigns.find((c) => c.campaignId === id);
+          if (camp) {
+            recordAffiliateClaim(userAddress || "", camp.campaignId, camp.claimableXlm);
+          }
       });
       refreshQuota();
 
-      // Mark claimed campaigns
-      setCampaigns((prev) =>
-        prev.map((c) => (selectedIds.includes(c.campaignId) ? { ...c, status: "claimed" } : c)),
+        setCampaigns((prev)
+          => prev.map((c) => (successfulCampaignIds.includes(c.campaignId) ? { ...c, status: "claimed" } : c))
       );
-      setSelectedIds([]);
-      if (typeof xlmBalance === 'number') {
-        setPrevXlmBalance(xlmBalance);
-      }
-      await refreshBalances?.();
+        setSelectedIds((prev) => prev.filter((id) => !successfulCampaignIds.includes(id)));
       dispatchClaimPayoutEvent({ txHash: resultReceipt.txHash });
 
       if (shouldDeliverAffiliateNotification("payout")) {
@@ -354,8 +418,17 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
         showNotification({
           type: "success",
           title: "Batch Commission Claim Settled!",
-          message: `Claimed ${resultReceipt.totalClaimedXlm} XLM across ${resultReceipt.itemizedClaims.length} campaigns in 1 transaction.${swapNote}`,
+            message: `Claimed ${resultReceipt.totalClaimedXlm} XLM across ${resultReceipt.itemizedClaims.length} campaigns in live Soroban batches.${swapNote}`,
           confetti: true,
+          });
+        }
+      }
+
+      if (resultReceipt.failedClaims && resultReceipt.failedClaims.length > 0) {
+        showNotification({
+          type: "error",
+          title: "Partial Batch Failure",
+          message: `${resultReceipt.failedClaims.length} campaign(s) failed settlement and remain claimable for retry.`,
         });
       }
     } catch (err: any) {
@@ -394,7 +467,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
     }
 
     // Verify rolling 24-hour payout cap constraint (Issue #156)
-    const capCheck = checkDailyPayoutCap(userAddress || "", claimAmount, DAILY_PAYOUT_CAP_XLM);
+    const capCheck = await checkDailyPayoutCap(userAddress || "", claimAmount, DAILY_PAYOUT_CAP_XLM);
     if (!capCheck.allowed) {
       showNotification({
         type: "error",
@@ -424,10 +497,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
       setCampaigns((prev) =>
         prev.map((c) => (c.campaignId === campaignId ? { ...c, status: "claimed" } : c)),
       );
-      if (typeof xlmBalance === 'number') {
-        setPrevXlmBalance(xlmBalance);
-      }
-      await refreshBalances?.();
+      void refreshBalances?.();
       dispatchClaimPayoutEvent({ txHash: res.txHash, campaignId });
       if (shouldDeliverAffiliateNotification("payout")) {
         showNotification({
@@ -580,17 +650,22 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
           {/* Right Action Box */}
           <div className="bg-white/10 backdrop-blur-xl border border-white/15 rounded-3xl p-6 flex flex-col items-center justify-center text-center min-w-[280px] space-y-4">
             <div>
+              <div className="flex items-center justify-center gap-1.5">
               <div className="text-xs uppercase font-extrabold tracking-wider text-indigo-300">
                 Total Withdrawable
               </div>
-              <div className="text-3xl sm:text-4xl font-black text-white mt-1 flex items-baseline justify-center gap-2">
-                <span>{(typeof xlmBalance === 'number' ? xlmBalance : totalWithdrawableXlm).toFixed(2)}</span>
-                <span className="text-lg font-bold text-indigo-400">XLM</span>
-                {balanceDelta !== null && balanceDelta > 0 && (
-                  <span className="text-sm font-bold text-emerald-400 bg-emerald-500/20 px-2 py-0.5 rounded-full animate-pulse" data-testid="live-balance-delta">
-                    +{balanceDelta.toFixed(2)} XLM
+                {isStale && (
+                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30" data-testid="stale-rate-badge">
+                    Est.
                   </span>
                 )}
+              </div>
+              <div className="text-3xl sm:text-4xl font-black text-white mt-1">
+                {totalWithdrawableXlm.toFixed(2)}{" "}
+                <span className="text-lg font-bold text-indigo-400">XLM</span>
+              </div>
+              <div className="text-[11px] text-zinc-400 mt-0.5" data-testid="total-usd-equivalent">
+                ≈ ${totalWithdrawableUsd.toFixed(2)} USD
               </div>
               <div className="text-[11px] text-zinc-400 mt-0.5" data-testid="pending-balance">
                 Pending: {pendingBalanceXlm.toFixed(2)} XLM
@@ -612,6 +687,35 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                 </div>
               )}
             </div>
+
+            {(isCheckingEscrow || escrowSolvency || totalWithdrawableXlm > 0) && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border ${
+                  escrowSolvency?.status === "verified"
+                    ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-300"
+                    : escrowSolvency?.status === "insufficient"
+                      ? "bg-rose-500/20 border-rose-400/40 text-rose-300"
+                      : "bg-amber-500/20 border-amber-400/40 text-amber-300"
+                }`}
+                data-testid="escrow-solvency-badge"
+                data-solvency-status={
+                  isCheckingEscrow ? "loading" : (escrowSolvency?.status ?? "unavailable")
+                }
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>
+                  {isCheckingEscrow
+                    ? "Verifying Escrow On-Chain..."
+                    : escrowSolvency?.status === "verified"
+                      ? "Escrow Verified On-Chain"
+                      : escrowSolvency?.status === "insufficient"
+                        ? "Escrow Insufficient On-Chain"
+                        : "Escrow Check Unavailable"}
+                </span>
+              </div>
+            )}
 
             <Button
               size="lg"
@@ -652,14 +756,25 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
             {/* SEP-0024 Fiat Payout Bridge (Issue #137) â€“ AC1 */}
             <Button
               variant="outline"
-              onClick={() => setSep24ModalOpen(true)}
-              disabled={isFrozen || !userAddress}
+              onClick={() => sep24Available && setSep24ModalOpen(true)}
+              disabled={isFrozen || !userAddress || !sep24Available}
               className="w-full rounded-2xl border-2 border-indigo-400/40 dark:border-indigo-600/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 font-bold text-xs h-10 transition-colors"
               data-testid="btn-sep24-withdraw"
             >
               <Building2 className="w-4 h-4 mr-2" />
               Withdraw to Local Bank (SEP-0024)
             </Button>
+            <p
+              className="text-[11px] text-zinc-500 dark:text-zinc-400 text-center"
+              data-testid="sep24-anchor-status"
+              role="status"
+            >
+              {anchorAvailability === "checking"
+                ? `Checking ${anchorDomain ?? "the anchor"} for live withdrawal availability…`
+                : anchorAvailability.status === "available"
+                  ? `Bank withdrawals are live on ${isTestnet ? "Testnet" : "Mainnet"} via ${anchorDomain}.`
+                  : `Bank withdrawals are unavailable on ${isTestnet ? "Testnet" : "Mainnet"}: ${anchorAvailability.reason}`}
+            </p>
           </div>
         </div>
       </motion.div>
@@ -680,6 +795,16 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                   Route claimed XLM through Soroban DEX pools (Soroswap / Phoenix) into your target
                   token atomically — the swap settles in the same transaction as the claim.
                 </p>
+                <p
+                  className="text-[11px] font-semibold mt-1 text-amber-700 dark:text-amber-400"
+                  data-testid="auto-swap-availability"
+                >
+                  {autoSwapAvailability.status === "unavailable"
+                    ? `Unavailable on Mainnet: ${autoSwapAvailability.reason}`
+                    : autoSwapAvailability.preview
+                      ? "Testnet preview: quotes use illustrative pool reserves and are estimates, not live DEX prices."
+                      : null}
+                </p>
               </div>
             </div>
 
@@ -688,7 +813,8 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
               role="switch"
               aria-checked={autoSwapEnabled}
               data-testid="auto-swap-toggle"
-              onClick={() => setAutoSwapEnabled((v) => !v)}
+              disabled={autoSwapAvailability.status === "unavailable"}
+              onClick={() => autoSwapAvailability.status === "available" && setAutoSwapEnabled((v) => !v)}
               className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
                 autoSwapEnabled ? "bg-sky-600" : "bg-slate-200 dark:bg-zinc-700"
               }`}
@@ -884,7 +1010,9 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
               </TableHeader>
               <TableBody>
                 {campaigns.map((camp) => {
-                  const isMatured = camp.status === "matured";
+                  const preflight = campaignPreflights[camp.campaignId];
+                  const blocker = preflight?.blocker ?? null;
+                  const isMatured = preflight ? preflight.canClaim : camp.status === "matured";
                   const isClaimed = camp.status === "claimed";
                   const isSelected = selectedIds.includes(camp.campaignId);
 
@@ -901,6 +1029,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                         <button
                           type="button"
                           disabled={!isMatured}
+                          title={blocker || undefined}
                           onClick={() => toggleSelectCampaign(camp.campaignId)}
                           className={`p-1 rounded-md transition-colors ${
                             !isMatured
@@ -981,6 +1110,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                             <ExternalLink className="w-3.5 h-3.5" />
                           </a>
                         ) : (
+                          <div title={blocker || undefined} className="inline-block">
                           <Button
                             size="sm"
                             loading={claimingId === camp.campaignId}
@@ -1006,6 +1136,11 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                               <>
                                 <Lock className="w-3 h-3 mr-1 text-rose-400" />
                                 <span>Frozen</span>
+                                </>)
+                              : blocker ? (
+                                <>
+                                  <Clock className="w-3 h-3 mr-1 text-amber-400" />
+                                  <span>{blocker}</span>
                               </>
                             ) : (
                               <>
@@ -1016,101 +1151,12 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
                               </>
                             )}
                           </Button>
+                          </div>
                         )}
                       </TableCell>
                     </TableRow>
                   );
                 })}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Live Payout History Table (#payouts-history) */}
-      <Card className="border border-slate-200 dark:border-zinc-800 shadow-sm bg-white dark:bg-zinc-900/50 rounded-3xl overflow-hidden">
-        <CardHeader className="pt-6 px-6 sm:px-8 pb-4 border-b border-slate-100 dark:border-zinc-800/60 flex flex-row items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 bg-emerald-500/10 dark:bg-emerald-600/20 text-emerald-600 dark:text-emerald-400 rounded-xl flex items-center justify-center">
-              <CheckCircle2 className="w-5 h-5" />
-            </div>
-            <div>
-              <CardTitle className="text-xl font-bold text-zinc-900 dark:text-white">
-                Live Payout History
-              </CardTitle>
-              <CardDescription className="text-xs text-zinc-500">
-                Historical claimed payouts queried from API and Soroban ledger events.
-              </CardDescription>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow className="border-b border-slate-100 dark:border-zinc-800/60 bg-slate-50 dark:bg-zinc-950/50">
-                  <TableHead className="pl-6 py-4 text-xs font-bold uppercase tracking-wider text-zinc-500">
-                    Date
-                  </TableHead>
-                  <TableHead className="py-4 text-xs font-bold uppercase tracking-wider text-zinc-500">
-                    Campaign ID
-                  </TableHead>
-                  <TableHead className="py-4 text-xs font-bold uppercase tracking-wider text-zinc-500">
-                    Amount
-                  </TableHead>
-                  <TableHead className="py-4 text-xs font-bold uppercase tracking-wider text-zinc-500">
-                    Asset
-                  </TableHead>
-                  <TableHead className="py-4 pr-6 text-right text-xs font-bold uppercase tracking-wider text-zinc-500">
-                    Transaction
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {isLoadingHistory ? (
-                  <TableRow>
-                    <TableCell colSpan={5} className="text-center py-8 text-xs text-zinc-400">
-                      Loading payout history...
-                    </TableCell>
-                  </TableRow>
-                ) : payoutHistory.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={5} className="text-center py-8 text-xs text-zinc-400">
-                      No historical claimed payouts found.
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  payoutHistory.map((item) => {
-                    const netExplorer = getStellarNetwork() === "mainnet" ? "mainnet" : "testnet";
-                    return (
-                      <TableRow key={item.id} className="border-b border-slate-50 dark:border-zinc-900">
-                        <TableCell className="pl-6 py-4 text-xs font-mono text-zinc-700 dark:text-zinc-300">
-                          {new Date(item.timestamp).toLocaleString()}
-                        </TableCell>
-                        <TableCell className="py-4 text-xs font-bold text-zinc-900 dark:text-white">
-                          #{item.campaignId}
-                        </TableCell>
-                        <TableCell className="py-4 text-xs font-black font-mono text-emerald-600 dark:text-emerald-400">
-                          {item.amount}
-                        </TableCell>
-                        <TableCell className="py-4 text-xs font-bold text-zinc-600 dark:text-zinc-400">
-                          {item.asset}
-                        </TableCell>
-                        <TableCell className="py-4 pr-6 text-right">
-                          <a
-                            href={`https://stellar.expert/explorer/${netExplorer}/tx/${encodeURIComponent(item.txHash)}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
-                          >
-                            <span>View Tx</span>
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })
-                )}
               </TableBody>
             </Table>
           </div>
@@ -1125,6 +1171,7 @@ export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
           open={sep24ModalOpen}
           onClose={() => setSep24ModalOpen(false)}
           userAddress={userAddress ?? ""}
+          anchorDomain={anchorDomain ?? undefined}
           assetCode="USDC"
           data-testid="sep24-withdraw-modal-root"
         />

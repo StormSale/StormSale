@@ -147,6 +147,9 @@ jobs:
             core.setFailed("Error processing test audit results: " + err.message);
           }
 
+    - name: Run Security & CSP Consistency Check
+      run: npm run security:check
+
     - name: Run Type Check & Build
       run: npm run build
 

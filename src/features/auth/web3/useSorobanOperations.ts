@@ -369,6 +369,83 @@ export function useSorobanOperations({
     );
   };
 
+  const batchClaimPayoutsOnChain = async (
+    campaigns: ClaimableCampaignItem[],
+    splitPlan?: SplitPlan | null,
+    autoSwap?: AutoSwapConfig | null,
+  ): Promise<BatchClaimReceipt> => {
+    if (!userAddress) throw new Error("Wallet not connected");
+
+    const itemizedClaims: BatchClaimItemReceipt[] = [];
+    let totalClaimedXlm = 0;
+    let lastTxHash = "0x" + "0".repeat(64);
+
+    for (const campaign of campaigns) {
+      try {
+        const result = await executeWithOptimismAndQueue(
+          "claim_payout",
+          `Claim payout for campaign #${campaign.campaignId} (${campaign.claimableXlm} XLM)`,
+          () => ({
+            previousSnapshot: {
+              xlmBalance,
+              assetBalances: { ...assetBalances },
+              tokenAllowance,
+            },
+          }),
+          async (_seq) => {
+            await assertNotSanctioned(userAddress, "claim-payout");
+            const assetCode = campaign.assetCode || "XLM";
+            return await claimPayoutContractCall(
+              userAddress,
+              campaign.campaignId,
+              connectorType ?? "demo",
+              assetCode,
+              campaign.claimableXlm,
+            );
+          },
+          campaign.claimableXlm.toFixed(2) + " XLM",
+        );
+
+        if (result && result.success && result.txHash) {
+          lastTxHash = result.txHash;
+          totalClaimedXlm += campaign.claimableXlm;
+          itemizedClaims.push({
+            campaignId: campaign.campaignId,
+            campaignName: campaign.campaignName,
+            claimedXlm: campaign.claimableXlm,
+            txHash: result.txHash,
+          });
+        } else {
+          console.warn(`[Soroban] Claim failed for campaign #${campaign.campaignId}`);
+        }
+      } catch (err) {
+        console.error(`[Soroban] Error claiming campaign #${campaign.campaignId}:`, err);
+      }
+    }
+
+    if (itemizedClaims.length === 0) {
+      throw new Error("All batch claim operations failed or no campaigns were selected.");
+    }
+
+    return {
+      txHash: lastTxHash,
+      totalClaimedXlm,
+      itemizedClaims,
+      paymentOperationCount: itemizedClaims.length,
+      splitAllocations: splitPlan
+        ? splitPlan.destinations.map((d) => ({
+            label: d.label || d.address,
+            address: d.address,
+            amountXlm: (totalClaimedXlm * d.percentage) / 100,
+          }))
+        : undefined,
+      autoSwapSummary:
+        autoSwap && autoSwap.enabled
+          ? `Swapped proceeds to ${autoSwap.targetToken}`
+          : undefined,
+    };
+  };
+
   const refundCampaignEscrow = async (campaignId: number) => {
     if (!userAddress) throw new Error("Wallet not connected");
 

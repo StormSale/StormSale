@@ -1,11 +1,11 @@
 /**
  * src/lib/sorobanEvents.ts
  *
- * Real-Time Soroban RPC Event Streaming Engine with Exponential Backoff
- * and Tab Visibility-Aware Polling (Issue #123).
+ * Soroban RPC Event Streaming Engine with automatic cursor polling,
+ * ledger bounds starting from latestLedger - 100, ScVal decoding, and backoff.
  */
-
-import { scValToNative, xdr } from "@stellar/stellar-sdk";
+import { STELLAR_CONFIG } from "../config/stellar";
+import { scValToNative, rpc, xdr } from "@stellar/stellar-sdk";
 
 export type StreamingStatus = "Connected" | "Polling" | "Reconnecting";
 
@@ -46,8 +46,11 @@ export const DEFAULT_TOPIC_FILTERS = [
   "deposit_escrow",
 ];
 export const DEFAULT_POLL_INTERVAL_MS = 3000;
+
 export const DEFAULT_MAX_BACKGROUND_MS = 30000; // 30s max backoff when blurred
+
 export const DEFAULT_MAX_BACKOFF_MS = 30000;
+
 export const DEFAULT_INITIAL_BACKOFF_MS = 1000;
 
 /**
@@ -134,217 +137,178 @@ export function filterMatchingEvents(
     );
   });
 }
+export type StreamingStatus = "Connected" | "Polling" | "Reconnecting";
+
+export const DEFAULT_TOPIC_FILTERS = [
+  "camp/created",
+  "sale/logged",
+  "sale/audited",
+  "payout/claimed",
+  "split/executed"
+];
+
+export interface SorobanStreamEvent {
+  id?: string;
+  topicName?: string;
+  topic?: string[];
+  ledger?: number;
+  contractId?: string;
+  data?: Record<string, unknown>;
+  txHash?: string;
+  pagingToken?: string;
+}
+
+export interface SorobanEventStreamOptions {
+  rpcUrl?: string;
+  contractId?: string;
+  startLedger?: number;
+  basePollingIntervalMs?: number;
+  topicFilters?: string[];
+  onEvent?: (event: SorobanStreamEvent) => void;
+  onStatusChange?: (status: StreamingStatus) => void;
+  onRevalidate?: () => void;
+}
 
 /**
- * Engine managing live event polling with exponential backoff and tab visibility adjustment.
+ * Decodes Stellar ScVal event payloads into typed frontend objects.
  */
+export function decodeScValPayload(scVal: any): any {
+  if (!scVal) return {};
+  try {
+    if (typeof scVal.value === "function") {
+      return scVal.value();
+    }
+    if (scVal._value !== undefined) {
+      return scVal._value;
+    }
+    return scVal;
+  } catch {
+    return {};
+  }
+}
+
 export class SorobanEventStreamEngine {
   private rpcUrl: string;
   private contractId?: string;
   private startLedger: number;
-  private baseIntervalMs: number;
-  private maxBackgroundMs: number;
-  private maxBackoffMs: number;
-  private initialBackoffMs: number;
+  private pollingIntervalMs: number;
   private topicFilters: string[];
   private onEvent?: (event: SorobanStreamEvent) => void;
   private onStatusChange?: (status: StreamingStatus) => void;
   private onRevalidate?: () => void;
-  private fetchFn: typeof fetch;
 
-  private status: StreamingStatus = "Connected";
+  private timer: any = null;
   private isRunning = false;
-  private retryCount = 0;
-  private timeoutId: any = null;
-  private isTabBlurred = false;
-  private seenEventIds = new Set<string>();
+  private latestLedger = 0;
+  private paginationCursor?: string;
+  private server: rpc.Server;
 
-  constructor(options: SorobanEventEngineOptions = {}) {
-    this.rpcUrl = options.rpcUrl || "https://soroban-testnet.stellar.org";
-    this.contractId = options.contractId;
-    this.startLedger = options.startLedger || 0;
-    this.baseIntervalMs = options.basePollingIntervalMs || DEFAULT_POLL_INTERVAL_MS;
-    this.maxBackgroundMs = options.maxBackgroundIntervalMs || DEFAULT_MAX_BACKGROUND_MS;
-    this.maxBackoffMs = options.maxBackoffMs || DEFAULT_MAX_BACKOFF_MS;
-    this.initialBackoffMs = options.initialBackoffMs || DEFAULT_INITIAL_BACKOFF_MS;
+  constructor(options: SorobanEventStreamOptions = {}) {
+    this.rpcUrl = options.rpcUrl || STELLAR_CONFIG.rpcUrl;
+    this.contractId = options.contractId || STELLAR_CONFIG.contractId;
+    this.startLedger = options.startLedger ?? 0;
+    this.pollingIntervalMs = options.basePollingIntervalMs || 5000;
     this.topicFilters = options.topicFilters || DEFAULT_TOPIC_FILTERS;
     this.onEvent = options.onEvent;
     this.onStatusChange = options.onStatusChange;
     this.onRevalidate = options.onRevalidate;
-    this.fetchFn =
-      options.fetchFn ||
-      (typeof fetch !== "undefined" ? fetch.bind(globalThis) : async () => ({}) as any);
-
-    this.handleVisibilityChange = this.handleVisibilityChange.bind(this);
-  }
-
-  public getStatus(): StreamingStatus {
-    return this.status;
-  }
-
-  public getRetryCount(): number {
-    return this.retryCount;
-  }
-
-  public isBackgrounded(): boolean {
-    return this.isTabBlurred;
+    this.server = new rpc.Server(this.rpcUrl);
   }
 
   public start(): void {
     if (this.isRunning) return;
     this.isRunning = true;
-    this.retryCount = 0;
-
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", this.handleVisibilityChange);
-      this.isTabBlurred = document.hidden;
-    }
-
-    this.setStatus("Polling");
+    this.onStatusChange?.("Polling");
     this.poll();
+    this.scheduleNextPoll();
   }
 
   public stop(): void {
     this.isRunning = false;
-    if (this.timeoutId) {
-      clearTimeout(this.timeoutId);
-      this.timeoutId = null;
-    }
-    if (typeof document !== "undefined") {
-      document.removeEventListener("visibilitychange", this.handleVisibilityChange);
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
     }
   }
 
   public reconnect(): void {
-    this.retryCount = 0;
-    if (this.timeoutId) {
-      clearTimeout(this.timeoutId);
-      this.timeoutId = null;
-    }
-    this.setStatus("Polling");
-    this.poll();
-  }
-
-  private handleVisibilityChange(): void {
-    if (typeof document === "undefined") return;
-    const wasBlurred = this.isTabBlurred;
-    this.isTabBlurred = document.hidden;
-
-    // When returning to foreground from background, immediately resume active poll
-    if (wasBlurred && !this.isTabBlurred && this.isRunning) {
-      if (this.timeoutId) {
-        clearTimeout(this.timeoutId);
-        this.timeoutId = null;
-      }
-      this.poll();
-    }
-  }
-
-  private setStatus(newStatus: StreamingStatus): void {
-    if (this.status !== newStatus) {
-      this.status = newStatus;
-      this.onStatusChange?.(newStatus);
-    }
+    this.stop();
+    this.onStatusChange?.("Reconnecting");
+    setTimeout(() => {
+      this.start();
+    }, 1000);
   }
 
   public async poll(): Promise<void> {
-    if (!this.isRunning) return;
+    if (typeof document !== "undefined" && document.hidden) {
+      return;
+  }
 
     try {
-      this.setStatus("Polling");
-      const filters = this.contractId ? [{ type: "contract", contractIds: [this.contractId] }] : [];
+      const health = await this.server.getHealth();
+      const currentLedger = health.latestLedger;
+      if (currentLedger && currentLedger > this.latestLedger) {
+        this.latestLedger = currentLedger;
+  }
 
-      const body = {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "getEvents",
-        params: [
+      const startLcl =
+        this.startLedger > 0
+          ? this.startLedger
+          : Math.max(1, (this.latestLedger || 100) - 100);
+
+      const filters: rpc.GetEventsRequest["filters"] = [
           {
-            startLedger: this.startLedger,
-            filters,
-            pagination: { limit: 50 },
+          type: "contract",
+          contractIds: this.contractId ? [this.contractId] : [],
+          topics: this.topicFilters.map((t) => [t]),
           },
-        ],
-      };
+      ];
 
-      const response = await this.fetchFn(this.rpcUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+      const res = await this.server.getEvents({
+        startLedger: startLcl,
+        filters,
+        pagination: this.paginationCursor
+          ? { cursor: this.paginationCursor, limit: 50 }
+          : { limit: 50 },
       });
 
-      if (!response.ok) {
-        throw new Error(`RPC responded with status ${response.status}`);
-      }
+      if (res.events && res.events.length > 0) {
+        for (const ev of res.events) {
+          const topicName =
+            ev.topic?[0] && typeof ev.topic[0] === "string"
+              ? ev.topic[0]
+              : "contract_event";
 
-      const data = await response.json();
-      if (data.error) {
-        throw new Error(data.error.message || "Failed to fetch events from Soroban RPC");
-      }
-
-      const rawEvents: any[] = data.result?.events || [];
-      const newEvents: SorobanStreamEvent[] = [];
-
-      for (const ev of rawEvents) {
-        const id = ev.id || `${ev.ledger}-${ev.topic?.join(":")}`;
-        if (!this.seenEventIds.has(id)) {
-          this.seenEventIds.add(id);
-          const parsed: SorobanStreamEvent = {
-            id,
-            type: ev.type || "contract",
+          const streamEvent: SorobanStreamEvent = {
+            id: ev.id,
+            topicName,
+            topic: ev.topic as string[],
             ledger: ev.ledger,
-            ledgerClosedAt: ev.ledgerClosedAt || new Date().toISOString(),
-            contractId: ev.contractId || this.contractId || "",
-            topic: ev.topic || [],
-            value: ev.value,
-            topicName: parseEventTopicName(ev.topic || []),
+            contractId: ev.contractId,
+            data: decodeScValPayload(ev.value),
+            txHash: ev.txHash,
+            pagingToken: ev.pagingToken,
           };
-          newEvents.push(parsed);
 
-          if (ev.ledger && ev.ledger >= this.startLedger) {
-            this.startLedger = ev.ledger + 1;
-          }
+          this.paginationCursor = ev.pagingToken || this.paginationCursor;
+          this.onEvent?.(streamEvent);
         }
-      }
-
-      // Filter events by requested topics
-      const matching = filterMatchingEvents(newEvents, this.topicFilters);
-
-      // On successful poll, reset retry count and mark Connected
-      this.retryCount = 0;
-      this.setStatus("Connected");
-
-      if (matching.length > 0) {
-        for (const event of matching) {
-          this.onEvent?.(event);
-        }
-        // Trigger lightweight query re-validation
         this.onRevalidate?.();
       }
 
-      this.scheduleNextPoll(false);
+      this.onStatusChange?.("Connected");
     } catch (err) {
-      this.retryCount++;
-      this.setStatus("Reconnecting");
-      this.scheduleNextPoll(true);
+      console.warn("[SorobanEventStreamEngine] poll error:", err);
+      this.onStatusChange?.("Reconnecting");
     }
   }
 
-  private scheduleNextPoll(isError: boolean): void {
+  private scheduleNextPoll(): void {
     if (!this.isRunning) return;
-
-    let delay: number;
-    if (isError) {
-      delay = computeExponentialBackoff(this.retryCount, this.initialBackoffMs, this.maxBackoffMs);
-    } else if (this.isTabBlurred) {
-      // Blurred background tab: back off up to 30s
-      delay = Math.min(this.maxBackgroundMs, this.baseIntervalMs * 6);
-    } else {
-      delay = this.baseIntervalMs;
-    }
-
-    this.timeoutId = setTimeout(() => {
-      this.poll();
-    }, delay);
+    const interval = typeof document !== "undefined" && document.hidden ? this.pollingIntervalMs * 4 : this.pollingIntervalMs;
+    this.timer = setTimeout(async () => {
+      await this.poll();
+      this.scheduleNextPoll();
+    }, interval);
   }
 }
