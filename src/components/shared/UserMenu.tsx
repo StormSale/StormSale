@@ -58,6 +58,7 @@ function WalletUserMenu({
     userRole,
     xlmBalance,
     connectorType,
+    network,
     updateUserRole,
     disconnectWallet,
     isFundingTestnet,
@@ -130,6 +131,10 @@ function WalletUserMenu({
 
   const role = ROLE_OPTIONS.find((option) => option.value === userRole);
   const shortAddress = `${userAddress.slice(0, 6)}...${userAddress.slice(-4)}`;
+  const isLiveWallet = connectorType !== "demo" && connectorType !== "mock";
+  const isUnfunded =
+    isLiveWallet && typeof xlmBalance === "string" && xlmBalance.includes("Unfunded");
+  const isTestnet = typeof network === "string" && network.toUpperCase() === "TESTNET";
 
   const saveDisplayName = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -242,7 +247,40 @@ function WalletUserMenu({
             <p className="mt-0.5 truncate font-mono text-xs text-zinc-500 dark:text-zinc-400">
               {shortAddress}
             </p>
-            <p data-testid="user-xlm-balance" className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{xlmBalance} XLM</p>
+            <p
+              data-testid="user-xlm-balance"
+              className="mt-1 text-xs text-zinc-500 dark:text-zinc-400"
+            >
+              {isUnfunded ? "0.0000" : xlmBalance} XLM
+            </p>
+            {isUnfunded && !isFundingTestnet && !fundingError && (
+              <div
+                data-testid="usermenu-unfunded-callout"
+                role="status"
+                className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
+              >
+                <div className="flex items-start gap-1.5">
+                  <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <div>
+                    <p className="font-semibold">Account Not Activated</p>
+                    <p className="mt-0.5">
+                      Unfunded (0 XLM) on Horizon. Activate this account before transacting.
+                    </p>
+                  </div>
+                </div>
+                {isTestnet && (
+                  <button
+                    type="button"
+                    data-testid="usermenu-activate-friendbot"
+                    disabled={isFundingTestnet}
+                    onClick={() => void requestFriendbotFunding()}
+                    className="mt-2 inline-flex items-center gap-1 rounded-md bg-amber-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-amber-500 disabled:opacity-60"
+                  >
+                    Activate with Friendbot
+                  </button>
+                )}
+              </div>
+            )}
             {(isFundingTestnet || fundingError) && (
               <div
                 data-testid="usermenu-friendbot-status"
@@ -253,6 +291,9 @@ function WalletUserMenu({
                     : "border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-300"
                 }`}
               >
+                {fundingError && !isFundingTestnet && (
+                  <p className="font-semibold">Horizon / Friendbot unavailable</p>
+                )}
                 <div className="flex items-center gap-1.5">
                   {isFundingTestnet ? (
                     <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
