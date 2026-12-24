@@ -1,5 +1,12 @@
 # Changelog
 
+# [1.14.0](https://github.com/StormSale/StormSale/compare/v1.13.0...v1.14.0) (2026-12-24)
+
+
+### Features
+
+* **payouts:** gate SEP-24 off-ramp and Auto-Swap behind live availability ([6acc891](https://github.com/StormSale/StormSale/commit/6acc891bda001dd27a15b09f285ee5b1df655049)), closes [#733](https://github.com/StormSale/StormSale/issues/733)
+
 # [1.13.0](https://github.com/StormSale/StormSale/compare/v1.12.0...v1.13.0) (2026-12-22)
 
 
