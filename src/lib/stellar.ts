@@ -55,15 +55,21 @@ export interface SorobanInvokeResult {
 export async function signWalletTransaction(
   preparedXdr: string,
   walletType: WalletType,
+  signerAddress?: string,
 ): Promise<string> {
   if (walletType === "passkey") {
-    const { signXdrWithPasskey } = await import("./passkeySigner");
-    return await signXdrWithPasskey(preparedXdr, STELLAR_CONFIG.networkPassphrase);
+    const { signXdrWithPasskey, getActivePasskeyAccount } = await import("./passkeySigner");
+    const targetAddress = signerAddress ?? getActivePasskeyAccount() ?? undefined;
+    return await signXdrWithPasskey(
+      preparedXdr,
+      STELLAR_CONFIG.networkPassphrase,
+      targetAddress,
+    );
   }
   if (walletType === "passphrase") {
     const { loadPassphraseFromVault, deriveKeypairFromPassphrase } =
       await import("./passphraseVault");
-    const entry = await loadPassphraseFromVault();
+    const entry = await loadPassphraseFromVault(signerAddress);
     if (!entry) {
       throw new Error(
         "No passphrase vault entry found. Unlock or restore your passphrase account and retry.",
@@ -72,6 +78,9 @@ export async function signWalletTransaction(
     const keypair = await deriveKeypairFromPassphrase(entry.passphrase);
     if (keypair.publicKey() !== entry.stellarAddress) {
       throw new Error("Passphrase vault entry does not match its Stellar address.");
+    }
+    if (signerAddress && entry.stellarAddress !== signerAddress) {
+      throw new Error("Passphrase vault entry does not match the selected Stellar account.");
     }
     const tx = TransactionBuilder.fromXDR(preparedXdr, STELLAR_CONFIG.networkPassphrase);
     tx.sign(keypair);
@@ -88,8 +97,14 @@ export async function signWalletTransaction(
 
 /**
  * Queries the Stellar Horizon API for the account's XLM balance with silent multi-endpoint failover.
+ * Valid 404 unfunded accounts return `"0.0000000 (Unfunded)"`.
+ * When `options.throwOnError` is true, non-404 HTTP errors and network failures throw instead of
+ * returning a `"0.00"` fallback.
  */
-export async function fetchXlmBalance(address: string): Promise<string> {
+export async function fetchXlmBalance(
+  address: string,
+  options?: { throwOnError?: boolean },
+): Promise<string> {
   try {
     const response = await rpcFallbackManager.executeHorizonFetchWithFallback(
       (horizonBaseUrl) => `${horizonBaseUrl}/accounts/${address}`,
@@ -98,12 +113,20 @@ export async function fetchXlmBalance(address: string): Promise<string> {
       if (response.status === 404) {
         return "0.0000000 (Unfunded)";
       }
+      if (options?.throwOnError) {
+        throw new Error(`Horizon XLM balance query failed (HTTP ${response.status}).`);
+      }
       return "0.00";
     }
     const data = await response.json();
     const nativeBalance = data.balances?.find((b: any) => b.asset_type === "native");
     return nativeBalance ? parseFloat(nativeBalance.balance).toFixed(4) : "0.0000";
   } catch (error) {
+    if (options?.throwOnError) {
+      throw error instanceof Error
+        ? error
+        : new Error("Failed to fetch Horizon XLM balance.");
+    }
     console.warn("Error fetching Horizon account balance:", error);
     return "0.00";
   }
@@ -132,10 +155,17 @@ export function parseUnitsToBigInt(amount: number | string, decimals: number = 7
 
 export async function fetchAssetBalances(
   address: string,
+  options?: { throwOnError?: boolean },
 ): Promise<Record<SupportedEscrowAssetCode, string>> {
   try {
     const response = await fetch(`${STELLAR_CONFIG.horizonUrl}/accounts/${address}`);
     if (!response.ok) {
+      if (response.status === 404) {
+        return { XLM: "0.00", USDC: "0.00", EURC: "0.00" };
+      }
+      if (options?.throwOnError) {
+        throw new Error(`Horizon asset balance query failed (HTTP ${response.status}).`);
+      }
       return { XLM: "0.00", USDC: "0.00", EURC: "0.00" };
     }
     const data = await response.json();
@@ -162,6 +192,11 @@ export async function fetchAssetBalances(
       EURC: eurc ? parseFloat(eurc.balance).toFixed(2) : "0.00",
     };
   } catch (error) {
+    if (options?.throwOnError) {
+      throw error instanceof Error
+        ? error
+        : new Error("Failed to fetch Horizon asset balances.");
+    }
     console.warn("Error fetching multi-asset Horizon balances:", error);
     return { XLM: "0.00", USDC: "0.00", EURC: "0.00" };
   }
@@ -771,7 +806,7 @@ export async function invokeSorobanMethod(
   }
 
   // 6. Sign transaction via the unified cryptographic signer (Passkey / Passphrase)
-  const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType);
+  const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType, callerAddress);
   const { verifyTransactionSignature } = await import("./passkeySigner");
   const signedTx = verifyTransactionSignature(
     signedXdr,
@@ -2103,8 +2138,13 @@ export async function isOperatorContractQuery(
 
 /**
  * Queries an address's on-chain role (`get_role`).
+ * When `options.throwOnError` is true, unsuccessful Soroban simulations throw so
+ * callers can distinguish a failed role read from a confirmed absent role (`null`).
  */
-export async function getRoleContractQuery(targetAddress: string): Promise<string | null> {
+export async function getRoleContractQuery(
+  targetAddress: string,
+  options?: { throwOnError?: boolean },
+): Promise<string | null> {
   if (!targetAddress || !/^G[A-Z0-9]{55}$/.test(targetAddress.trim())) {
     return null;
   }
@@ -2124,9 +2164,15 @@ export async function getRoleContractQuery(targetAddress: string): Promise<strin
       .build();
 
     const sim = await server.simulateTransaction(tx);
-    if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+    if (rpc.Api.isSimulationSuccess(sim)) {
+      if (!sim.result) return null;
       const val = scValToNative(sim.result.retval);
       return val != null ? String(val) : null;
+    }
+    if (options?.throwOnError) {
+      const reason =
+        "error" in sim && sim.error ? String(sim.error) : "unsuccessful Soroban role simulation";
+      throw new Error(`On-chain role query failed: ${reason}`);
     }
     return null;
   });
