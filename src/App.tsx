@@ -527,15 +527,15 @@ function App() {
         <Sentry.ErrorBoundary fallback={<ErrorFallback />} onError={logErrorInDevelopment}>
           <TransactionAnnouncementProvider>
             <Web3Provider>
-              <WalletConnectProvider>
-                <NotificationProvider>
+              <NotificationProvider>
+                <WalletConnectProvider>
                   <SorobanEventsProvider>
                     <TooltipProvider delayDuration={300}>
                       <Router />
                     </TooltipProvider>
                   </SorobanEventsProvider>
-                </NotificationProvider>
-              </WalletConnectProvider>
+                </WalletConnectProvider>
+              </NotificationProvider>
             </Web3Provider>
           </TransactionAnnouncementProvider>
         </Sentry.ErrorBoundary>
