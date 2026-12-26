@@ -4,6 +4,37 @@ import { Address, Keypair, TransactionBuilder, StrKey } from "@stellar/stellar-s
 import { Buffer } from "buffer";
 import { STELLAR_CONFIG } from "../config/stellar";
 
+import {
+  clearLedgerSigningPrompt,
+  DEFAULT_STELLAR_BIP_PATH,
+  emitLedgerSigningPrompt,
+  formatBipPath,
+  getActiveLedgerAddress,
+  getActiveLedgerBipPath,
+  getCurrentLedgerSigningPrompt,
+  setActiveLedgerBipPath,
+  setActiveLedgerSession,
+  subscribeLedgerSigningPrompt,
+  type LedgerSigningPrompt,
+  type LedgerSigningStep,
+  type LedgerVerificationDetails,
+} from "./ledgerSigningPrompt";
+
+export {
+  clearLedgerSigningPrompt,
+  DEFAULT_STELLAR_BIP_PATH,
+  formatBipPath,
+  getActiveLedgerAddress,
+  getActiveLedgerBipPath,
+  getCurrentLedgerSigningPrompt,
+  setActiveLedgerBipPath,
+  setActiveLedgerSession,
+  subscribeLedgerSigningPrompt,
+  type LedgerSigningPrompt,
+  type LedgerSigningStep,
+  type LedgerVerificationDetails,
+};
+
 export interface LedgerDeviceInfo {
   address: string;
   bipPath: string;
@@ -16,28 +47,6 @@ export interface LedgerErrorDetails {
   originalError: any;
 }
 
-export interface LedgerVerificationDetails {
-  txHash: string;
-  contractId: string | null;
-  operationType: string;
-  functionName?: string | null;
-  authEntriesCount?: number;
-  hasSorobanAuthEntries?: boolean;
-  requiresBlindSigning?: boolean;
-  blindSigningWarning?: string | null;
-}
-
-export type LedgerSigningStep =
-  "connecting" | "awaiting_confirmation" | "verifying_signature" | "completed" | "failed";
-
-export interface LedgerSigningPrompt {
-  step: LedgerSigningStep;
-  title: string;
-  message: string;
-  steps: string[];
-  details?: LedgerVerificationDetails;
-}
-
 export interface LedgerEnvelopeVerificationResult {
   valid: boolean;
   signatureCount: number;
@@ -47,66 +56,11 @@ export interface LedgerEnvelopeVerificationResult {
 
 export interface LedgerSignOptions {
   onPromptChange?: (prompt: LedgerSigningPrompt) => void;
+  expectedSignerPublicKey?: string;
 }
 
-/**
- * Standard BIP-44 Derivation Path for Stellar:
- * m / purpose' / coin_type' / account'
- * Stellar coin_type = 148'
- */
-export const DEFAULT_STELLAR_BIP_PATH = "44'/148'/0'";
-
-let activeLedgerBipPath = DEFAULT_STELLAR_BIP_PATH;
-let currentSigningPrompt: LedgerSigningPrompt | null = null;
-const signingPromptListeners = new Set<(prompt: LedgerSigningPrompt | null) => void>();
-
-export function setActiveLedgerBipPath(bipPath: string): void {
-  activeLedgerBipPath = formatBipPath(bipPath);
-}
-
-export function getActiveLedgerBipPath(): string {
-  return activeLedgerBipPath;
-}
-
-export function getCurrentLedgerSigningPrompt(): LedgerSigningPrompt | null {
-  return currentSigningPrompt;
-}
-
-export function subscribeLedgerSigningPrompt(
-  listener: (prompt: LedgerSigningPrompt | null) => void,
-): () => void {
-  signingPromptListeners.add(listener);
-  listener(currentSigningPrompt);
-  return () => {
-    signingPromptListeners.delete(listener);
-  };
-}
-
-function emitLedgerSigningPrompt(
-  prompt: LedgerSigningPrompt | null,
-  onPromptChange?: (prompt: LedgerSigningPrompt) => void,
-): void {
-  currentSigningPrompt = prompt;
-  if (prompt && onPromptChange) {
-    onPromptChange(prompt);
-  }
-  for (const listener of signingPromptListeners) {
-    listener(prompt);
-  }
-}
-
-/**
- * Normalizes a BIP-44 derivation path for the Ledger Stellar app.
- * Accepts "m/44'/148'/0'" or "44'/148'/0'" and converts to "44'/148'/0'".
- */
-export function formatBipPath(inputPath?: string): string {
-  if (!inputPath || !inputPath.trim()) return DEFAULT_STELLAR_BIP_PATH;
-  let cleaned = inputPath.trim();
-  if (cleaned.startsWith("m/")) {
-    cleaned = cleaned.slice(2);
-  }
-  return cleaned;
-}
+let signingRequestCounter = 0;
+let activeSigningRequestId = 0;
 
 /**
  * Derives BIP-44 path from account index: e.g. index 0 -> "44'/148'/0'"
@@ -119,14 +73,22 @@ export function getBipPathForAccount(accountIndex: number): string {
 /**
  * Categorizes and formats errors from Ledger transport and app interaction:
  * - Device locked (0x6b0c)
- * - Transport disconnect / no device selected
- * - User / app rejection (0x6985)
- * - Stellar app not opened on device (0x6d00)
+ * - User / app rejection (0x6985 / StellarUserRefusedError)
+ * - Stellar app not opened on device (0x6d00 / 0x6e00)
+ * - Blind signing disabled (0x6807 / 0x6a80)
+ * - Approval timeout
+ * - Transport disconnect / WebHID / WebUSB permission cancellation
  */
 export function parseLedgerError(err: any): LedgerErrorDetails {
   const errMsg = String(err?.message || err?.name || err || "").toLowerCase();
   const errName = String(err?.name || "").toLowerCase();
-  const rawStatusCode = err?.statusCode ?? err?.statusText ?? err?.errorCode;
+  const rawStatusCode =
+    err?.statusCode ??
+    err?.statusText ??
+    err?.errorCode ??
+    err?.cause?.statusCode ??
+    err?.cause?.statusText ??
+    err?.cause?.errorCode;
   const statusCode =
     typeof rawStatusCode === "string" && /^0x[0-9a-f]+$/i.test(rawStatusCode.trim())
       ? parseInt(rawStatusCode.trim(), 16)
@@ -148,46 +110,15 @@ export function parseLedgerError(err: any): LedgerErrorDetails {
     };
   }
 
-  // 2. Transport disconnect / WebHID / WebUSB error (check before generic "cancelled" check)
-  if (
-    errName.includes("transport") ||
-    errName.includes("disconnecteddevice") ||
-    errName === "notfounderror" ||
-    errName === "notallowederror" ||
-    errName === "networkerror" ||
-    errName === "securityerror" ||
-    errName === "invalidstateerror" ||
-    errMsg.includes("no device selected") ||
-    errMsg.includes("the device was disconnected") ||
-    errMsg.includes("disconnected") ||
-    errMsg.includes("cannot open device") ||
-    errMsg.includes("failed to open") ||
-    errMsg.includes("transporterror") ||
-    errMsg.includes("transportopenusercancelled") ||
-    errMsg.includes("navigator.hid is not defined") ||
-    errMsg.includes("webhid not supported") ||
-    errMsg.includes("webhid") ||
-    errMsg.includes("navigator.usb is not defined") ||
-    errMsg.includes("webusb not supported") ||
-    errMsg.includes("webusb") ||
-    errMsg.includes("no usb device")
-  ) {
-    return {
-      code: "TRANSPORT_DISCONNECT",
-      friendlyMessage:
-        "Ledger device was disconnected or WebHID/WebUSB transport permission was canceled. Ensure your USB/Bluetooth is connected.",
-      originalError: err,
-    };
-  }
-
-  // 3. User declined / rejected on device
+  // 2. User declined / rejected on device (checked before generic transport name match so
+  // TransportStatusError(0x6985) and StellarUserRefusedError classify as USER_REJECTED)
   if (
     statusCode === 0x6985 ||
     statusCode === 27013 ||
+    errName === "stellaruserrefusederror" ||
     errMsg.includes("condition of use not satisfied") ||
     errMsg.includes("denied") ||
     errMsg.includes("rejected") ||
-    errMsg.includes("cancelled") ||
     errMsg.includes("0x6985")
   ) {
     return {
@@ -197,7 +128,8 @@ export function parseLedgerError(err: any): LedgerErrorDetails {
     };
   }
 
-  // 3. Stellar app not opened
+  // 3. Stellar app not opened (checked before generic transport name match so
+  // TransportStatusError(0x6e00 / 0x6d00) classifies as APP_NOT_OPEN)
   if (
     statusCode === 0x6d00 ||
     statusCode === 0x6e00 ||
@@ -234,7 +166,7 @@ export function parseLedgerError(err: any): LedgerErrorDetails {
     };
   }
 
-  // 6. Transaction approval timeout
+  // 5. Transaction approval timeout
   if (
     statusCode === "TIMEOUT" ||
     statusCode === "ETIMEDOUT" ||
@@ -244,6 +176,46 @@ export function parseLedgerError(err: any): LedgerErrorDetails {
       code: "TRANSACTION_TIMEOUT",
       friendlyMessage:
         "Approval timed out on your Ledger device. Please verify and confirm the transaction promptly.",
+      originalError: err,
+    };
+  }
+
+  // 6. Transport disconnect / WebHID / WebUSB error (checked before generic "cancelled" check)
+  if (
+    (errName.includes("transport") && errName !== "transportstatuserror") ||
+    errName.includes("disconnecteddevice") ||
+    errName === "notfounderror" ||
+    errName === "notallowederror" ||
+    errName === "networkerror" ||
+    errName === "securityerror" ||
+    errName === "invalidstateerror" ||
+    errMsg.includes("no device selected") ||
+    errMsg.includes("the device was disconnected") ||
+    errMsg.includes("disconnected") ||
+    errMsg.includes("cannot open device") ||
+    errMsg.includes("failed to open") ||
+    errMsg.includes("transporterror") ||
+    errMsg.includes("transportopenusercancelled") ||
+    errMsg.includes("navigator.hid is not defined") ||
+    errMsg.includes("webhid not supported") ||
+    errMsg.includes("webhid") ||
+    errMsg.includes("navigator.usb is not defined") ||
+    errMsg.includes("webusb not supported") ||
+    errMsg.includes("webusb") ||
+    errMsg.includes("no usb device")
+  ) {
+    return {
+      code: "TRANSPORT_DISCONNECT",
+      friendlyMessage:
+        "Ledger device was disconnected or WebHID/WebUSB transport permission was canceled. Ensure your USB/Bluetooth is connected.",
+      originalError: err,
+    };
+  }
+
+  if (errMsg.includes("cancelled")) {
+    return {
+      code: "USER_REJECTED",
+      friendlyMessage: "Transaction or connection request was declined on your Ledger device.",
       originalError: err,
     };
   }
@@ -580,42 +552,58 @@ export async function signLedgerTransaction(
     "Press both buttons on your Ledger device to Confirm and sign.",
   ];
 
+  const requestId = ++signingRequestCounter;
+  activeSigningRequestId = requestId;
+  let timedOut = false;
+
+  const emitIfActive = (prompt: LedgerSigningPrompt) => {
+    if (timedOut || activeSigningRequestId !== requestId) return;
+    emitLedgerSigningPrompt({ ...prompt, requestId }, options?.onPromptChange);
+  };
+
   let transport: any = null;
   const executeSigning = async () => {
     try {
-      emitLedgerSigningPrompt(
-        {
-          step: "connecting",
-          title: "Connecting to Ledger device",
-          message: "Opening WebHID/WebUSB transport to your Ledger hardware wallet...",
-          steps: confirmationSteps,
-          details,
-        },
-        options?.onPromptChange,
-      );
+      emitIfActive({
+        step: "connecting",
+        title: "Connecting to Ledger device",
+        message: "Opening WebHID/WebUSB transport to your Ledger hardware wallet...",
+        steps: confirmationSteps,
+        details,
+      });
 
-      transport = await TransportWebHID.create();
+      const openedTransport = await TransportWebHID.create();
+      if (timedOut || activeSigningRequestId !== requestId) {
+        void Promise.resolve(openedTransport?.close?.()).catch(() => {});
+        throw new Error(
+          "Approval timed out on your Ledger device. Please verify and confirm the transaction promptly.",
+        );
+      }
+      transport = openedTransport;
       const app = new StrApp(transport);
 
       const tx = TransactionBuilder.fromXDR(preparedXdr, networkPassphrase);
 
-      emitLedgerSigningPrompt(
-        {
-          step: "awaiting_confirmation",
-          title: "Confirm on Ledger device",
-          message: details.requiresBlindSigning
-            ? "Review the Soroban transaction hash and confirm on your Ledger device."
-            : "Review the transaction details and confirm on your Ledger device.",
-          steps: confirmationSteps,
-          details,
-        },
-        options?.onPromptChange,
-      );
+      emitIfActive({
+        step: "awaiting_confirmation",
+        title: "Confirm on Ledger device",
+        message: details.requiresBlindSigning
+          ? "Review the Soroban transaction hash and confirm on your Ledger device."
+          : "Review the transaction details and confirm on your Ledger device.",
+        steps: confirmationSteps,
+        details,
+      });
 
       const signatureBuffer = await app.signTransaction(
         normalizedPath,
         Buffer.from(tx.signatureBase()),
       );
+
+      if (timedOut || activeSigningRequestId !== requestId) {
+        throw new Error(
+          "Approval timed out on your Ledger device. Please verify and confirm the transaction promptly.",
+        );
+      }
 
       const pubKeyResult = await app.getPublicKey(normalizedPath, false);
       if (!pubKeyResult || !pubKeyResult.rawPublicKey) {
@@ -623,58 +611,61 @@ export async function signLedgerTransaction(
       }
       const publicKey = StrKey.encodeEd25519PublicKey(pubKeyResult.rawPublicKey);
 
-      emitLedgerSigningPrompt(
-        {
-          step: "verifying_signature",
-          title: "Verifying signed XDR envelope",
-          message: "Validating hardware signature before Soroban RPC submission...",
-          steps: confirmationSteps,
-          details,
-        },
-        options?.onPromptChange,
-      );
+      if (options?.expectedSignerPublicKey && publicKey !== options.expectedSignerPublicKey) {
+        throw new Error(
+          "Connected Ledger account does not match the active wallet session. Switch to the expected account or reconnect Ledger.",
+        );
+      }
+
+      emitIfActive({
+        step: "verifying_signature",
+        title: "Verifying signed XDR envelope",
+        message: "Validating hardware signature before Soroban RPC submission...",
+        steps: confirmationSteps,
+        details,
+      });
 
       // Attach signature to Stellar transaction envelope
       const signatureBase64 = Buffer.from(signatureBuffer.signature).toString("base64");
       tx.addSignature(publicKey, signatureBase64);
       const signedXdr = tx.toXDR();
 
-      const verification = verifySignedLedgerEnvelope(signedXdr, networkPassphrase, publicKey);
+      const verification = verifySignedLedgerEnvelope(
+        signedXdr,
+        networkPassphrase,
+        options?.expectedSignerPublicKey ?? publicKey,
+      );
       if (!verification.valid) {
         throw new Error(
           verification.error || "Ledger signature verification failed before Soroban submission.",
         );
       }
 
-      emitLedgerSigningPrompt(
-        {
-          step: "completed",
-          title: "Signature verified",
-          message: "Ledger signature attached and verified.",
-          steps: confirmationSteps,
-          details,
-        },
-        options?.onPromptChange,
-      );
+      emitIfActive({
+        step: "completed",
+        title: "Signature verified",
+        message: "Ledger signature attached and verified.",
+        steps: confirmationSteps,
+        details,
+      });
 
       return signedXdr;
     } catch (err: unknown) {
       const parsed = parseLedgerError(err);
-      emitLedgerSigningPrompt(
-        {
-          step: "failed",
-          title: "Ledger signing failed",
-          message: parsed.friendlyMessage,
-          steps: confirmationSteps,
-          details,
-        },
-        options?.onPromptChange,
-      );
+      emitIfActive({
+        step: "failed",
+        title: "Ledger signing failed",
+        message: parsed.friendlyMessage,
+        steps: confirmationSteps,
+        details,
+      });
       throw new Error(parsed.friendlyMessage, { cause: err });
     } finally {
       if (transport) {
+        const transportToClose = transport;
+        transport = null;
         try {
-          await transport.close();
+          await transportToClose.close();
         } catch {
           // Ignore close errors
         }
@@ -685,24 +676,41 @@ export async function signLedgerTransaction(
   if (timeoutMs > 0 && timeoutMs < Infinity) {
     let timer: any;
     const timeoutPromise = new Promise<never>((_, reject) => {
-      timer = setTimeout(async () => {
-        if (transport) {
-          try {
-            await transport.close();
-          } catch {
-            // Ignore close errors on timeout
-          }
-        }
+      timer = setTimeout(() => {
+        timedOut = true;
         const timeoutErr = new Error(
           "Approval timed out on your Ledger device. Please verify and confirm the transaction promptly.",
         );
         (timeoutErr as any).statusCode = "TIMEOUT";
+        if (activeSigningRequestId === requestId) {
+          emitLedgerSigningPrompt(
+            {
+              requestId,
+              step: "failed",
+              title: "Ledger signing failed",
+              message: timeoutErr.message,
+              steps: confirmationSteps,
+              details,
+            },
+            options?.onPromptChange,
+          );
+        }
         reject(timeoutErr);
+        if (transport) {
+          const transportToClose = transport;
+          transport = null;
+          void Promise.resolve(transportToClose.close()).catch(() => {
+            // Ignore close errors on timeout
+          });
+        }
       }, timeoutMs);
     });
 
     try {
-      return await Promise.race([executeSigning(), timeoutPromise]);
+      const signingPromise = executeSigning();
+      // Prevent unhandled rejection if signing settles after timeout rejects
+      signingPromise.catch(() => {});
+      return await Promise.race([signingPromise, timeoutPromise]);
     } finally {
       clearTimeout(timer);
     }

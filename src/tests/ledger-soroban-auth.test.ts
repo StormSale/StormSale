@@ -15,19 +15,41 @@ import {
 } from "@stellar/stellar-sdk";
 import TransportWebHID from "@ledgerhq/hw-transport-webhid";
 import {
+  clearLedgerSigningPrompt,
   connectLedgerDevice,
   DEFAULT_STELLAR_BIP_PATH,
   extractLedgerVerificationDetails,
+  getActiveLedgerAddress,
   getActiveLedgerBipPath,
+  getCurrentLedgerSigningPrompt,
   parseLedgerError,
   setActiveLedgerBipPath,
+  setActiveLedgerSession,
   signLedgerTransaction,
   subscribeLedgerSigningPrompt,
   verifySignedLedgerEnvelope,
   type LedgerSigningPrompt,
 } from "../lib/ledgerBridge";
+import { renderHook } from "@testing-library/react";
 import { signWalletTransaction } from "../lib/stellar";
 import { TransactionStatusDrawer } from "../components/shared/TransactionStatusAnnouncer";
+import { Web3Provider, useWeb3 } from "../context/Web3Context";
+import {
+  clearPersistedWalletSession,
+  loadPersistedWalletSession,
+  savePersistedWalletSession,
+} from "../features/auth/web3/sessionPersistence";
+
+const mockAssertNotSanctioned = vi.fn().mockResolvedValue(undefined);
+vi.mock("../lib/sanctions", () => ({
+  assertNotSanctioned: (...args: unknown[]) => mockAssertNotSanctioned(...args),
+}));
+vi.mock("../lib/multisig", () => ({
+  inspectMultiSigAccount: vi.fn().mockResolvedValue(null),
+}));
+vi.mock("../utils/api", () => ({
+  registerUser: vi.fn().mockResolvedValue({ success: true, role: "advertiser" }),
+}));
 
 vi.mock("@ledgerhq/hw-transport-webhid", () => ({
   default: {
@@ -122,7 +144,9 @@ describe("Live Ledger Hardware Wallet Soroban Auth & Verification", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     signerKeypair = Keypair.random();
-    setActiveLedgerBipPath(DEFAULT_STELLAR_BIP_PATH);
+    setActiveLedgerSession(null, DEFAULT_STELLAR_BIP_PATH);
+    clearLedgerSigningPrompt();
+    clearPersistedWalletSession();
     delete (window as any).__MOCK_LEDGER__;
     Object.defineProperty(navigator, "hid", {
       value: { requestDevice: vi.fn().mockResolvedValue([]) },
@@ -136,6 +160,9 @@ describe("Live Ledger Hardware Wallet Soroban Auth & Verification", () => {
 
   afterEach(() => {
     delete (window as any).__MOCK_LEDGER__;
+    clearLedgerSigningPrompt();
+    clearPersistedWalletSession();
+    setActiveLedgerSession(null, DEFAULT_STELLAR_BIP_PATH);
   });
 
   describe("WebHID/WebUSB transport errors & Ledger status codes", () => {
@@ -385,6 +412,242 @@ describe("Live Ledger Hardware Wallet Soroban Auth & Verification", () => {
       expect(
         verifySignedLedgerEnvelope(signedXdr, Networks.TESTNET, signerKeypair.publicKey()).valid,
       ).toBe(true);
+    });
+
+    it("classifies TransportStatusError(0x6e00) as APP_NOT_OPEN and StellarUserRefusedError as USER_REJECTED", () => {
+      const closedAppErr = Object.assign(new Error("Ledger device: CLA_NOT_SUPPORTED (0x6e00)"), {
+        name: "TransportStatusError",
+        statusCode: 0x6e00,
+      });
+      const parsedClosed = parseLedgerError(closedAppErr);
+      expect(parsedClosed.code).toBe("APP_NOT_OPEN");
+      expect(parsedClosed.friendlyMessage).toContain("open the official Stellar application");
+
+      const refusedErr = Object.assign(new Error("User refused the request"), {
+        name: "StellarUserRefusedError",
+        cause: { statusCode: 0x6985 },
+      });
+      const parsedRefused = parseLedgerError(refusedErr);
+      expect(parsedRefused.code).toBe("USER_REJECTED");
+      expect(parsedRefused.friendlyMessage).toContain("declined on your Ledger device");
+
+      const genericCancelled = parseLedgerError(new Error("Request cancelled"));
+      expect(genericCancelled.code).toBe("USER_REJECTED");
+    });
+
+    it("rejects immediately at timeout even if transport.close() hangs and ignores stale completion", async () => {
+      let resolveClose!: () => void;
+      const hangingTransport = {
+        close: vi.fn().mockReturnValue(
+          new Promise<void>((res) => {
+            resolveClose = res;
+          }),
+        ),
+      };
+      (TransportWebHID.create as any).mockResolvedValue(hangingTransport);
+
+      let resolveLateSign!: (val: { signature: Uint8Array }) => void;
+      mockStrApp.signTransaction.mockReturnValue(
+        new Promise((res) => {
+          resolveLateSign = res;
+        }),
+      );
+      mockStrApp.getPublicKey.mockResolvedValue({
+        rawPublicKey: signerKeypair.rawPublicKey(),
+      });
+
+      const xdrStr = buildSamplePaymentXdr(signerKeypair.publicKey());
+      const tx = TransactionBuilder.fromXDR(xdrStr, Networks.TESTNET);
+
+      await expect(
+        signLedgerTransaction(xdrStr, DEFAULT_STELLAR_BIP_PATH, Networks.TESTNET, 25),
+      ).rejects.toThrow("Approval timed out on your Ledger device");
+
+      expect(hangingTransport.close).toHaveBeenCalledTimes(1);
+      expect(getCurrentLedgerSigningPrompt()?.step).toBe("failed");
+
+      // Late resolution from the expired signing attempt must not publish completed prompt
+      resolveLateSign({ signature: signerKeypair.sign(tx.hash()) });
+      resolveClose();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(getCurrentLedgerSigningPrompt()?.step).toBe("failed");
+    });
+
+    it("clears a failed Ledger prompt when dismissed in TransactionStatusDrawer and does not restore on remount", async () => {
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      let root: Root = createRoot(container);
+
+      const mockTransport = { close: vi.fn().mockResolvedValue(undefined) };
+      (TransportWebHID.create as any).mockResolvedValue(mockTransport);
+      mockStrApp.signTransaction.mockRejectedValue(
+        Object.assign(new Error("User refused the request"), { name: "StellarUserRefusedError" }),
+      );
+
+      const onDismiss = vi.fn();
+      await act(async () => {
+        root.render(
+          React.createElement(TransactionStatusDrawer, {
+            announcement: { status: "idle" },
+            network: "TESTNET",
+            onDismiss,
+          }),
+        );
+      });
+
+      const xdrStr = buildSamplePaymentXdr(signerKeypair.publicKey());
+      await act(async () => {
+        await expect(
+          signLedgerTransaction(xdrStr, DEFAULT_STELLAR_BIP_PATH, Networks.TESTNET),
+        ).rejects.toThrow("declined on your Ledger device");
+      });
+
+      expect(container.querySelector('[data-testid="ledger-signing-prompt"]')).not.toBeNull();
+      expect(getCurrentLedgerSigningPrompt()?.step).toBe("failed");
+
+      const dismissBtn = container.querySelector(
+        'button[aria-label="Dismiss transaction status"]',
+      ) as HTMLButtonElement;
+      expect(dismissBtn).not.toBeNull();
+
+      await act(async () => {
+        dismissBtn.click();
+      });
+
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+      expect(getCurrentLedgerSigningPrompt()).toBeNull();
+      expect(container.querySelector('[data-testid="ledger-signing-prompt"]')).toBeNull();
+
+      // Remounting drawer must not resurrect the dismissed failed prompt
+      await act(async () => {
+        root.unmount();
+      });
+      root = createRoot(container);
+      await act(async () => {
+        root.render(
+          React.createElement(TransactionStatusDrawer, {
+            announcement: { status: "idle" },
+            network: "TESTNET",
+          }),
+        );
+      });
+      expect(container.querySelector('[data-testid="ledger-signing-prompt"]')).toBeNull();
+
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    });
+
+    it("restores persisted Ledger BIP path and rejects signer mismatch on signWalletTransaction('ledger')", async () => {
+      savePersistedWalletSession({
+        connectorType: "ledger",
+        userAddress: signerKeypair.publicKey(),
+        network: "TESTNET",
+        ledgerBipPath: "44'/148'/3'",
+        persistedAt: Date.now(),
+      });
+
+      const reloaded = loadPersistedWalletSession();
+      expect(reloaded?.ledgerBipPath).toBe("44'/148'/3'");
+
+      const mockTransport = { close: vi.fn().mockResolvedValue(undefined) };
+      (TransportWebHID.create as any).mockResolvedValue(mockTransport);
+
+      const contractXdr = buildSorobanContractXdr(signerKeypair.publicKey(), true);
+      const tx = TransactionBuilder.fromXDR(contractXdr, Networks.TESTNET);
+
+      // Matching account succeeds using persisted path even if in-memory path reset to default
+      setActiveLedgerBipPath(DEFAULT_STELLAR_BIP_PATH);
+      mockStrApp.signTransaction.mockResolvedValue({
+        signature: signerKeypair.sign(tx.hash()),
+      });
+      mockStrApp.getPublicKey.mockResolvedValue({
+        rawPublicKey: signerKeypair.rawPublicKey(),
+      });
+
+      const signedXdr = await signWalletTransaction(contractXdr, "ledger");
+      expect(mockStrApp.signTransaction).toHaveBeenCalledWith(
+        "44'/148'/3'",
+        expect.any(Uint8Array),
+      );
+      expect(
+        verifySignedLedgerEnvelope(signedXdr, Networks.TESTNET, signerKeypair.publicKey()).valid,
+      ).toBe(true);
+
+      // Mismatched hardware account must be rejected before returning signed XDR
+      const wrongAccount = Keypair.random();
+      mockStrApp.signTransaction.mockResolvedValue({
+        signature: wrongAccount.sign(tx.hash()),
+      });
+      mockStrApp.getPublicKey.mockResolvedValue({
+        rawPublicKey: wrongAccount.rawPublicKey(),
+      });
+
+      await expect(signWalletTransaction(contractXdr, "ledger")).rejects.toThrow(
+        "does not match the active wallet session",
+      );
+
+      // Active session getters/setters work cleanly
+      setActiveLedgerSession(signerKeypair.publicKey(), "m/44'/148'/4'");
+      expect(getActiveLedgerAddress()).toBe(signerKeypair.publicKey());
+      expect(getActiveLedgerBipPath()).toBe("44'/148'/4'");
+    });
+
+    it("persists Ledger BIP path in Web3Provider, rolls back on sanctions rejection, and clears on disconnect", async () => {
+      mockAssertNotSanctioned.mockResolvedValue(undefined);
+      const mockTransport = { close: vi.fn().mockResolvedValue(undefined) };
+      (TransportWebHID.create as any).mockResolvedValue(mockTransport);
+      mockStrApp.getAppConfiguration.mockResolvedValue({ version: "2.5.0" });
+      mockStrApp.getPublicKey.mockResolvedValue({
+        rawPublicKey: signerKeypair.rawPublicKey(),
+      });
+
+      const wrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(Web3Provider, null, children);
+      const { result, unmount } = renderHook(() => useWeb3(), { wrapper });
+
+      await act(async () => {
+        await result.current.connectWallet("ledger", "m/44'/148'/2'");
+      });
+
+      expect(result.current.userAddress).toBe(signerKeypair.publicKey());
+      expect(result.current.ledgerBipPath).toBe("44'/148'/2'");
+      expect(loadPersistedWalletSession()?.ledgerBipPath).toBe("44'/148'/2'");
+
+      await act(async () => {
+        await result.current.updateUserRole("advertiser");
+      });
+      expect(loadPersistedWalletSession()?.ledgerBipPath).toBe("44'/148'/2'");
+
+      // Sanctions rejection on a switch must roll back active Ledger session to previous account/path
+      const sanctionedAccount = Keypair.random();
+      mockStrApp.getPublicKey.mockResolvedValueOnce({
+        rawPublicKey: sanctionedAccount.rawPublicKey(),
+      });
+      mockAssertNotSanctioned.mockRejectedValueOnce(new Error("Sanctioned address"));
+
+      await act(async () => {
+        await expect(result.current.connectWallet("ledger", "m/44'/148'/9'")).rejects.toThrow(
+          "Sanctioned address",
+        );
+      });
+
+      expect(result.current.userAddress).toBe(signerKeypair.publicKey());
+      expect(result.current.ledgerBipPath).toBe("44'/148'/2'");
+      expect(getActiveLedgerAddress()).toBe(signerKeypair.publicKey());
+      expect(getActiveLedgerBipPath()).toBe("44'/148'/2'");
+
+      // Disconnect clears active Ledger session
+      await act(async () => {
+        result.current.disconnectWallet();
+      });
+      await Promise.resolve();
+      expect(getActiveLedgerAddress()).toBeNull();
+      expect(loadPersistedWalletSession()).toBeNull();
+
+      unmount();
     });
   });
 });

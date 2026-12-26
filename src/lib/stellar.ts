@@ -73,19 +73,25 @@ export async function signWalletTransaction(
   }
   if (walletType === "ledger") {
     const ledgerBridge = await import("./ledgerBridge");
-    const bipPath =
-      typeof ledgerBridge.getActiveLedgerBipPath === "function"
-        ? ledgerBridge.getActiveLedgerBipPath()
-        : "44'/148'/0'";
+    const { getActiveLedgerAddress, getActiveLedgerBipPath } = await import("./ledgerSigningPrompt");
+    const { loadPersistedWalletSession } = await import("../features/auth/web3/sessionPersistence");
+    const persisted = loadPersistedWalletSession();
+    const persistedLedger = persisted?.connectorType === "ledger" ? persisted : null;
+    const bipPath = persistedLedger?.ledgerBipPath || getActiveLedgerBipPath();
+    const expectedSignerPublicKey =
+      persistedLedger?.userAddress || (getActiveLedgerAddress() ?? undefined);
     const signedXdr = await ledgerBridge.signLedgerTransaction(
       preparedXdr,
       bipPath,
       STELLAR_CONFIG.networkPassphrase,
+      60000,
+      expectedSignerPublicKey ? { expectedSignerPublicKey } : undefined,
     );
     if (typeof ledgerBridge.verifySignedLedgerEnvelope === "function") {
       const verification = ledgerBridge.verifySignedLedgerEnvelope(
         signedXdr,
         STELLAR_CONFIG.networkPassphrase,
+        expectedSignerPublicKey,
       );
       if (!verification.valid) {
         throw new Error(
@@ -1523,13 +1529,7 @@ export function normalizeSaleContractData(
     "approved",
     "is_approved",
   ]);
-  const claimedValue = campaignField(raw, [
-    "claimed",
-    "is_claimed",
-    "isClaimed",
-    "paid",
-    "is_paid",
-  ]);
+  const claimedValue = campaignField(raw, ["claimed", "is_claimed", "isClaimed", "paid", "is_paid"]);
   const rawCampaignId = campaignIntegerToNumber(campaignField(raw, ["campaign_id", "campaignId"]));
 
   return {
@@ -1876,19 +1876,14 @@ export async function executeSplitContractCall(
     const recipients = campaignIdOrRecipients;
     const bpsShares = amountOrBpsShares as number[];
     const totalAmountXlm = walletTypeOrTotalAmount as number;
-    const walletType = (
-      typeof decimalsOrWalletType === "string" ? decimalsOrWalletType : "passkey"
-    ) as WalletType;
+    const walletType = (typeof decimalsOrWalletType === "string"
+      ? decimalsOrWalletType
+      : "passkey") as WalletType;
     // Validation first: invalid configs reject before any signing/sandbox.
     validateSplitConfig(recipients, bpsShares);
-    if (
-      walletType === "demo" ||
-      walletType === "mock" ||
-      callerAddress.startsWith("GASTORMSALE7")
-    ) {
+    if (walletType === "demo" || walletType === "mock" || callerAddress.startsWith("GASTORMSALE7")) {
       const mockHash =
-        "0x" +
-        Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+        "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
       return { success: true, txHash: mockHash };
     }
     return executeBatchSplitContractCall(

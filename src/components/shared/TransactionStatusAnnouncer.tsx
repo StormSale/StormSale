@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, ExternalLink, Loader2, X, XCircle, History, Usb } from "lucide-react";
-import { subscribeLedgerSigningPrompt, type LedgerSigningPrompt } from "../../lib/ledgerBridge";
+import {
+  clearLedgerSigningPrompt,
+  subscribeLedgerSigningPrompt,
+  type LedgerSigningPrompt,
+} from "../../lib/ledgerSigningPrompt";
 
 export type TransactionAnnouncementStatus =
   "idle" | "submitting" | "queued" | "confirmed" | "failed" | "critical";
@@ -284,6 +288,14 @@ export const TransactionStatusDrawer: React.FC<TransactionStatusDrawerProps> = (
   const activeStepIndex =
     stage && stage !== "failed" ? LIFECYCLE_STEPS.findIndex((s) => s.key === stage) : -1;
 
+  const handleDismiss = () => {
+    clearLedgerSigningPrompt();
+    setLedgerPrompt(null);
+    onDismiss?.();
+  };
+
+  const canDismiss = Boolean(onDismiss) || ledgerPrompt?.step === "failed";
+
   return (
     <aside
       aria-label="Live transaction status tracker"
@@ -312,10 +324,10 @@ export const TransactionStatusDrawer: React.FC<TransactionStatusDrawerProps> = (
                 )}
               </div>
             </div>
-            {onDismiss && (
+            {canDismiss && (
               <button
                 type="button"
-                onClick={onDismiss}
+                onClick={handleDismiss}
                 aria-label="Dismiss transaction status"
                 className="p-1 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-zinc-800"
               >
