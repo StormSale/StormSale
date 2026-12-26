@@ -113,7 +113,6 @@ export default defineConfig({
   },
   build: {
     rollupOptions: {
-      external: ["@ledgerhq/hw-transport-webhid", "@ledgerhq/hw-app-str"],
       output: {
         manualChunks: resolveManualChunk,
       },

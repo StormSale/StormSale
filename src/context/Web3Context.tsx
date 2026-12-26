@@ -120,7 +120,9 @@ export function Web3Provider({
     void refreshContractPaused();
   }, [refreshContractPaused]);
 
-  const [ledgerBipPath, setLedgerBipPath] = useState<string>("44'/148'/0'");
+  const [ledgerBipPath, setLedgerBipPath] = useState<string>(
+    initialPersisted?.ledgerBipPath ?? "44'/148'/0'",
+  );
   const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("unconfigured");
 
@@ -434,6 +436,7 @@ export function Web3Provider({
   ) => {
     try {
       let address = "";
+      let resolvedLedgerBipPath: string | undefined;
       if (type === "freighter" || type === "albedo" || type === "xbull") {
         // Legacy extension/web-wallet connectors are no longer exported by
         // lib/stellar in the passkey/passphrase build; use them only if a
@@ -474,9 +477,9 @@ export function Web3Provider({
         const { connectLedgerDevice, DEFAULT_STELLAR_BIP_PATH } =
           await import("../lib/ledgerBridge");
         const path = customAddressOrPassphrase || ledgerBipPath || DEFAULT_STELLAR_BIP_PATH;
-        setLedgerBipPath(path);
         const info = await connectLedgerDevice(path);
         address = info.address;
+        resolvedLedgerBipPath = info.bipPath || path;
         setNetwork(STELLAR_CONFIG.network);
       } else if (type === "passkey") {
         const {
@@ -559,7 +562,21 @@ export function Web3Provider({
         );
       }
 
-      await assertNotSanctioned(address, `wallet-connect:${type}`);
+      try {
+        await assertNotSanctioned(address, `wallet-connect:${type}`);
+      } catch (sanctionsError) {
+        if (type === "ledger") {
+          const { setActiveLedgerSession } = await import("../lib/ledgerSigningPrompt");
+          setActiveLedgerSession(userAddress, ledgerBipPath);
+        }
+        throw sanctionsError;
+      }
+
+      if (type === "ledger" && resolvedLedgerBipPath) {
+        setLedgerBipPath(resolvedLedgerBipPath);
+        const { setActiveLedgerSession } = await import("../lib/ledgerSigningPrompt");
+        setActiveLedgerSession(address, resolvedLedgerBipPath);
+      }
 
       setUserAddress(address);
       setIsConnected(true);
@@ -572,6 +589,9 @@ export function Web3Provider({
         userAddress: address,
         network: type === "demo" || type === "mock" ? "TESTNET" : STELLAR_CONFIG.network,
         userRole,
+        ...(type === "ledger" && resolvedLedgerBipPath
+          ? { ledgerBipPath: resolvedLedgerBipPath }
+          : {}),
         persistedAt: Date.now(),
       });
 
@@ -617,6 +637,7 @@ export function Web3Provider({
     clearSep10Session();
     clearPersistedWalletSession();
     void import("../lib/passphraseVault").then((m) => m.clearActivePassphraseSession());
+    void import("../lib/ledgerSigningPrompt").then((m) => m.setActiveLedgerSession(null));
     void purgeOnLogout();
   };
 
@@ -638,6 +659,7 @@ export function Web3Provider({
         userAddress,
         network,
         userRole: resolvedRole,
+        ...(connectorType === "ledger" ? { ledgerBipPath } : {}),
         persistedAt: Date.now(),
       });
     }
