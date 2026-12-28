@@ -363,6 +363,7 @@ export function calculateSpendableBalance(
 interface HorizonAccountBalance {
   asset_type?: string;
   asset_code?: string;
+  asset_issuer?: string;
   balance?: string;
   selling_liabilities?: string;
 }
@@ -924,6 +925,29 @@ export async function invokeSorobanMethod(
   throw new Error(
     `Transaction confirmation timed out after ${maxAttempts} attempts. Check transaction ${txHash} status or resume tracking this hash before considering resubmission.`,
   );
+}
+
+/**
+ * Resolves a creation transaction on the configured deployment and returns
+ * the campaign id it confirmed, or null when the tx is not a successful
+ * create (unknown/failed/unreadable return value). Manual tier recovery
+ * uses this so a schedule is only attached to the campaign the recorded
+ * creation tx actually created — never to an id entered on trust.
+ */
+export async function verifyCampaignCreationTx(
+  txHash: string,
+): Promise<{ campaignId: number } | null> {
+  if (!/^[0-9a-f]{64}$/i.test(txHash.trim())) return null;
+  try {
+    const statusResponse = await rpcFallbackManager.executeWithFallback(async (activeServer) => {
+      return await activeServer.getTransaction(txHash.trim());
+    });
+    if (statusResponse.status !== "SUCCESS" || !statusResponse.returnValue) return null;
+    const campaignId = parseCampaignId(scValToNative(statusResponse.returnValue));
+    return campaignId === null ? null : { campaignId };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1928,7 +1952,7 @@ export async function auditSaleContractCall(
 
   // Issue #722 live signature: (auditorAddress, campaignId, affiliateAddress, walletType)
   const affiliateAddress = affiliateOrSaleId;
-  const walletType: WalletType = approvedOrWalletType ?? "freighter";
+  const walletType: WalletType = approvedOrWalletType ?? "passkey";
 
   if (walletType === "mock") {
     const mockHash =
@@ -2378,7 +2402,8 @@ export interface SplitRecipientInput {
 
 export interface ExecuteSplitResult {
   success: boolean;
-  splitId: number;
+  /** Null when the contract result could not be read; never invented. */
+  splitId: number | null;
   txHash: string;
   totalAmount: number;
   asset: SupportedEscrowAssetCode;
@@ -2416,7 +2441,7 @@ async function executeAssetSplitContractCall(
   assetCode: SupportedEscrowAssetCode,
   totalAmount: number,
   recipients: SplitRecipientInput[],
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
 ): Promise<ExecuteSplitResult> {
   const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
   const totalStroops = parseUnitsToBigInt(totalAmount, assetConfig.decimals);
@@ -2429,7 +2454,7 @@ async function executeAssetSplitContractCall(
   ];
 
   const result = await invokeSorobanMethod(payerAddress, "execute_split", args, walletType);
-  const splitId = typeof result.resultValue === "number" ? result.resultValue : 1;
+  const splitId = parseCampaignId(result.resultValue);
 
   return {
     success: true,
@@ -2483,13 +2508,36 @@ async function fetchAssetBalanceForAccount(
   try {
     const res = await fetch(`${STELLAR_CONFIG.horizonUrl}/accounts/${address}`);
     if (!res.ok) return { balance: 0, hasTrustline: false };
-    const data = (await res.json()) as { balances?: HorizonAccountBalance[] };
+    const data = (await res.json()) as {
+      balances?: HorizonAccountBalance[];
+      subentry_count?: number;
+      num_sponsoring?: number;
+      num_sponsored?: number;
+    };
     const balances = data.balances ?? [];
     if (assetCode === "XLM") {
       const native = balances.find((b) => b.asset_type === "native");
-      return { balance: native?.balance ? parseFloat(native.balance) : 0, hasTrustline: true };
+      const balanceXlm = native?.balance ? parseFloat(native.balance) : 0;
+      // Spendable, not gross: the minimum reserve (2 + subentries, adjusted
+      // for sponsorship) and selling liabilities cannot fund the split.
+      const reserveXlm = calculateAccountReserve(Number(data.subentry_count) || 0, {
+        numSponsoring: Number(data.num_sponsoring) || 0,
+        numSponsored: Number(data.num_sponsored) || 0,
+      });
+      const sellingLiabilities = native?.selling_liabilities
+        ? parseFloat(native.selling_liabilities) || 0
+        : 0;
+      return {
+        balance: Math.max(0, balanceXlm - reserveXlm - sellingLiabilities),
+        hasTrustline: true,
+      };
     }
-    const match = balances.find((b) => b.asset_code === assetCode);
+    // Match issuer as well as code: a same-code asset from another issuer
+    // is not the configured settlement token or its trustline.
+    const issuer = SUPPORTED_ESCROW_ASSETS[assetCode]?.issuer;
+    const match = balances.find(
+      (b) => b.asset_code === assetCode && (issuer === undefined || b.asset_issuer === issuer),
+    );
     return {
       balance: match?.balance ? parseFloat(match.balance) : 0,
       hasTrustline: Boolean(match),

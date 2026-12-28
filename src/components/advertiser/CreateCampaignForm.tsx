@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { InputField } from "../../components/ui/input-group";
@@ -25,6 +25,7 @@ import {
   decodeSorobanContractError,
   formatStellarAddress,
   parseUnitsToBigInt,
+  verifyCampaignCreationTx,
   type AudienceType,
 } from "../../lib/stellar";
 import { postCampaignMetadata } from "../../lib/api";
@@ -208,19 +209,31 @@ export const CreateCampaignForm = () => {
   // attempt id. In-memory records for this advertiser + deployment are
   // never dropped by a reload: if storage cannot be read, recovery must
   // stay visible instead of disappearing.
+  // Current advertiser/scope for async merges: a submit that began under a
+  // previous wallet must not resurrect its records into the new wallet's
+  // recovery state, so merges check refs, not captured render values.
+  const currentAdvertiserRef = useRef(userAddress);
+  currentAdvertiserRef.current = userAddress;
+  const currentTierScopeKeyRef = useRef(tierScopeKey);
+  currentTierScopeKeyRef.current = tierScopeKey;
   const mergePendingTiers = (incoming: PendingCommissionTiers[]) => {
+    const advertiser = currentAdvertiserRef.current;
+    const scopeKey = currentTierScopeKeyRef.current;
+    const matchesCurrent = (record: PendingCommissionTiers) => {
+      const recordScopeKey =
+        record.scope.kind === "mock"
+          ? "mock"
+          : `live:${record.scope.network}:${record.scope.contractId}`;
+      return record.advertiser === advertiser && recordScopeKey === scopeKey;
+    };
     setPendingTiers((previous) => {
       const byAttempt = new Map<string, PendingCommissionTiers>();
       for (const record of previous) {
-        const recordScopeKey =
-          record.scope.kind === "mock"
-            ? "mock"
-            : `live:${record.scope.network}:${record.scope.contractId}`;
-        if (record.advertiser === userAddress && recordScopeKey === tierScopeKey) {
-          byAttempt.set(record.attemptId, record);
-        }
+        if (matchesCurrent(record)) byAttempt.set(record.attemptId, record);
       }
-      for (const record of incoming) byAttempt.set(record.attemptId, record);
+      for (const record of incoming) {
+        if (matchesCurrent(record)) byAttempt.set(record.attemptId, record);
+      }
       return [...byAttempt.values()].sort((a, b) => a.createdAt - b.createdAt);
     });
   };
@@ -584,6 +597,7 @@ export const CreateCampaignForm = () => {
       try {
         pendingTierRecord = savePendingCommissionTiers({
           campaignId: null,
+          campaignName: result.data.campaignName,
           advertiser: userAddress,
           baseRatePercent: Number(result.data.commissionRate),
           tiers: parsedTiers,
@@ -629,11 +643,16 @@ export const CreateCampaignForm = () => {
         // outcomes keep the record — the approval may have landed.
         if (pendingTierRecord && isDefinitiveWalletRejection(error)) {
           const rejectedAttemptId = pendingTierRecord.attemptId;
-          clearPendingCommissionTiers(
-            pendingTierRecord.advertiser,
-            pendingTierRecord.scope,
-            rejectedAttemptId,
-          );
+          try {
+            clearPendingCommissionTiers(
+              pendingTierRecord.advertiser,
+              pendingTierRecord.scope,
+              rejectedAttemptId,
+            );
+          } catch {
+            // Cleanup failure must not leave approval stuck in "approving";
+            // the banner state below still drops the attempt.
+          }
           setPendingTiers((previous) =>
             previous.filter((record) => record.attemptId !== rejectedAttemptId),
           );
@@ -756,6 +775,9 @@ export const CreateCampaignForm = () => {
       // Persist display metadata to the live backend keyed by
       // (campaignId, txHash) so title/description survive across
       // browsers/devices (#702). Non-fatal: the campaign is already live.
+      // For tiered campaigns this post is also the backend tier save, so
+      // the pending record below is only cleared once it has succeeded.
+      let tierMetadataSaved = !(tiersEnabled && parsedTiers.length > 0);
       try {
         if (
           campaignResult.campaignId === null ||
@@ -783,6 +805,7 @@ export const CreateCampaignForm = () => {
               ? buildCommissionTierMetadata(Number(result.data.commissionRate), parsedTiers)
               : undefined,
         });
+        tierMetadataSaved = true;
       } catch (metadataError) {
         console.error("Campaign created, but metadata was not saved:", metadataError);
         showNotification({
@@ -817,6 +840,14 @@ export const CreateCampaignForm = () => {
         };
         try {
           const bound = savePendingCommissionTiers(boundRecord);
+          if (!tierMetadataSaved) {
+            // Backend tier persistence failed above: keep the pending
+            // record for the save-only retry instead of clearing it on
+            // the local save alone.
+            throw new Error(
+              "the tier schedule was not saved to the backend yet; use the recovery banner to retry the save",
+            );
+          }
           if (campaignResult.campaignId === null) {
             throw new Error("the contract did not report the new campaign id");
           }
@@ -879,6 +910,31 @@ export const CreateCampaignForm = () => {
       setTiersEnabled(false);
       setTierRows([{ minSales: "100", ratePercent: "" }]);
     } catch (error: any) {
+      // Definitive signing rejection (including when allowance was already
+      // sufficient and approval was skipped): no campaign was created for
+      // this attempt, so clear its pending record. If a creation hash was
+      // already recorded, submission was accepted — keep the record, as
+      // with any unknown outcome.
+      if (
+        pendingTierRecord &&
+        !pendingTierRecord.creationTxHash &&
+        isDefinitiveWalletRejection(error)
+      ) {
+        const rejectedAttemptId = pendingTierRecord.attemptId;
+        try {
+          clearPendingCommissionTiers(
+            pendingTierRecord.advertiser,
+            pendingTierRecord.scope,
+            rejectedAttemptId,
+          );
+        } catch {
+          // Banner state still drops the attempt below.
+        }
+        setPendingTiers((previous) =>
+          previous.filter((record) => record.attemptId !== rejectedAttemptId),
+        );
+        pendingTierRecord = null;
+      }
       console.error("Error creating campaign:", error);
       showNotification({
         type: "error",
@@ -896,10 +952,49 @@ export const CreateCampaignForm = () => {
   // An unbound record must present the creation tx hash recorded for its
   // attempt, so the schedule cannot be attached to the wrong campaign;
   // only that attempt's record is cleared on success or discard.
-  const handleRestorePendingTiers = (pending: PendingCommissionTiers) => {
+  const handleRestorePendingTiers = async (pending: PendingCommissionTiers) => {
     const inputs = recoveryInputs[pending.attemptId] ?? { campaignId: "", txHash: "" };
     const campaignId = pending.campaignId ?? inputs.campaignId.trim();
+    const evidenceTxHash = inputs.txHash.trim() || pending.creationTxHash;
     try {
+      // A manually entered id must be the campaign the recorded creation
+      // tx actually created, verified on the deployment — matching the
+      // hash string alone does not prove the id belongs to this attempt.
+      if (
+        pending.scope.kind === "live" &&
+        (pending.campaignId === null || pending.creationTxHash === null)
+      ) {
+        if (
+          !evidenceTxHash ||
+          (pending.creationTxHash !== null && evidenceTxHash !== pending.creationTxHash)
+        ) {
+          throw new Error(
+            "Enter the creation transaction hash recorded for this attempt so the campaign can be verified before saving. The pending record was kept.",
+          );
+        }
+        const verified = await verifyCampaignCreationTx(evidenceTxHash);
+        if (!verified || String(verified.campaignId) !== String(Number(campaignId))) {
+          throw new Error(
+            `The creation transaction did not create campaign #${campaignId} on this deployment; refusing to attach the tiers to it. The pending record was kept.`,
+          );
+        }
+      }
+      // Backend tier save first (save-only retry): the pending record is
+      // cleared by the local restore below only after this succeeds.
+      if (pending.scope.kind === "live") {
+        if (!evidenceTxHash || !/^[0-9a-f]{64}$/i.test(evidenceTxHash)) {
+          throw new Error(
+            "A confirmed creation transaction hash is required to save the tiers to the backend. The pending record was kept.",
+          );
+        }
+        await postCampaignMetadata({
+          campaignId: Number(campaignId),
+          txHash: evidenceTxHash,
+          name: pending.campaignName ?? undefined,
+          advertiserAddress: pending.advertiser,
+          commissionTiers: buildCommissionTierMetadata(pending.baseRatePercent, pending.tiers),
+        });
+      }
       const record = restorePendingCommissionTiers(
         pending,
         campaignId,
@@ -931,7 +1026,11 @@ export const CreateCampaignForm = () => {
   };
 
   const handleDiscardPendingTiers = (pending: PendingCommissionTiers) => {
-    clearPendingCommissionTiers(pending.advertiser, pending.scope, pending.attemptId);
+    try {
+      clearPendingCommissionTiers(pending.advertiser, pending.scope, pending.attemptId);
+    } catch {
+      // Storage cleanup failed; still drop the banner for this attempt.
+    }
     setPendingTiers((previous) =>
       previous.filter((entry) => entry.attemptId !== pending.attemptId),
     );
@@ -996,7 +1095,7 @@ export const CreateCampaignForm = () => {
               </div>
             </div>
             <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
-              {!pending.campaignId && canVerify && (
+              {(!pending.campaignId || !pending.creationTxHash) && canVerify && (
                 <>
                   <Input
                     type="number"

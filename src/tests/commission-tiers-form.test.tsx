@@ -54,9 +54,15 @@ vi.mock("../hooks/useAccountReserve", () => ({
 vi.mock("../lib/applicationsApi", () => ({
   publishCampaignPolicy: vi.fn(async () => undefined),
 }));
-vi.mock("../lib/api", () => ({
-  postCampaignMetadata: vi.fn(async () => undefined),
+const apiMock = vi.hoisted(() => ({ postCampaignMetadata: vi.fn(async () => undefined) }));
+vi.mock("../lib/api", () => apiMock);
+const stellarMock = vi.hoisted(() => ({
+  verifyCampaignCreationTx: vi.fn(async () => ({ campaignId: 7 })),
 }));
+vi.mock("../lib/stellar", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../lib/stellar")>();
+  return { ...original, verifyCampaignCreationTx: stellarMock.verifyCampaignCreationTx };
+});
 
 import { CreateCampaignForm } from "../components/advertiser/CreateCampaignForm";
 import {
@@ -134,9 +140,11 @@ function fillValidForm() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  apiMock.postCampaignMetadata.mockResolvedValue(undefined);
+  stellarMock.verifyCampaignCreationTx.mockResolvedValue({ campaignId: 7 });
   localStorage.clear();
   web3.current = {
-    createCampaignOnChain: vi.fn().mockResolvedValue({ campaignId: 7, txHash: "0xabc" }),
+    createCampaignOnChain: vi.fn().mockResolvedValue({ campaignId: 7, txHash: "a".repeat(64) }),
     isConnected: true,
     userAddress: ADDRESS,
     connectorType: "freighter",
@@ -191,6 +199,22 @@ describe("CreateCampaignForm tiered commissions (#102)", () => {
       baseRatePercent: 10,
       tiers: [{ minSales: 100, ratePercent: 15 }],
     });
+    // The valid receipt hash lets metadata publishing run, carrying the
+    // tier mapping to the backend.
+    expect(apiMock.postCampaignMetadata).toHaveBeenCalledWith(
+      expect.objectContaining({
+        campaignId: 7,
+        txHash: "a".repeat(64),
+        commissionTiers: expect.objectContaining({
+          baseRatePercent: 10,
+          tiers: [{ minSales: 100, ratePercent: 15 }],
+          onChainMapping: [
+            { minSales: 0, rateBasisPoints: 1000 },
+            { minSales: 100, rateBasisPoints: 1500 },
+          ],
+        }),
+      }),
+    );
   });
 
   it("blocks submission when a tier pays below the base rate", async () => {
@@ -228,7 +252,7 @@ describe("CreateCampaignForm tiered commissions (#102)", () => {
   it("discloses tiers are configuration-only and recovers them save-only", async () => {
     // Live receipt could not confirm the campaign id: tiers must be retained
     // for recovery, never saved against a guessed id.
-    web3.current.createCampaignOnChain.mockResolvedValue({ campaignId: null, txHash: "0xdef" });
+    web3.current.createCampaignOnChain.mockResolvedValue({ campaignId: null, txHash: "b".repeat(64) });
     await renderForm();
     fillValidForm();
     await click(container.querySelector('[data-testid="toggle-commission-tiers"]')!);
@@ -253,7 +277,7 @@ describe("CreateCampaignForm tiered commissions (#102)", () => {
     expect(getAllPendingCommissionTiers(ADDRESS, LIVE_SCOPE)).toHaveLength(1);
 
     // The hash recorded for this attempt verifies the recovery.
-    setInput(inputByLabel("Creation transaction hash for tier recovery"), "0xdef");
+    setInput(inputByLabel("Creation transaction hash for tier recovery"), "b".repeat(64));
     await click(saveButton);
 
     expect(getCampaignCommissionTiers(7, LIVE_SCOPE)).toMatchObject({
@@ -388,5 +412,56 @@ describe("CreateCampaignForm tiered commissions (#102)", () => {
     web3.current = { ...web3.current, userAddress: "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB" };
     await act(async () => { root.render(<CreateCampaignForm />); });
     expect(container.querySelectorAll('[data-testid="pending-commission-tiers"]')).toHaveLength(0);
+  });
+
+  it("keeps tiers pending when backend metadata save fails, retries save-only", async () => {
+    apiMock.postCampaignMetadata.mockRejectedValueOnce(new Error("backend down"));
+    await renderForm();
+    fillValidForm();
+    await click(container.querySelector('[data-testid="toggle-commission-tiers"]')!);
+    setInput(inputByLabel("Tier 1 commission rate percent"), "15");
+    await submitForm();
+    // Local save alone must not clear recovery while backend save failed.
+    expect(container.querySelector('[data-testid="pending-commission-tiers"]')).not.toBeNull();
+    expect(getCampaignCommissionTiers(7, LIVE_SCOPE)).toBeNull();
+    const saveButton = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Save tiers to existing campaign"),
+    )!;
+    await click(saveButton);
+    expect(container.querySelector('[data-testid="pending-commission-tiers"]')).toBeNull();
+    expect(getCampaignCommissionTiers(7, LIVE_SCOPE)).toMatchObject({ advertiser: ADDRESS });
+    expect(web3.current.createCampaignOnChain).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears pending attempt on definitive campaign-signing rejection", async () => {
+    // Allowance already sufficient: approval step is skipped entirely.
+    web3.current.createCampaignOnChain.mockRejectedValue(
+      Object.assign(new Error("User rejected the request"), { code: 4001 }),
+    );
+    await renderForm();
+    fillValidForm();
+    await click(container.querySelector('[data-testid="toggle-commission-tiers"]')!);
+    setInput(inputByLabel("Tier 1 commission rate percent"), "15");
+    await submitForm();
+    expect(getAllPendingCommissionTiers(ADDRESS, LIVE_SCOPE)).toEqual([]);
+    expect(container.querySelector('[data-testid="pending-commission-tiers"]')).toBeNull();
+  });
+
+  it("refuses manual recovery when creation tx created a different campaign", async () => {
+    stellarMock.verifyCampaignCreationTx.mockResolvedValue({ campaignId: 9 });
+    web3.current.createCampaignOnChain.mockResolvedValue({ campaignId: null, txHash: "c".repeat(64) });
+    await renderForm();
+    fillValidForm();
+    await click(container.querySelector('[data-testid="toggle-commission-tiers"]')!);
+    setInput(inputByLabel("Tier 1 commission rate percent"), "15");
+    await submitForm();
+    setInput(inputByLabel("Confirmed campaign id for tier recovery"), "7");
+    setInput(inputByLabel("Creation transaction hash for tier recovery"), "c".repeat(64));
+    const saveButton = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Save tiers to existing campaign"),
+    )!;
+    await click(saveButton);
+    expect(getCampaignCommissionTiers(7, LIVE_SCOPE)).toBeNull();
+    expect(container.querySelector('[data-testid="pending-commission-tiers"]')).not.toBeNull();
   });
 });

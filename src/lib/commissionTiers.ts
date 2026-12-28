@@ -103,6 +103,8 @@ export interface PendingCommissionTiers {
    * attempt. Null until creation reports a hash.
    */
   creationTxHash: string | null;
+  /** Campaign name for backend metadata retries; null for legacy records. */
+  campaignName?: string | null;
   advertiser: string;
   baseRatePercent: number;
   tiers: CommissionTier[];
@@ -268,15 +270,26 @@ export function resolveCommissionRatePercent(
 export function percentToBasisPoints(ratePercent: number): number {
   if (!Number.isFinite(ratePercent)) return 0;
   const sign = ratePercent < 0 ? -1 : 1;
-  // Render with enough digits to recover the decimal the user typed, then do
-  // the scaling in integer (BigInt) arithmetic.
-  const rendered = Math.abs(ratePercent).toFixed(10);
-  const [whole, frac = ""] = rendered.split(".");
-  const scaled = BigInt(whole) * 100n + BigInt((frac + "00").slice(0, 2));
-  // Round half-up on the digits beyond basis-point precision.
-  const remainder = frac.slice(2);
-  const rounded = remainder !== "" && remainder[0] >= "5" ? scaled + 1n : scaled;
-  return sign * Number(rounded);
+  // Use the shortest round-trip decimal (String), never a fixed-precision
+  // render: toFixed(10) would round 12.34499999999 up to 12.3450000000 and
+  // convert to 1235 bps instead of 1234. Scale in BigInt arithmetic,
+  // rounding half-up only at basis-point precision.
+  const rendered = String(Math.abs(ratePercent));
+  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(rendered);
+  if (!match) return 0;
+  const digits = BigInt(match[1] + (match[2] ?? ""));
+  // bps = rate * 100; exponent shifts the decimal point accordingly.
+  const shift = Number(match[3] ?? 0) - (match[2]?.length ?? 0) + 2;
+  let scaled: bigint;
+  if (shift >= 0) {
+    scaled = digits * 10n ** BigInt(shift);
+  } else {
+    const divisor = 10n ** BigInt(-shift);
+    const quotient = digits / divisor;
+    const remainder = digits % divisor;
+    scaled = remainder * 2n >= divisor ? quotient + 1n : quotient;
+  }
+  return sign * Number(scaled);
 }
 
 /**
@@ -500,6 +513,7 @@ function parsePendingRecord(
     creationTxHash: normalizeTxHash(
       typeof record.creationTxHash === "string" ? record.creationTxHash : null,
     ),
+    campaignName: typeof record.campaignName === "string" ? record.campaignName : null,
     advertiser,
     baseRatePercent: record.baseRatePercent,
     tiers,
@@ -671,7 +685,26 @@ export function clearPendingCommissionTiers(
   if (attemptId !== undefined) {
     storage.removeItem(pendingAttemptKey(scope, advertiser, attemptId));
     if (attemptId.startsWith("legacy-")) {
-      storage.removeItem(legacyPendingKey(scope, advertiser));
+      // Delete the legacy slot only if it still holds the cleared attempt:
+      // another tab may have written a newer record there since our read.
+      const raw = storage.getItem(legacyPendingKey(scope, advertiser));
+      if (raw !== null) {
+        let holdsClearedAttempt = false;
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const record = parsed as Record<string, unknown>;
+            const slotAttemptId =
+              typeof record.attemptId === "string" && record.attemptId !== ""
+                ? record.attemptId
+                : `legacy-${typeof record.createdAt === "number" ? record.createdAt : 0}`;
+            holdsClearedAttempt = slotAttemptId === attemptId;
+          }
+        } catch {
+          holdsClearedAttempt = false;
+        }
+        if (holdsClearedAttempt) storage.removeItem(legacyPendingKey(scope, advertiser));
+      }
     }
     return;
   }

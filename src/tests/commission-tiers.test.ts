@@ -116,6 +116,9 @@ describe("toOnChainTierMapping", () => {
     expect(percentToBasisPoints(12.34)).toBe(1234);
     expect(percentToBasisPoints(10.1)).toBe(1010);
     expect(percentToBasisPoints(12.345)).toBe(1235); // round half-up policy
+    // No fixed-precision pre-rounding: just below the half-bp boundary
+    // stays below it (toFixed(10) used to round this up to 1235).
+    expect(percentToBasisPoints(12.34499999999)).toBe(1234);
     expect(toOnChainTierMapping(12.34, [{ minSales: 100, ratePercent: 15.67 }])).toEqual([
       { minSales: 0, rateBasisPoints: 1234 },
       { minSales: 100, rateBasisPoints: 1567 },
@@ -446,5 +449,22 @@ describe("legacy pending migration race", () => {
     }
     // The newer record was migrated, not clobbered by the stale snapshot.
     expect(getAllPendingCommissionTiers("GADVERTISER")[0]).toMatchObject({ campaignId: "9" });
+  });
+});
+
+describe("legacy pending clear guard", () => {
+  it("deletes the legacy slot only when it still holds the cleared attempt", () => {
+    localStorage.clear();
+    const key = `${PENDING_COMMISSION_TIERS_KEY_PREFIX}:mock:GADVERTISER`;
+    const newer = JSON.stringify({
+      campaignId: "9", advertiser: "GADVERTISER", baseRatePercent: 12,
+      tiers: TIERS, scope: { kind: "mock" }, createdAt: 6,
+    });
+    localStorage.setItem(key, newer);
+    // Clearing the older attempt must not delete the newer record.
+    clearPendingCommissionTiers("GADVERTISER", { kind: "mock" }, "legacy-5");
+    expect(localStorage.getItem(key)).toBe(newer);
+    clearPendingCommissionTiers("GADVERTISER", { kind: "mock" }, "legacy-6");
+    expect(localStorage.getItem(key)).toBeNull();
   });
 });

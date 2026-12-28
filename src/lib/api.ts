@@ -23,8 +23,11 @@ export function normalizeApiBase(raw: string | undefined | null): string {
 const STORAGE_KEY_SEP10_SESSION = "stormsale_enc_sep10_session";
 
 function getBearerAuthHeader(): Record<string, string> {
-  if (typeof window === "undefined" || !window.localStorage) return {};
+  if (typeof window === "undefined") return {};
   try {
+    // Inside the try: a throwing localStorage getter (blocked cookies /
+    // privacy mode) must fall back to no-authorization, not break writes.
+    if (!window.localStorage) return {};
     const raw = window.localStorage.getItem(STORAGE_KEY_SEP10_SESSION);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as { token?: string; expiresAt?: number };
@@ -121,7 +124,8 @@ export interface CampaignMetadata {
 export interface CampaignMetadataInput {
   campaignId: number;
   txHash: string;
-  name: string;
+  /** Optional for save-only retries that only republish tier metadata. */
+  name?: string;
   description?: string;
   productUrl?: string;
   brand?: string;
