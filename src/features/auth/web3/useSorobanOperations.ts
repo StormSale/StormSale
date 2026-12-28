@@ -96,6 +96,7 @@ export function useSorobanOperations({
     commissionRatePercent: number,
     clearingPeriodSecs: number,
     assetCode: SupportedEscrowAssetCode = "XLM",
+    onSubmitted?: (txHash: string) => void,
   ) => {
     if (!userAddress) throw new Error("Wallet not connected");
 
@@ -152,6 +153,7 @@ export function useSorobanOperations({
             budgetAmount,
             connectorType,
             assetCode,
+            onSubmitted,
           );
           if (res.success) {
             void dispatchWebhookEvent("campaign.created", {

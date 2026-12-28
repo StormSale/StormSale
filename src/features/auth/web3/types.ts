@@ -75,6 +75,7 @@ export interface Web3ContextType {
     commissionRatePercent: number,
     clearingPeriodSecs: number,
     assetCode?: SupportedEscrowAssetCode,
+    onSubmitted?: (txHash: string) => void,
   ) => Promise<{
     success: boolean;
     /** Null when the contract result could not be read (see createCampaignContractCall). */
