@@ -10,6 +10,7 @@ import {
   StrKey,
   xdr,
 } from "@stellar/stellar-sdk";
+import { Buffer } from "buffer";
 import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
 import type { SupportedEscrowAssetCode } from "../config/stellar";
 import { CONTRACT_ADDRESSES } from "../config/contracts";
@@ -174,8 +175,16 @@ export const stellarOperations = {
     scValArgs: xdr.ScVal[],
     walletType: WalletType = "passkey",
     contractIdOverride?: string,
+    onSubmitted?: (txHash: string) => void,
   ): Promise<SorobanInvokeResult> =>
-    invokeSorobanMethod(callerAddress, methodName, scValArgs, walletType, contractIdOverride),
+    invokeSorobanMethod(
+      callerAddress,
+      methodName,
+      scValArgs,
+      walletType,
+      contractIdOverride,
+      onSubmitted,
+    ),
 };
 
 const ALLOWANCE_LEDGER_OFFSET = 100_000;
@@ -353,6 +362,7 @@ export function calculateSpendableBalance(
 /** Minimal shape of a Horizon account balance entry. */
 interface HorizonAccountBalance {
   asset_type?: string;
+  asset_code?: string;
   balance?: string;
   selling_liabilities?: string;
 }
@@ -701,13 +711,50 @@ export function getSorobanRpcServer(): rpc.Server {
 }
 
 /**
+ * Returns true if an error represents a user wallet signature rejection or
+ * an on-chain contract/host error that must fail fast without retrying.
+ */
+export function isNonRetryableSorobanError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  return /Error\(Contract,\s*#\d+\)|HostError|reverted on ledger|user\s*(rejected|declined|denied|cancel)|cancel(l)?ed|rejected|declined/i.test(
+    message,
+  );
+}
+
+/**
+ * Detects Stellar/Soroban `tx_bad_seq` (`txBadSeq`) errors from either
+ * `sendTransaction` `errorResult` XDR or thrown error messages.
+ */
+export function isTxBadSeqError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof err === "object" && err !== null) {
+    const maybeResult = err as { result?: () => { switch?: () => { name?: string } } };
+    try {
+      if (maybeResult.result?.()?.switch?.()?.name === "txBadSeq") {
+        return true;
+      }
+    } catch {
+      // Ignore malformed XDR shapes and fall back to string matching
+    }
+  }
+  const text =
+    err instanceof Error
+      ? err.message
+      : typeof err === "string"
+        ? err
+        : JSON.stringify(err);
+  return /tx_bad_seq|txBadSeq/i.test(text || "");
+}
+
+/**
  * Core Soroban Contract Invocation Engine:
  * 1. Fetches caller account sequence from Soroban RPC.
  * 2. Builds preliminary transaction with contract call.
  * 3. Simulates transaction to resolve footprint, resource fees, and auth.
  * 4. Assembles transaction with simulation response.
  * 5. Signs transaction via active Stellar wallet (Freighter / Albedo / xBull).
- * 6. Submits to Soroban RPC and polls ledger until confirmed.
+ * 6. Submits to Soroban RPC (retrying once with a fresh account sequence on `tx_bad_seq`)
+ *    and polls ledger until confirmed.
  */
 export async function invokeSorobanMethod(
   callerAddress: string,
@@ -715,6 +762,12 @@ export async function invokeSorobanMethod(
   scValArgs: xdr.ScVal[],
   walletType: WalletType = "passkey",
   contractIdOverride?: string,
+  /**
+   * Called with the tx hash as soon as submission is accepted, before
+   * confirmation polling — callers persisting recovery evidence must not
+   * wait for the receipt (the page may die while polling).
+   */
+  onSubmitted?: (txHash: string) => void,
 ): Promise<SorobanInvokeResult> {
   // If demo sandbox is active, return simulated success
   if (walletType === "demo") {
@@ -735,55 +788,104 @@ export async function invokeSorobanMethod(
     walletType,
   });
 
-  // 1-5. Fetch account, simulate and assemble transaction with silent RPC failover
-  let preparedTx: any;
-  try {
-    const { preliminaryTx, simResponse } = await rpcFallbackManager.executeWithFallback(
-      async (activeServer) => {
-        const account = await activeServer.getAccount(callerAddress);
-        const contract = new Contract(targetContractId);
-        const callOp = contract.call(methodName, ...scValArgs);
-        const preliminaryTx = new TransactionBuilder(account, {
-          fee: BASE_FEE,
-          networkPassphrase: STELLAR_CONFIG.networkPassphrase,
-        })
-          .addOperation(callOp)
-          .setTimeout(60)
-          .build();
+  let sendResponse: any;
+  const maxSubmissionAttempts = 2;
 
-        const simResponse = await activeServer.simulateTransaction(preliminaryTx);
-        return { preliminaryTx, simResponse };
-      },
-    );
+  for (let attempt = 0; attempt < maxSubmissionAttempts; attempt++) {
+    // 1-5. Fetch account, simulate and assemble transaction with silent RPC failover
+    let preparedTx: any;
+    try {
+      const { preliminaryTx, simResponse } = await rpcFallbackManager.executeWithFallback(
+        async (activeServer) => {
+          const account = await activeServer.getAccount(callerAddress);
+          const contract = new Contract(targetContractId);
+          const callOp = contract.call(methodName, ...scValArgs);
+          const preliminaryTx = new TransactionBuilder(account, {
+            fee: BASE_FEE,
+            networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+          })
+            .addOperation(callOp)
+            .setTimeout(60)
+            .build();
 
-    if (rpc.Api.isSimulationError(simResponse)) {
-      throw new Error(`Soroban simulation failed: ${simResponse.error}`);
+          const simResponse = await activeServer.simulateTransaction(preliminaryTx);
+          return { preliminaryTx, simResponse };
+        },
+      );
+
+      if (rpc.Api.isSimulationError(simResponse)) {
+        throw new Error(`Soroban simulation failed: ${simResponse.error}`);
+      }
+
+      preparedTx = rpc.assembleTransaction(preliminaryTx, simResponse).build();
+    } catch (err: any) {
+      throw new Error(
+        `Soroban invocation preparation failed for ${callerAddress}: ${err?.message || err}`,
+        { cause: err },
+      );
     }
 
-    preparedTx = rpc.assembleTransaction(preliminaryTx, simResponse).build();
-  } catch (err: any) {
-    throw new Error(
-      `Soroban invocation preparation failed for ${callerAddress}: ${err?.message || err}`,
-      { cause: err },
+    // 6. Sign transaction via the unified cryptographic signer (Passkey / Passphrase)
+    const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType);
+    const { verifyTransactionSignature } = await import("./passkeySigner");
+    const signedTx = verifyTransactionSignature(
+      signedXdr,
+      STELLAR_CONFIG.networkPassphrase,
+      callerAddress,
     );
-  }
+    if (Buffer.compare(Buffer.from(signedTx.hash()), Buffer.from(preparedTx.hash())) !== 0) {
+      throw new Error("Signed transaction hash mismatch; aborting submission.");
+    }
 
-  // 6. Sign transaction via the unified cryptographic signer (Passkey / Passphrase)
-  const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType);
-  const signedTx = TransactionBuilder.fromXDR(signedXdr, STELLAR_CONFIG.networkPassphrase);
+    // 7. Submit transaction to Soroban RPC with silent fallback
+    try {
+      sendResponse = await rpcFallbackManager.executeWithFallback(async (activeServer) => {
+        return await activeServer.sendTransaction(signedTx);
+      });
+    } catch (submitErr: any) {
+      if (
+        attempt === 0 &&
+        !isNonRetryableSorobanError(submitErr) &&
+        isTxBadSeqError(submitErr)
+      ) {
+        addErrorBreadcrumb("contract.retry", `Retrying ${methodName} after tx_bad_seq`, {
+          method: methodName,
+          attempt: attempt + 1,
+        });
+        continue;
+      }
+      throw submitErr;
+    }
 
-  // 7. Submit transaction to Soroban RPC with silent fallback
-  const sendResponse = await rpcFallbackManager.executeWithFallback(async (activeServer) => {
-    return await activeServer.sendTransaction(signedTx);
-  });
-  if (sendResponse.status === "ERROR") {
-    throw new Error(`Failed to submit transaction: ${JSON.stringify(sendResponse.errorResult)}`);
+    if (sendResponse.status === "ERROR") {
+      const errorDetail = sendResponse.errorResult;
+      if (
+        attempt === 0 &&
+        !isNonRetryableSorobanError(errorDetail) &&
+        isTxBadSeqError(errorDetail)
+      ) {
+        addErrorBreadcrumb("contract.retry", `Retrying ${methodName} after tx_bad_seq`, {
+          method: methodName,
+          attempt: attempt + 1,
+        });
+        continue;
+      }
+      throw new Error(`Failed to submit transaction: ${JSON.stringify(errorDetail)}`);
+    }
+
+    break;
   }
 
   // 8. Poll for ledger confirmation with silent fallback
   const txHash = sendResponse.hash;
   if (!txHash) {
     throw new Error("Soroban submission returned no transaction hash; not confirmed on-chain.");
+  }
+  // Persist recovery evidence before the confirmation-polling window.
+  try {
+    onSubmitted?.(txHash);
+  } catch {
+    // Evidence persistence is best-effort here; never fail a submitted tx.
   }
   let attempts = 0;
   const maxAttempts = 25;
@@ -834,6 +936,7 @@ export async function createCampaignContractCall(
   budgetAmount: number,
   walletType: WalletType = "passkey",
   assetCode: SupportedEscrowAssetCode = "XLM",
+  onSubmitted?: (txHash: string) => void,
 ): Promise<{
   success: boolean;
   campaignId: number | null;
@@ -871,6 +974,8 @@ export async function createCampaignContractCall(
     "create_campaign",
     args,
     walletType,
+    undefined,
+    onSubmitted,
   );
   // create_campaign returns the new id (u32). If it cannot be read, report
   // that instead of inventing one: the escrow is already locked, and a share
@@ -899,6 +1004,7 @@ export async function createTargetedCampaignContractCall(
   audience: AudienceType = "B2C",
   walletType: WalletType = "passkey",
   assetCode: SupportedEscrowAssetCode = "XLM",
+  onSubmitted?: (txHash: string) => void,
 ): Promise<{
   success: boolean;
   campaignId: number | null;
@@ -937,6 +1043,8 @@ export async function createTargetedCampaignContractCall(
     "create_targeted_campaign",
     args,
     walletType,
+    undefined,
+    onSubmitted,
   );
   // As with create_campaign: an unreadable id is reported, never invented.
   const campaignId = parseCampaignId(result.resultValue);
@@ -1772,31 +1880,91 @@ export async function refundCampaignEscrowContractCall(
 }
 
 /**
- * Mints an on-chain non-transferable soulbound achievement badge on Soroban / Stellar.
- * Badges cannot be transferred and cryptographically verify affiliate milestone sales volume.
+ * Approves an affiliate sale on-chain as an Auditor or Admin (`audit_sale`).
+ * Invokes `audit_sale(auditor, campaign_id, affiliate)` on the Soroban escrow contract
+ * so `sale.approved_by_auditor` becomes `true` and `claim_payout` can proceed.
  */
+export async function auditSaleContractCall(
+  auditorAddress: string,
+  campaignId: number,
+  affiliateAddress: string,
+  walletType?: WalletType,
+): Promise<{ success: boolean; txHash: string }>;
 export async function auditSaleContractCall(
   auditorAddress: string,
   campaignId: number,
   saleId: string,
   approved: boolean,
-  walletType: WalletType = "passkey",
+  walletType?: WalletType,
+): Promise<{ success: boolean; txHash: string }>;
+export async function auditSaleContractCall(
+  auditorAddress: string,
+  campaignId: number,
+  affiliateOrSaleId: string,
+  approvedOrWalletType?: boolean | WalletType,
+  legacyWalletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string }> {
-  if (walletType === "demo" || auditorAddress.startsWith("GASTORMSALE7")) {
+  // Legacy 5-arg signature used by useSorobanOperations
+  if (typeof approvedOrWalletType === "boolean") {
+    const saleId = affiliateOrSaleId;
+    const approved = approvedOrWalletType;
+    const walletType = legacyWalletType;
+    if (walletType === "demo" || auditorAddress.startsWith("GASTORMSALE7")) {
+      const mockHash =
+        "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+      return { success: true, txHash: mockHash };
+    }
+
+    const args: xdr.ScVal[] = [
+      new Address(auditorAddress).toScVal(),
+      nativeToScVal(campaignId, { type: "u32" }),
+      nativeToScVal(saleId, { type: "string" }),
+      nativeToScVal(approved, { type: "bool" }),
+    ];
+
+    const result = await invokeSorobanMethod(auditorAddress, "audit_sale", args, walletType);
+    return { success: true, txHash: result.txHash };
+  }
+
+  // Issue #722 live signature: (auditorAddress, campaignId, affiliateAddress, walletType)
+  const affiliateAddress = affiliateOrSaleId;
+  const walletType: WalletType = approvedOrWalletType ?? "freighter";
+
+  if (walletType === "mock") {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-    return { success: true, txHash: mockHash };
+    return {
+      success: true,
+      txHash: mockHash,
+    };
+  }
+
+  if (!isValidStellarAddress(auditorAddress)) {
+    throw new Error("Invalid auditor Stellar address.");
+  }
+  if (!isValidStellarAddress(affiliateAddress)) {
+    throw new Error("Invalid affiliate Stellar address.");
+  }
+  if (!Number.isInteger(campaignId) || campaignId <= 0) {
+    throw new Error("Campaign ID must be a positive integer.");
   }
 
   const args: xdr.ScVal[] = [
-    new Address(auditorAddress).toScVal(),
+    new Address(auditorAddress.trim()).toScVal(),
     nativeToScVal(campaignId, { type: "u32" }),
-    nativeToScVal(saleId, { type: "string" }),
-    nativeToScVal(approved, { type: "bool" }),
+    new Address(affiliateAddress.trim()).toScVal(),
   ];
 
-  const result = await invokeSorobanMethod(auditorAddress, "audit_sale", args, walletType);
-  return { success: true, txHash: result.txHash };
+  const result = await stellarOperations.invokeSorobanMethod(
+    auditorAddress.trim(),
+    "audit_sale",
+    args,
+    walletType,
+  );
+  return {
+    success: true,
+    txHash: result.txHash,
+  };
 }
 
 export async function executeSplitContractCall(
@@ -1814,12 +1982,29 @@ export async function executeSplitContractCall(
   walletType?: WalletType,
 ): Promise<{ success: boolean; txHash: string }>;
 export async function executeSplitContractCall(
+  payerAddress: string,
+  assetCode: SupportedEscrowAssetCode,
+  totalAmount: number,
+  recipients: SplitRecipientInput[],
+  walletType?: WalletType,
+): Promise<ExecuteSplitResult>;
+export async function executeSplitContractCall(
   callerAddress: string,
-  campaignIdOrRecipients: number | string[],
+  campaignIdOrRecipients: number | string[] | SupportedEscrowAssetCode,
   amountOrBpsShares: number | number[],
-  walletTypeOrTotalAmount: WalletType | number = "passkey",
+  walletTypeOrTotalAmount: WalletType | number | SplitRecipientInput[] = "passkey",
   decimalsOrWalletType: number | WalletType = 7,
-): Promise<{ success: boolean; txHash: string }> {
+): Promise<{ success: boolean; txHash: string } | ExecuteSplitResult> {
+  // Asset-code form from #778: (payer, assetCode, totalAmount, recipients, walletType).
+  if (typeof campaignIdOrRecipients === "string") {
+    return executeAssetSplitContractCall(
+      callerAddress,
+      campaignIdOrRecipients,
+      amountOrBpsShares as number,
+      walletTypeOrTotalAmount as SplitRecipientInput[],
+      typeof decimalsOrWalletType === "string" ? decimalsOrWalletType : undefined,
+    );
+  }
   if (Array.isArray(campaignIdOrRecipients)) {
     const recipients = campaignIdOrRecipients;
     const bpsShares = amountOrBpsShares as number[];
@@ -2184,4 +2369,260 @@ export async function isAccountFundedOnHorizon(address: string): Promise<boolean
   } catch {
     return false;
   }
+}
+
+export interface SplitRecipientInput {
+  recipient: string;
+  shareBps: number;
+}
+
+export interface ExecuteSplitResult {
+  success: boolean;
+  splitId: number;
+  txHash: string;
+  totalAmount: number;
+  asset: SupportedEscrowAssetCode;
+}
+
+/**
+ * Encodes a list of split recipients into a Soroban `Vec<SplitRecipient>` ScVal
+ * matching `{ recipient: Address, share_bps: u32 }`.
+ */
+export function encodeSplitRecipientsScVal(recipients: SplitRecipientInput[]): xdr.ScVal {
+  if (recipients.length < 1 || recipients.length > 25) {
+    throw new Error("Split requires between 1 and 25 recipients");
+  }
+  const entries = recipients.map((entry) =>
+    xdr.ScVal.scvMap([
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol("recipient"),
+        val: new Address(entry.recipient).toScVal(),
+      }),
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol("share_bps"),
+        val: nativeToScVal(entry.shareBps, { type: "u32" }),
+      }),
+    ]),
+  );
+  return xdr.ScVal.scvVec(entries);
+}
+
+/**
+ * Invokes `execute_split(payer, token, total_amount, recipients)` on Soroban.
+ * Reached through the asset-code overload of {@link executeSplitContractCall}.
+ */
+async function executeAssetSplitContractCall(
+  payerAddress: string,
+  assetCode: SupportedEscrowAssetCode,
+  totalAmount: number,
+  recipients: SplitRecipientInput[],
+  walletType: WalletType = "freighter",
+): Promise<ExecuteSplitResult> {
+  const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
+  const totalStroops = parseUnitsToBigInt(totalAmount, assetConfig.decimals);
+
+  const args: xdr.ScVal[] = [
+    new Address(payerAddress).toScVal(),
+    new Address(assetConfig.contractAddress).toScVal(),
+    nativeToScVal(totalStroops, { type: "i128" }),
+    encodeSplitRecipientsScVal(recipients),
+  ];
+
+  const result = await invokeSorobanMethod(payerAddress, "execute_split", args, walletType);
+  const splitId = typeof result.resultValue === "number" ? result.resultValue : 1;
+
+  return {
+    success: true,
+    splitId,
+    txHash: result.txHash,
+    totalAmount,
+    asset: assetConfig.code,
+  };
+}
+
+/**
+ * Queries `get_split(split_id)` on Soroban via simulation.
+ */
+export async function getSplitContractQuery(splitId: number): Promise<unknown> {
+  return rpcFallbackManager.executeWithFallback(async (server) => {
+    const contract = new Contract(STELLAR_CONFIG.contractId);
+    const dummyAccount = new Account(
+      "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "0",
+    );
+
+    const tx = new TransactionBuilder(dummyAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+      .addOperation(contract.call("get_split", nativeToScVal(splitId, { type: "u32" })))
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+      return scValToNative(sim.result.retval);
+    }
+    return null;
+  });
+}
+
+export interface SplitPrecheckResult {
+  sufficientBalance: boolean;
+  availableBalance: number;
+  requiredAmount: number;
+  shortfall: number;
+  allowance: number;
+  missingTrustlines: string[];
+}
+
+async function fetchAssetBalanceForAccount(
+  address: string,
+  assetCode: SupportedEscrowAssetCode,
+): Promise<{ balance: number; hasTrustline: boolean }> {
+  try {
+    const res = await fetch(`${STELLAR_CONFIG.horizonUrl}/accounts/${address}`);
+    if (!res.ok) return { balance: 0, hasTrustline: false };
+    const data = (await res.json()) as { balances?: HorizonAccountBalance[] };
+    const balances = data.balances ?? [];
+    if (assetCode === "XLM") {
+      const native = balances.find((b) => b.asset_type === "native");
+      return { balance: native?.balance ? parseFloat(native.balance) : 0, hasTrustline: true };
+    }
+    const match = balances.find((b) => b.asset_code === assetCode);
+    return {
+      balance: match?.balance ? parseFloat(match.balance) : 0,
+      hasTrustline: Boolean(match),
+    };
+  } catch {
+    return { balance: 0, hasTrustline: false };
+  }
+}
+
+/**
+ * Checks payer Horizon balance, Soroban token allowance, and recipient trustlines
+ * before enabling `execute_split`.
+ */
+export async function checkSplitPayerPreconditions(
+  payerAddress: string,
+  assetCode: SupportedEscrowAssetCode,
+  totalAmount: number,
+  recipients: string[],
+  estimatedFeeXlm: number = 0.05,
+): Promise<SplitPrecheckResult> {
+  const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
+  const { balance: availableBalance } = await fetchAssetBalanceForAccount(payerAddress, assetCode);
+  const requiredAmount = assetCode === "XLM" ? totalAmount + estimatedFeeXlm : totalAmount;
+  const shortfall = Math.max(0, requiredAmount - availableBalance);
+
+  const allowance = await getTokenAllowanceQuery(
+    payerAddress,
+    STELLAR_CONFIG.contractId,
+    assetConfig.contractAddress,
+    assetConfig.decimals,
+  );
+
+  const missingTrustlines: string[] = [];
+  if (assetCode !== "XLM") {
+    const checks = await Promise.all(
+      recipients.map(async (addr) => ({
+        addr,
+        info: await fetchAssetBalanceForAccount(addr, assetCode),
+      })),
+    );
+    for (const c of checks) {
+      if (!c.info.hasTrustline) {
+        missingTrustlines.push(c.addr);
+      }
+    }
+  }
+
+  return {
+    sufficientBalance: shortfall <= 0,
+    availableBalance,
+    requiredAmount,
+    shortfall,
+    allowance,
+    missingTrustlines,
+  };
+}
+
+export interface SplitStroopPayout {
+  recipient: string;
+  shareBps: number;
+  stroops: bigint;
+  formattedAmount: string;
+}
+
+/**
+ * Computes exact integer-division payouts in stroops, assigning any 1-stroop
+ * dust remainder to the final recipient so the sum equals `totalAmount`.
+ */
+export function computeSplitStroopPayouts(
+  totalAmount: number,
+  decimals: number,
+  recipients: SplitRecipientInput[],
+): SplitStroopPayout[] {
+  if (recipients.length === 0) return [];
+  const totalStroops = parseUnitsToBigInt(totalAmount, decimals);
+  const divisor = 10 ** decimals;
+  let allocated = 0n;
+
+  return recipients.map((r, index) => {
+    const isLast = index === recipients.length - 1;
+    const stroops = isLast
+      ? totalStroops - allocated
+      : (totalStroops * BigInt(r.shareBps)) / 10000n;
+    allocated += stroops;
+    return {
+      recipient: r.recipient,
+      shareBps: r.shareBps,
+      stroops,
+      formattedAmount: (Number(stroops) / divisor).toFixed(decimals),
+    };
+  });
+}
+
+/**
+ * Runs Soroban `simulateTransaction` for `execute_split` to retrieve the live
+ * resource fee in stroops and XLM.
+ */
+export async function simulateSplitFee(
+  payerAddress: string,
+  assetCode: SupportedEscrowAssetCode,
+  totalAmount: number,
+  recipients: SplitRecipientInput[],
+): Promise<{ feeStroops: number; feeXlm: number }> {
+  const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
+  const totalStroops = parseUnitsToBigInt(totalAmount, assetConfig.decimals);
+
+  return rpcFallbackManager.executeWithFallback(async (server) => {
+    const contract = new Contract(STELLAR_CONFIG.contractId);
+    const sourceAccount = await server.getAccount(payerAddress);
+    const args: xdr.ScVal[] = [
+      new Address(payerAddress).toScVal(),
+      new Address(assetConfig.contractAddress).toScVal(),
+      nativeToScVal(totalStroops, { type: "i128" }),
+      encodeSplitRecipientsScVal(recipients),
+    ];
+
+    const tx = new TransactionBuilder(sourceAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+      .addOperation(contract.call("execute_split", ...args))
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (!rpc.Api.isSimulationSuccess(sim)) {
+      throw new Error(rpc.Api.isSimulationError(sim) ? sim.error : "Simulation failed");
+    }
+    const minResourceFee = Number(sim.minResourceFee ?? 0);
+    const feeStroops = Number(BASE_FEE) + minResourceFee;
+    return {
+      feeStroops,
+      feeXlm: feeStroops / 10_000_000,
+    };
+  });
 }

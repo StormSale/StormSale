@@ -206,6 +206,7 @@ describe("CreateCampaignForm live pre-flight", () => {
       12,
       86400,
       "XLM",
+      expect.any(Function),
     );
     expect(byTestId("campaign-receipt-tx")!.getAttribute("href")).toBe(
       `https://stellar.expert/explorer/testnet/tx/${HASH}`,
