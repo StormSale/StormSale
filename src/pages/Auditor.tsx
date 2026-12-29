@@ -1,16 +1,5 @@
-import { useState } from "react";
+import { Component, Suspense, lazy, useState, type ErrorInfo, type ReactNode } from "react";
 import { AuditorOverview } from "../components/auditor/AuditorOverview";
-import { VerifyAccess } from "../components/auditor/VerifyAccess";
-import { AuditHistory } from "../components/auditor/AuditHistory";
-import { ComplianceReport } from "../components/auditor/ComplianceReport";
-import { ComplianceChecklist } from "../components/auditor/ComplianceChecklist";
-import { MerkleTreeVisualizer } from "../components/auditor/MerkleTreeVisualizer";
-import { Soc2EvidenceExport } from "../components/auditor/Soc2EvidenceExport";
-import { NetworkRiskVisualizer } from "../components/auditor/NetworkRiskVisualizer";
-import { FraudScoreDashboard } from "../components/auditor/FraudScoreDashboard";
-import PlatformVolumeWidget from "../components/auditor/PlatformVolumeWidget";
-import { CryptoPlayground } from "../components/auditor/CryptoPlayground";
-import { ClearingComplianceLog } from "../components/auditor/ClearingComplianceLog";
 import { Sidebar } from "../components/shared/Sidebar";
 import { NotificationProvider } from "../context/NotificationContext";
 import { usePreference } from "../hooks/usePreference";
@@ -35,9 +24,138 @@ import {
   Clock,
   FlaskConical,
 } from "lucide-react";
-import { PrivacyVerification } from "../components/auditor/PrivacyVerification";
-import { SolvencyHUD } from "../components/auditor/SolvencyHUD";
 import { motion, AnimatePresence } from "framer-motion";
+
+// Lazy-loaded Auditor panels (#748) so heavy charting, PDF (jsPDF / html2canvas),
+// and archive (JSZip) libraries are split into on-demand async chunks.
+export const VerifyAccess = lazy(() =>
+  import("../components/auditor/VerifyAccess").then((m) => ({ default: m.VerifyAccess })),
+);
+export const AuditHistory = lazy(() =>
+  import("../components/auditor/AuditHistory").then((m) => ({ default: m.AuditHistory })),
+);
+export const ComplianceReport = lazy(() =>
+  import("../components/auditor/ComplianceReport").then((m) => ({ default: m.ComplianceReport })),
+);
+export const ComplianceChecklist = lazy(() =>
+  import("../components/auditor/ComplianceChecklist").then((m) => ({
+    default: m.ComplianceChecklist,
+  })),
+);
+export const MerkleTreeVisualizer = lazy(() =>
+  import("../components/auditor/MerkleTreeVisualizer").then((m) => ({
+    default: m.MerkleTreeVisualizer,
+  })),
+);
+export const Soc2EvidenceExport = lazy(() =>
+  import("../components/auditor/Soc2EvidenceExport").then((m) => ({
+    default: m.Soc2EvidenceExport,
+  })),
+);
+export const NetworkRiskVisualizer = lazy(() =>
+  import("../components/auditor/NetworkRiskVisualizer").then((m) => ({
+    default: m.NetworkRiskVisualizer,
+  })),
+);
+export const FraudScoreDashboard = lazy(() =>
+  import("../components/auditor/FraudScoreDashboard").then((m) => ({
+    default: m.FraudScoreDashboard,
+  })),
+);
+export const PlatformVolumeWidget = lazy(() =>
+  import("../components/auditor/PlatformVolumeWidget"),
+);
+export const CryptoPlayground = lazy(() =>
+  import("../components/auditor/CryptoPlayground").then((m) => ({ default: m.CryptoPlayground })),
+);
+export const ClearingComplianceLog = lazy(() =>
+  import("../components/auditor/ClearingComplianceLog").then((m) => ({
+    default: m.ClearingComplianceLog,
+  })),
+);
+export const PrivacyVerification = lazy(() =>
+  import("../components/auditor/PrivacyVerification").then((m) => ({
+    default: m.PrivacyVerification,
+  })),
+);
+export const SolvencyHUD = lazy(() =>
+  import("../components/auditor/SolvencyHUD").then((m) => ({ default: m.SolvencyHUD })),
+);
+
+export function AuditorTabLoader() {
+  return (
+    <div
+      role="status"
+      aria-label="Loading auditor panel"
+      className="flex flex-col items-center justify-center py-16 text-zinc-500 dark:text-zinc-400"
+    >
+      <div className="w-8 h-8 rounded-full border-2 border-indigo-500/20 border-t-indigo-500 animate-spin" />
+      <p className="mt-3 text-xs font-medium">Loading auditor panel...</p>
+    </div>
+  );
+}
+
+interface AuditorTabErrorBoundaryProps {
+  resetKey: string;
+  children: ReactNode;
+}
+
+interface AuditorTabErrorBoundaryState {
+  hasError: boolean;
+  retryCount: number;
+}
+
+export class AuditorTabErrorBoundary extends Component<
+  AuditorTabErrorBoundaryProps,
+  AuditorTabErrorBoundaryState
+> {
+  state: AuditorTabErrorBoundaryState = { hasError: false, retryCount: 0 };
+
+  static getDerivedStateFromError(): Partial<AuditorTabErrorBoundaryState> {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error("[Auditor] Failed to load auditor panel:", error, info.componentStack);
+  }
+
+  componentDidUpdate(prevProps: AuditorTabErrorBoundaryProps): void {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  handleRetry = (): void => {
+    this.setState((prev) => ({ hasError: false, retryCount: prev.retryCount + 1 }));
+  };
+
+  render(): ReactNode {
+    if (this.state.hasError) {
+      return (
+        <div
+          role="alert"
+          className="rounded-2xl border border-rose-200 dark:border-rose-500/30 bg-rose-50/70 dark:bg-rose-950/20 p-6 text-center space-y-3"
+        >
+          <p className="text-sm font-bold text-rose-700 dark:text-rose-300">
+            Unable to load this auditor panel.
+          </p>
+          <p className="text-xs text-rose-600/90 dark:text-rose-400">
+            A network or bundle error interrupted loading. You can retry or switch to another tab.
+          </p>
+          <button
+            type="button"
+            onClick={this.handleRetry}
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold"
+          >
+            Retry panel
+          </button>
+        </div>
+      );
+    }
+
+    return <div key={this.state.retryCount}>{this.props.children}</div>;
+  }
+}
 
 interface AuditorProps {
   onBack: () => void;
@@ -248,7 +366,9 @@ const AuditorContent: React.FC<AuditorProps> = ({ onBack }) => {
               exit={{ opacity: 0, y: -10 }}
               transition={{ duration: 0.3 }}
             >
-              {renderContent()}
+              <AuditorTabErrorBoundary resetKey={activeTab}>
+                <Suspense fallback={<AuditorTabLoader />}>{renderContent()}</Suspense>
+              </AuditorTabErrorBoundary>
             </motion.div>
           </AnimatePresence>
         </div>

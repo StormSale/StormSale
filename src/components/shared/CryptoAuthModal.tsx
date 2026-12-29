@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import {
   ArrowRight,
+  FileKey2,
   Fingerprint,
   KeyRound,
   RotateCcw,
@@ -11,6 +12,7 @@ import {
 import { useWeb3 } from "../../hooks/useWeb3";
 import { Button } from "../ui/button";
 import { PassphraseBackupModal } from "../auth/PassphraseBackupModal";
+import { PasskeyVaultBackupModal } from "../auth/PasskeyVaultBackupModal";
 import {
   PASSPHRASE_WORD_COUNT,
   deriveKeypairFromPassphrase,
@@ -41,12 +43,13 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
   );
   const [isConnecting, setIsConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isVaultRestoreOpen, setIsVaultRestoreOpen] = useState(false);
   const [backupPrompt, setBackupPrompt] = useState<{
     passphrase: string;
     stellarAddress: string;
   } | null>(null);
 
-  if (!isOpen && !backupPrompt) return null;
+  if (!isOpen && !backupPrompt && !isVaultRestoreOpen) return null;
 
   const handlePasskeyAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -145,6 +148,22 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
       setIsConnecting(false);
     }
   };
+
+  if (isVaultRestoreOpen) {
+    return (
+      <PasskeyVaultBackupModal
+        isOpen={true}
+        initialMode="restore"
+        allowExport={false}
+        onClose={() => setIsVaultRestoreOpen(false)}
+        onRestored={async (result) => {
+          await connectWallet("passkey", result.primaryAddress);
+          setIsVaultRestoreOpen(false);
+          onClose();
+        }}
+      />
+    );
+  }
 
   if (backupPrompt) {
     return (
@@ -336,6 +355,20 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
                     ? "Restoring & Binding Passkey..."
                     : "Restore Identity & Bind Passkey"}
                 </span>
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="open-vault-restore-btn"
+                onClick={() => {
+                  setError(null);
+                  setIsVaultRestoreOpen(true);
+                }}
+                className="w-full h-10 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5"
+              >
+                <FileKey2 className="w-3.5 h-3.5" />
+                <span>Restore Encrypted Backup (.stormkey.json)</span>
               </Button>
             </form>
           )}

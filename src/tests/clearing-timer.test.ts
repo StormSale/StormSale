@@ -63,15 +63,24 @@ describe("Clearing Period Timer & Progress Suite", () => {
     expect(result.countdownText).toBe("1s");
   });
 
-  it("falls back to DEFAULT_CLEARING_PERIOD for zero or negative clearing periods", () => {
-    // Zero clearing period
+  it("treats a zero clearing period as claimable at once, as the contract does (#719)", () => {
     const zeroResult = calculateClearing(
       { timestamp: baseTimestamp, clearingPeriod: 0 },
+      baseTimestamp,
+    );
+    expect(zeroResult.period).toBe(0);
+    expect(zeroResult.unlockTimestamp).toBe(baseTimestamp);
+    expect(zeroResult.isUnlocked).toBe(true);
+    expect(zeroResult.progressPercent).toBe(100);
+    expect(zeroResult.countdownText).toBe("0s");
+  });
+
+  it("falls back to DEFAULT_CLEARING_PERIOD for negative or missing clearing periods", () => {
+    const nanResult = calculateClearing(
+      { timestamp: baseTimestamp, clearingPeriod: Number.NaN },
       baseTimestamp + 302400,
     );
-    expect(zeroResult.period).toBe(604800);
-    expect(zeroResult.unlockTimestamp).toBe(baseTimestamp + 604800);
-    expect(zeroResult.progressPercent).toBe(50);
+    expect(nanResult.period).toBe(604800);
 
     // Negative clearing period
     const negResult = calculateClearing(

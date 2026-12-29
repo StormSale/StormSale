@@ -150,6 +150,9 @@ jobs:
     - name: Run Type Check & Build
       run: npm run build
 
+    - name: Check Production Bundle for Localhost & Mock Leaks
+      run: node scripts/check-prod-bundle.cjs
+
   e2e-smoke:
     needs: build-and-test
     runs-on: ubuntu-latest

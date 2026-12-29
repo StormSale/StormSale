@@ -1,3 +1,4 @@
+import { STELLAR_CONFIG } from "../config/stellar";
 import type { WalletType } from "./stellar";
 import { getStellarExpertUrl, type StellarNetwork } from "./stellar/explorer";
 
@@ -30,6 +31,27 @@ export function isLiveStellarSession(
  */
 export function resolveStellarExpertNetwork(network?: string | null): StellarNetwork {
   return network?.toUpperCase() === "PUBLIC" ? "public" : "testnet";
+}
+
+/**
+ * Returns the short network name ("Mainnet" or "Testnet") for the configured live destination.
+ * Always derives from the build's configured Stellar network rather than a demo session's override.
+ */
+export function getConfiguredLiveNetworkShortName(
+  configuredNetwork: string | null | undefined = STELLAR_CONFIG.network,
+): "Mainnet" | "Testnet" {
+  return resolveStellarExpertNetwork(configuredNetwork) === "public" ? "Mainnet" : "Testnet";
+}
+
+/**
+ * Returns the full network name ("Stellar Mainnet" or "Stellar Testnet") for the configured live destination.
+ */
+export function getConfiguredLiveNetworkName(
+  configuredNetwork: string | null | undefined = STELLAR_CONFIG.network,
+): "Stellar Mainnet" | "Stellar Testnet" {
+  return getConfiguredLiveNetworkShortName(configuredNetwork) === "Mainnet"
+    ? "Stellar Mainnet"
+    : "Stellar Testnet";
 }
 
 /**

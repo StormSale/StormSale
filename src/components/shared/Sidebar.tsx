@@ -370,7 +370,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               "w-full h-12 rounded-xl transition-all duration-200 group flex items-center border border-transparent hover:border-red-200 dark:hover:border-red-900/50 hover:bg-red-50 dark:hover:bg-red-950/20 text-zinc-600 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400",
               isCollapsed ? "justify-center px-0" : "justify-start px-4",
             )}
-            title="Disconnect Wallet"
+            title="Sign Out"
           >
             <LogOut
               className={cn(
@@ -384,7 +384,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 animate={{ opacity: 1, x: 0 }}
                 className="font-medium truncate"
               >
-                Disconnect Wallet
+                Sign Out
               </motion.span>
             )}
           </Button>
@@ -414,12 +414,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
               ) : (
                 <div
+                  role="img"
                   data-testid="sidebar-sandbox-badge"
                   title="Demo Sandbox — Simulated funds only"
                   aria-label="Demo Sandbox mode"
                   className="flex justify-center"
                 >
-                  <FlaskConical className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  <FlaskConical
+                    className="w-4 h-4 text-amber-600 dark:text-amber-400"
+                    aria-hidden="true"
+                  />
                 </div>
               )
             ) : isLiveSession && stellarExpertUrl ? (

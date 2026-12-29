@@ -75,7 +75,9 @@ describe("Sidebar — Demo Sandbox badge & live Testnet link (#651)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
 
     const collapsedBadge = screen.getByTestId("sidebar-sandbox-badge");
+    expect(collapsedBadge.getAttribute("role")).toBe("img");
     expect(collapsedBadge.getAttribute("aria-label")).toBe("Demo Sandbox mode");
+    expect(collapsedBadge.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("displays Stellar Testnet (Live) and direct Stellar Expert account link for live Testnet sessions", () => {

@@ -560,6 +560,11 @@ function getPayloadExample(eventType: WebhookEventType): Record<string, unknown>
       event: "ping.test",
       timestamp: new Date().toISOString(),
     },
+    "multisig.cosigned": {
+      event: "multisig.cosigned",
+      campaignId: 123,
+      timestamp: new Date().toISOString(),
+    },
   };
 
   return examples[eventType] || {};

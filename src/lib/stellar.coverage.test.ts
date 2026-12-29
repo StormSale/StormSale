@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { Account, Keypair, nativeToScVal, StrKey } from "@stellar/stellar-sdk";
+import { Account, Keypair, nativeToScVal, StrKey, TransactionBuilder } from "@stellar/stellar-sdk";
 import { ISSUERS, STELLAR_CONFIG } from "../config/stellar";
 
 const sdk = vi.hoisted(() => ({
@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => ({
   signer: {
     authenticateWithPasskey: vi.fn(),
     signXdrWithPasskey: vi.fn(async (xdr: string) => xdr),
+    verifyTransactionSignature: vi.fn(),
   },
 }));
 
@@ -111,6 +112,9 @@ beforeEach(() => {
   mocks.freighter.signTransaction.mockImplementation(async (xdr: string) => xdr);
   mocks.ledger.signLedgerTransaction.mockResolvedValue("ledger-signed");
   mocks.signer.authenticateWithPasskey.mockResolvedValue(undefined);
+  mocks.signer.verifyTransactionSignature.mockImplementation(
+    (xdr: string, passphrase: string) => TransactionBuilder.fromXDR(xdr, passphrase),
+  );
   sdk.assemble.mockImplementation((tx: any) => ({ build: () => tx }));
   sdk.isSimulationError.mockReturnValue(false);
   sdk.isSimulationSuccess.mockReturnValue(true);

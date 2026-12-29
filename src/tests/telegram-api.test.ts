@@ -71,10 +71,11 @@ function call(handler: (req: never, res: never) => unknown, req: Record<string, 
 
 const kp = Keypair.random();
 const W = kp.publicKey();
+const proofBaseTimestamp = Date.now();
 let tick = 0;
 const proof = (action: "connect" | "mute" | "disconnect") => {
   // Distinct timestamps give distinct signatures, since each one is single use.
-  const timestamp = Date.now() - tick++;
+  const timestamp = proofBaseTimestamp - tick++;
   const sig = kp.sign(Buffer.from(sep53Digest(buildOwnershipMessage(action, W, timestamp))));
   return { wallet: W, action, timestamp, signature: Buffer.from(sig).toString("base64") };
 };

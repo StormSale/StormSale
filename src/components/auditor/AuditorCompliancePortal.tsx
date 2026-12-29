@@ -1,5 +1,4 @@
 import React, { useState, useMemo } from "react";
-import JSZip from "jszip";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -57,6 +56,7 @@ export const AuditorCompliancePortal: React.FC = () => {
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [downloadSuccess, setDownloadSuccess] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [verificationStatus, setVerificationStatus] = useState<string | null>(null);
 
   const filteredRecords = useMemo(() => {
@@ -71,9 +71,11 @@ export const AuditorCompliancePortal: React.FC = () => {
   const handleDownloadEvidencePack = async () => {
     setIsGenerating(true);
     setDownloadSuccess(false);
+    setDownloadError(null);
     setVerificationStatus(null);
 
     try {
+      const { default: JSZip } = await import("jszip");
       const zip = new JSZip();
 
       const manifest = {
@@ -118,6 +120,11 @@ export const AuditorCompliancePortal: React.FC = () => {
       setDownloadSuccess(true);
     } catch (err) {
       console.error("Failed to generate evidence pack zip:", err);
+      setDownloadError(
+        err instanceof Error
+          ? `Failed to generate evidence pack: ${err.message}`
+          : "Failed to load archive builder or generate evidence pack. Please retry.",
+      );
     } finally {
       setIsGenerating(false);
     }
@@ -247,6 +254,14 @@ export const AuditorCompliancePortal: React.FC = () => {
             <div className="flex items-center gap-2 text-xs font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-500/10 px-3 py-1.5 rounded-xl border border-emerald-500/20">
               <CheckCircle2 className="w-4 h-4" />
               <span>Evidence Pack ZIP Downloaded</span>
+            </div>
+          )}
+          {downloadError && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/10 px-3 py-1.5 rounded-xl border border-rose-500/20"
+            >
+              <span>{downloadError}</span>
             </div>
           )}
         </CardHeader>

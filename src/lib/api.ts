@@ -20,6 +20,32 @@ export function normalizeApiBase(raw: string | undefined | null): string {
   return `${trimmed}/api`;
 }
 
+const STORAGE_KEY_SEP10_SESSION = "stormsale_enc_sep10_session";
+
+function getBearerAuthHeader(): Record<string, string> {
+  if (typeof window === "undefined" || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY_SEP10_SESSION);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as { token?: string; expiresAt?: number };
+    if (!parsed?.token) return {};
+    if (typeof parsed.expiresAt === "number" && parsed.expiresAt <= Date.now()) {
+      window.localStorage.removeItem(STORAGE_KEY_SEP10_SESSION);
+      return {};
+    }
+    return { Authorization: `Bearer ${parsed.token}` };
+  } catch {
+    return {};
+  }
+}
+
+function buildAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  return {
+    ...getBearerAuthHeader(),
+    ...(extra ?? {}),
+  };
+}
+
 export const API_BASE_URL = normalizeApiBase(import.meta.env.VITE_API_URL as string | undefined);
 
 function apiUrl(path: string, baseUrl: string = API_BASE_URL): string {
@@ -148,7 +174,7 @@ export async function postCampaignMetadata(
 ): Promise<CampaignMetadata> {
   const res = await fetchFn(apiUrl("/campaigns", baseUrl), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: buildAuthHeaders({ "Content-Type": "application/json" }),
     signal: timeoutSignal(),
     body: JSON.stringify({
       campaignId: input.campaignId,
@@ -273,7 +299,7 @@ export async function registerWebhook(
   const secretHash = await hashWebhookSecret(input.secret);
   const res = await fetchFn(apiUrl("/webhooks", baseUrl), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: buildAuthHeaders({ "Content-Type": "application/json" }),
     signal: timeoutSignal(),
     body: JSON.stringify({
       id: input.id,
@@ -432,7 +458,7 @@ export async function dispatchWebhookViaBackend(
     apiUrl(`/webhooks/${encodeURIComponent(input.webhookId)}/${action}`, baseUrl),
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: buildAuthHeaders({ "Content-Type": "application/json" }),
       signal: timeoutSignal(),
       body: JSON.stringify({
         event: input.event,
@@ -473,7 +499,7 @@ export async function updateWebhookRegistration(
 ): Promise<void> {
   const res = await fetchFn(apiUrl(`/webhooks/${encodeURIComponent(backendId)}`, baseUrl), {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: buildAuthHeaders({ "Content-Type": "application/json" }),
     signal: timeoutSignal(),
     body: JSON.stringify(patch),
   });
@@ -494,6 +520,7 @@ export async function deleteWebhookRegistration(
 ): Promise<void> {
   const res = await fetchFn(apiUrl(`/webhooks/${encodeURIComponent(backendId)}`, baseUrl), {
     method: "DELETE",
+    headers: buildAuthHeaders(),
     signal: timeoutSignal(),
   });
   if (!res.ok && res.status !== 404) {

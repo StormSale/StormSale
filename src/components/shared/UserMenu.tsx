@@ -4,17 +4,21 @@ import {
   Check,
   ChevronDown,
   ExternalLink,
+  FileKey2,
   Fingerprint,
   FlaskConical,
   LayoutDashboard,
+  Loader2,
   LogOut,
   Pencil,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   UserRound,
 } from "lucide-react";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { PassphraseBackupModal } from "../auth/PassphraseBackupModal";
+import { PasskeyVaultBackupModal } from "../auth/PasskeyVaultBackupModal";
 import { SecuritySettingsModal } from "../auth/SecuritySettingsModal";
 import {
   BACKUP_UPDATED_EVENT,
@@ -22,6 +26,8 @@ import {
   loadPassphraseFromVault,
 } from "../../lib/passphraseVault";
 import {
+  getConfiguredLiveNetworkName,
+  getConfiguredLiveNetworkShortName,
   getLiveAccountExplorerUrl,
   getLiveNetworkLabel,
   isDemoSandboxConnector,
@@ -64,8 +70,11 @@ function WalletUserMenu({
     connectorType,
     network,
     updateUserRole,
-    connectWallet,
     disconnectWallet,
+    isFundingTestnet,
+    fundingError,
+    requestFriendbotFunding,
+    connectWallet,
   } = useWeb3();
   const profileKey = userAddress ? `stormsale.profile.displayName.${userAddress}` : null;
   const [isOpen, setIsOpen] = useState(false);
@@ -77,6 +86,7 @@ function WalletUserMenu({
   const [backupVerified, setBackupVerified] = useState(() => isBackupVerified(userAddress));
   const [backupPassphrase, setBackupPassphrase] = useState<string | null>(null);
   const [isSecurityOpen, setIsSecurityOpen] = useState(false);
+  const [isVaultBackupOpen, setIsVaultBackupOpen] = useState(false);
   const [displayName, setDisplayName] = useState(() => {
     if (!profileKey) return "";
     try {
@@ -136,6 +146,8 @@ function WalletUserMenu({
   const isSandbox = isDemoSandboxConnector(connectorType);
   const isLiveSession = Boolean(userAddress && connectorType && !isSandbox);
   const liveNetworkLabel = getLiveNetworkLabel(network);
+  const upgradeTargetShortName = getConfiguredLiveNetworkShortName();
+  const upgradeTargetFullName = getConfiguredLiveNetworkName();
   const stellarExpertUrl = isLiveSession
     ? getLiveAccountExplorerUrl(userAddress, network)
     : null;
@@ -151,7 +163,7 @@ function WalletUserMenu({
       setUpgradeError(
         err instanceof Error
           ? err.message
-          : "Could not switch to a live Testnet Passkey. Please try again.",
+          : `Could not switch to a live ${upgradeTargetShortName} Passkey. Please try again.`,
       );
     } finally {
       setIsUpgrading(false);
@@ -279,7 +291,9 @@ function WalletUserMenu({
             <p className="mt-0.5 truncate font-mono text-xs text-zinc-500 dark:text-zinc-400">
               {shortAddress}
             </p>
-            <p data-testid="user-xlm-balance" className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{xlmBalance} XLM</p>
+            <p data-testid="user-xlm-balance" className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+              {xlmBalance === "—" ? "Loading balance..." : `${xlmBalance} XLM`}
+            </p>
 
             {isSandbox && (
               <div className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 dark:border-amber-800/60 dark:bg-amber-950/40">
@@ -288,7 +302,8 @@ function WalletUserMenu({
                   <span>Demo Sandbox</span>
                 </div>
                 <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300/90">
-                  Simulated funds only. Switch to a live Passkey to transact on Stellar Testnet.
+                  Simulated funds only. Switch to a live Passkey to transact on{" "}
+                  {upgradeTargetFullName}.
                 </p>
                 <button
                   type="button"
@@ -299,7 +314,9 @@ function WalletUserMenu({
                 >
                   <Fingerprint className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>
-                    {isUpgrading ? "Upgrading to Passkey..." : "Upgrade to Live Testnet Passkey"}
+                    {isUpgrading
+                      ? "Upgrading to Passkey..."
+                      : `Upgrade to Live ${upgradeTargetShortName} Passkey`}
                   </span>
                 </button>
                 {upgradeError && (
@@ -332,6 +349,40 @@ function WalletUserMenu({
                   <span>View on Stellar Expert</span>
                   <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
                 </a>
+              </div>
+            )}
+
+            {(isFundingTestnet || fundingError) && (
+              <div
+                data-testid="usermenu-friendbot-status"
+                role={fundingError ? "alert" : "status"}
+                className={`mt-2 rounded-lg border px-2.5 py-2 text-[11px] ${
+                  fundingError
+                    ? "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-300"
+                    : "border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-300"
+                }`}
+              >
+                <div className="flex items-center gap-1.5">
+                  {isFundingTestnet ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>
+                    {isFundingTestnet ? "Funding Testnet XLM via Friendbot..." : fundingError}
+                  </span>
+                </div>
+                {fundingError && !isFundingTestnet && (
+                  <button
+                    type="button"
+                    data-testid="usermenu-retry-friendbot"
+                    onClick={() => void requestFriendbotFunding()}
+                    className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-amber-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-amber-500"
+                  >
+                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                    Retry Friendbot
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -447,6 +498,18 @@ function WalletUserMenu({
               <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               Security &amp; Recovery
             </button>
+            <button
+              type="button"
+              data-testid="usermenu-vault-backup"
+              onClick={() => {
+                setIsOpen(false);
+                setIsVaultBackupOpen(true);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-zinc-700 hover:bg-slate-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            >
+              <FileKey2 className="h-4 w-4" aria-hidden="true" />
+              Export / Restore Vault
+            </button>
           </div>
 
           <div className="mt-1 border-t border-slate-100 pt-1 dark:border-zinc-800">
@@ -484,6 +547,17 @@ function WalletUserMenu({
         onClose={() => setIsSecurityOpen(false)}
         stellarAddress={userAddress}
         onOpenBackupModal={(phrase) => setBackupPassphrase(phrase)}
+      />
+
+      <PasskeyVaultBackupModal
+        isOpen={isVaultBackupOpen}
+        initialMode="export"
+        allowExport={true}
+        onClose={() => setIsVaultBackupOpen(false)}
+        onRestored={async (result) => {
+          await connectWallet("passkey", result.primaryAddress);
+          setIsVaultBackupOpen(false);
+        }}
       />
     </div>
   );
