@@ -5,7 +5,8 @@ async function getThemeState(page: Page) {
   return page.evaluate(() => {
     const html = document.documentElement;
     const body = document.body;
-    const rootApp = document.getElementById("root")?.firstElementChild as HTMLElement | null;
+    const rootApp = (document.querySelector("#root > div.min-h-screen") ??
+      document.getElementById("root")?.firstElementChild) as HTMLElement | null;
     return {
       isDark: html.classList.contains("dark"),
       bodyBg: window.getComputedStyle(body).backgroundColor,
@@ -28,15 +29,21 @@ async function assertThemeToggleChangesStyles(page: Page, surfaceName: string) {
     })
     .toBe(!initial.isDark);
 
-  const toggled = await getThemeState(page);
-  const bgChanged =
-    toggled.bodyBg !== initial.bodyBg ||
-    toggled.htmlBg !== initial.htmlBg ||
-    toggled.appBg !== initial.appBg;
-  expect(
-    bgChanged,
-    `${surfaceName}: expected computed backgroundColor to change on toggle (initial=${JSON.stringify(initial)}, toggled=${JSON.stringify(toggled)})`,
-  ).toBe(true);
+  await expect
+    .poll(
+      async () => {
+        const toggled = await getThemeState(page);
+        return (
+          toggled.bodyBg !== initial.bodyBg ||
+          toggled.htmlBg !== initial.htmlBg ||
+          toggled.appBg !== initial.appBg
+        );
+      },
+      {
+        message: `${surfaceName}: expected computed backgroundColor to change on toggle`,
+      },
+    )
+    .toBe(true);
 
   // Toggle back and verify round-trip back to original class and computed background colors.
   await toggleBtn.click();
@@ -47,10 +54,13 @@ async function assertThemeToggleChangesStyles(page: Page, surfaceName: string) {
     })
     .toBe(initial.isDark);
 
-  const restored = await getThemeState(page);
-  expect(restored.bodyBg).toBe(initial.bodyBg);
-  expect(restored.htmlBg).toBe(initial.htmlBg);
-  expect(restored.appBg).toBe(initial.appBg);
+  // Poll computed background colors so CSS transition-colors finishes in Firefox & WebKit
+  await expect
+    .poll(async () => {
+      const restored = await getThemeState(page);
+      return { bodyBg: restored.bodyBg, htmlBg: restored.htmlBg, appBg: restored.appBg };
+    })
+    .toEqual({ bodyBg: initial.bodyBg, htmlBg: initial.htmlBg, appBg: initial.appBg });
 }
 
 test.describe("Tailwind v4 ThemeToggle light/dark mode (#759)", () => {
@@ -63,6 +73,7 @@ test.describe("Tailwind v4 ThemeToggle light/dark mode (#759)", () => {
   }) => {
     // Landing page
     await page.goto("/");
+    await expect(page.getByRole("status", { name: "Booting StormSale" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Try Instant Demo/i }).first()).toBeVisible();
     await assertThemeToggleChangesStyles(page, "Landing");
 
