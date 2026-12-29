@@ -94,6 +94,18 @@ export function useSorobanOperations({
   getAccountGeneration,
   executeWithOptimismAndQueue,
 }: UseSorobanOperationsParams) {
+  const boundGeneration = getAccountGeneration?.();
+
+  const assertOriginCurrent = (originGeneration: number | undefined) => {
+    if (
+      originGeneration !== undefined &&
+      getAccountGeneration &&
+      getAccountGeneration() !== originGeneration
+    ) {
+      throw new Error("Active account changed while operation was pending; operation aborted.");
+    }
+  };
+
   const scheduleGuardedRefresh = (
     targetAddress: string,
     originGeneration: number | undefined,
@@ -122,7 +134,8 @@ export function useSorobanOperations({
     assetCode: SupportedEscrowAssetCode = "XLM",
   ) => {
     if (!userAddress) throw new Error("Wallet not connected");
-    const originGeneration = getAccountGeneration?.();
+    const originGeneration = boundGeneration;
+    assertOriginCurrent(originGeneration);
 
     return executeWithOptimismAndQueue(
       "create_campaign",
@@ -219,6 +232,7 @@ export function useSorobanOperations({
     commissionRatePercent?: number,
   ) => {
     if (!userAddress) throw new Error("Wallet not connected");
+    assertOriginCurrent(boundGeneration);
 
     return executeWithOptimismAndQueue(
       "log_sale",
@@ -297,7 +311,8 @@ export function useSorobanOperations({
     payoutAmount?: number,
   ) => {
     if (!userAddress) throw new Error("Wallet not connected");
-    const originGeneration = getAccountGeneration?.();
+    const originGeneration = boundGeneration;
+    assertOriginCurrent(originGeneration);
     if (isAffiliatePaused(userAddress)) {
       throw new Error(
         `Payout claim rejected: Affiliate address ${userAddress} is paused due to fraud risk review.`,
@@ -309,6 +324,7 @@ export function useSorobanOperations({
       );
     }
     await assertNotSanctioned(userAddress, "claim-payout");
+    assertOriginCurrent(originGeneration);
 
     return executeWithOptimismAndQueue(
       "claim_payout",
@@ -396,7 +412,8 @@ export function useSorobanOperations({
 
   const refundCampaignEscrow = async (campaignId: number) => {
     if (!userAddress) throw new Error("Wallet not connected");
-    const originGeneration = getAccountGeneration?.();
+    const originGeneration = boundGeneration;
+    assertOriginCurrent(originGeneration);
 
     return executeWithOptimismAndQueue(
       "refund_escrow",
@@ -443,7 +460,8 @@ export function useSorobanOperations({
     assetCode: SupportedEscrowAssetCode = "XLM",
   ) => {
     if (!userAddress) throw new Error("Wallet not connected");
-    const originGeneration = getAccountGeneration?.();
+    const originGeneration = boundGeneration;
+    assertOriginCurrent(originGeneration);
 
     return executeWithOptimismAndQueue(
       "topup_escrow",
@@ -517,7 +535,8 @@ export function useSorobanOperations({
     autoSwap?: AutoSwapConfig | null,
   ) => {
     if (!userAddress) throw new Error("Wallet not connected");
-    const originGeneration = getAccountGeneration?.();
+    const originGeneration = boundGeneration;
+    assertOriginCurrent(originGeneration);
     if (isAffiliatePaused(userAddress)) {
       throw new Error(
         `Payout claim rejected: Affiliate address ${userAddress} is paused due to fraud risk review.`,
@@ -529,6 +548,7 @@ export function useSorobanOperations({
       );
     }
     await assertNotSanctioned(userAddress, "batch-claim-payout");
+    assertOriginCurrent(originGeneration);
     const { executeBatchCommissionClaim } = await import("../../../lib/batchClaim");
     if (!connectorType) throw new Error("Wallet not connected");
     const res = await executeBatchCommissionClaim(

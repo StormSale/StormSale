@@ -138,6 +138,8 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
 
   if (!isOpen && !backupPrompt && !isVaultRestoreOpen) return null;
 
+  const isBusy = isConnecting || isCreatingAccount || Boolean(switchingAddress);
+
   const handleSelectSavedAccount = async (stellarAddress: string) => {
     setError(null);
     setLabelError(null);
@@ -297,7 +299,12 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
     try {
       const keypair = await deriveKeypairFromPassphrase(phrase);
       const recoveredAddress = keypair.publicKey();
-      await bindPasskeyToAddress(recoveredAddress, "Recovered Passkey", "Recovered Device Passkey");
+      await bindPasskeyToAddress(
+        recoveredAddress,
+        "Recovered Passkey",
+        "Recovered Device Passkey",
+        { recoveryPassphrase: phrase },
+      );
       await savePassphraseToVault(phrase, recoveredAddress, true);
       await connectWallet("passkey", recoveredAddress);
       onClose();
@@ -502,7 +509,7 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
                           <button
                             type="button"
                             data-testid={`saved-account-${account.stellarAddress}`}
-                            disabled={isConnecting || isCreatingAccount || Boolean(switchingAddress)}
+                            disabled={isBusy}
                             onClick={() => void handleSelectSavedAccount(account.stellarAddress)}
                             className={`w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
                               isActive
@@ -563,7 +570,7 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
                     />
                     <Button
                       type="submit"
-                      disabled={isCreatingAccount || isConnecting || Boolean(switchingAddress)}
+                      disabled={isBusy}
                       data-testid="create-named-passkey-btn"
                       className="h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs inline-flex items-center gap-1 border-0 shrink-0"
                     >
@@ -607,7 +614,7 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
 
                 <Button
                   type="submit"
-                  disabled={isConnecting}
+                  disabled={isBusy}
                   className="w-full h-12 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-bold text-sm shadow-lg shadow-indigo-500/20 flex items-center justify-center gap-2 border-0"
                 >
                   <Fingerprint className="w-4 h-4" />
@@ -627,7 +634,7 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
               <Button
                 type="button"
                 variant="outline"
-                disabled={isConnecting}
+                disabled={isBusy}
                 onClick={handleDemoStart}
                 className="w-full h-11 rounded-xl border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold text-sm flex items-center justify-center gap-2"
               >
@@ -660,7 +667,7 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
 
               <Button
                 type="submit"
-                disabled={isConnecting}
+                disabled={isBusy}
                 className="w-full h-11 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-bold text-sm shadow-lg shadow-indigo-500/20 flex items-center justify-center gap-2 border-0"
               >
                 <Fingerprint className="w-4 h-4" />
@@ -674,6 +681,7 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
               <Button
                 type="button"
                 variant="outline"
+                disabled={isBusy}
                 data-testid="open-vault-restore-btn"
                 onClick={() => {
                   setError(null);

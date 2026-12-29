@@ -18,7 +18,11 @@ export function useMultiSigState(userAddress: string | null) {
   }, []);
 
   const refreshMultiSigInfo = useCallback(
-    async (targetAddress?: string, shouldCommit?: () => boolean) => {
+    async (
+      targetAddress?: string,
+      shouldCommit?: () => boolean,
+      options?: { throwOnError?: boolean },
+    ) => {
       const addr = targetAddress || userAddress;
       if (!addr) {
         if (!shouldCommit || shouldCommit()) {
@@ -27,13 +31,16 @@ export function useMultiSigState(userAddress: string | null) {
         return null;
       }
       try {
-        const info = await inspectMultiSigAccount(addr);
+        const info = await inspectMultiSigAccount(addr, undefined, options);
         if (!shouldCommit || shouldCommit()) {
           setMultiSigInfo(info);
         }
         return info;
       } catch (err) {
         console.warn("Could not inspect multi-sig account info:", err);
+        if (options?.throwOnError) {
+          throw err instanceof Error ? err : new Error("Could not inspect multi-sig account info.");
+        }
         return null;
       }
     },

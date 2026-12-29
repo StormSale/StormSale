@@ -5,6 +5,7 @@ globalThis.Buffer = Buffer;
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
+import { Keypair } from "@stellar/stellar-sdk";
 import { Web3Provider, useWeb3, useSafeWeb3 } from "../../src/context/Web3Context";
 import {
   checkStellarNetwork,
@@ -101,7 +102,16 @@ vi.mock("../../src/lib/ledgerBridge", () => ({
 
 // Mock Passkey Signer
 vi.mock("../../src/lib/passkeySigner", () => ({
+  getActivePasskeyAccount: vi.fn(() => null),
+  setActivePasskeyAccount: vi.fn(),
   loadEncryptedPasskeyVault: vi.fn().mockResolvedValue([]),
+  bindPasskeyToAddress: vi.fn().mockResolvedValue({
+    credentialId: "cred-bound-123",
+    publicKeySpki: "pubkey-123",
+    stellarAddress: "GPASSKEYNEW47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+    userName: "Affiliate User",
+    createdAt: Date.now(),
+  }),
   registerPasskey: vi.fn().mockResolvedValue({
     id: "cred-new-123",
     rawCredentialId: "cred-raw-123",
@@ -150,6 +160,7 @@ describe("Mock Web3 Connection & Chain-Switch Logic Suite (#89)", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    window.sessionStorage.clear();
     localStorageMock = {};
     const mockStorage = {
       getItem: (key: string) => localStorageMock[key] ?? null,
@@ -309,6 +320,7 @@ describe("Mock Web3 Connection & Chain-Switch Logic Suite (#89)", () => {
     it("throws a helpful error when Freighter is not installed", async () => {
       const stellar = await import("../../src/lib/stellar");
       vi.mocked(stellar.checkFreighterInstalled).mockResolvedValueOnce(false);
+      window.localStorage.clear();
 
       const { result } = renderHook(() => useWeb3(), { wrapper });
 
@@ -391,7 +403,7 @@ describe("Mock Web3 Connection & Chain-Switch Logic Suite (#89)", () => {
 
     it("connects via Readonly connector when a valid address is supplied", async () => {
       const { result } = renderHook(() => useWeb3(), { wrapper });
-      const readonlyAddr = "GREADONLYPUBLICADDRESS7777777777777777777777777777777777";
+      const readonlyAddr = Keypair.random().publicKey();
 
       await act(async () => {
         await result.current.connectWallet("readonly", readonlyAddr);
@@ -403,13 +415,14 @@ describe("Mock Web3 Connection & Chain-Switch Logic Suite (#89)", () => {
     });
 
     it("rejects Readonly connector if no address is supplied", async () => {
+      window.localStorage.clear();
       const { result } = renderHook(() => useWeb3(), { wrapper });
 
       await expect(
         act(async () => {
           await result.current.connectWallet("readonly");
         }),
-      ).rejects.toThrow("Please provide a valid Stellar address.");
+      ).rejects.toThrow(/valid Stellar G\.\.\. address/i);
 
       expect(result.current.isConnected).toBe(false);
     });
@@ -551,9 +564,10 @@ describe("Mock Web3 Connection & Chain-Switch Logic Suite (#89)", () => {
         result.current.simulateRpcFailover("Simulated high latency outage");
       });
 
-      expect(result.current.rpcFailoverHistory.length).toBeGreaterThan(historyCountBefore);
-      const latestEvent =
-        result.current.rpcFailoverHistory[result.current.rpcFailoverHistory.length - 1];
+      expect(result.current.rpcFailoverHistory.length).toBeGreaterThanOrEqual(
+        Math.min(historyCountBefore + 1, 50),
+      );
+      const latestEvent = result.current.rpcFailoverHistory[0];
       expect(latestEvent.reason).toBe("Simulated high latency outage");
     });
 

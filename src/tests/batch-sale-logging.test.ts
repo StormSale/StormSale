@@ -342,7 +342,30 @@ describe("Soroban Footprint Optimization & Multi-Operation Batches (#133)", () =
         progressSnapshots.push({ ...progress });
       });
 
-      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "mock", onProgress);
+      const dummyAccount = new Account(dummyMerchant, "100");
+      const mockSim = {
+        transactionData: new SorobanDataBuilder().build().toXDR("base64"),
+        minResourceFee: "100",
+        results: [{ auth: [] }],
+      };
+      let batchCall = 0;
+      const mockServer = {
+        getAccount: vi.fn().mockResolvedValue(dummyAccount),
+        simulateTransaction: vi.fn().mockResolvedValue(mockSim),
+        sendTransaction: vi.fn().mockImplementation(async () => {
+          batchCall += 1;
+          return { status: "PENDING", hash: String(batchCall).repeat(64).slice(0, 64) };
+        }),
+        getTransaction: vi.fn().mockResolvedValue({ status: "SUCCESS" }),
+      };
+      const rpcSpy = vi.spyOn(stellarLib, "getSorobanRpcServer").mockReturnValue(mockServer as any);
+      const signSpy = vi
+        .spyOn(stellarLib, "signWalletTransaction")
+        .mockImplementation(async (xdrStr) => xdrStr);
+
+      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "passkey", onProgress);
+      rpcSpy.mockRestore();
+      signSpy.mockRestore();
 
       expect(receipt.success).toBe(true);
       expect(receipt.totalSalesCount).toBe(28);
@@ -375,7 +398,32 @@ describe("Soroban Footprint Optimization & Multi-Operation Batches (#133)", () =
 
     it("should report footprint optimization statistics in the summary receipt", async () => {
       const sales = generateSalesList(5);
-      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "mock");
+      const dummyAccount = new Account(dummyMerchant, "100");
+      const dupKey = xdr.LedgerKey.account(
+        new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(dummyMerchant).xdrPublicKey() }),
+      );
+      const simData = new SorobanDataBuilder().setReadOnly([dupKey, dupKey]);
+      const mockServer = {
+        getAccount: vi.fn().mockResolvedValue(dummyAccount),
+        simulateTransaction: vi.fn().mockResolvedValue({
+          transactionData: simData,
+          minResourceFee: "100",
+          results: [{ auth: [] }],
+        }),
+        sendTransaction: vi.fn().mockResolvedValue({
+          status: "PENDING",
+          hash: "a".repeat(64),
+        }),
+        getTransaction: vi.fn().mockResolvedValue({ status: "SUCCESS" }),
+      };
+      const rpcSpy = vi.spyOn(stellarLib, "getSorobanRpcServer").mockReturnValue(mockServer as any);
+      const signSpy = vi
+        .spyOn(stellarLib, "signWalletTransaction")
+        .mockImplementation(async (xdrStr) => xdrStr);
+
+      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "passkey");
+      rpcSpy.mockRestore();
+      signSpy.mockRestore();
 
       expect(receipt.footprintStats).toBeDefined();
       expect(receipt.footprintStats.redundantReadKeysPurged).toBeGreaterThan(0);

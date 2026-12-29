@@ -1526,5 +1526,59 @@ describe("Multi-account Passkey switching (#653)", () => {
         vi.useRealTimers();
       }
     });
+
+    it("preserves multi-account passphrases, enforces stale ownership guards, and surfaces auxiliary switch errors", async () => {
+      const {
+        generatePassphrase,
+        deriveKeypairFromPassphrase,
+        savePassphraseToVault,
+        loadPassphraseFromVault,
+        unlockPassphraseSession,
+      } = await import("../lib/passphraseVault");
+
+      // 1. Multi-account passphrase preservation: saving B preserves A
+      const phraseA = generatePassphrase();
+      const addrA = (await deriveKeypairFromPassphrase(phraseA)).publicKey();
+      const phraseB = generatePassphrase();
+      const addrB = (await deriveKeypairFromPassphrase(phraseB)).publicKey();
+
+      await savePassphraseToVault(phraseA, addrA, false);
+      await savePassphraseToVault(phraseB, addrB, false);
+      expect((await loadPassphraseFromVault(addrA))?.passphrase).toBe(phraseA);
+      expect((await loadPassphraseFromVault(addrB))?.passphrase).toBe(phraseB);
+      expect((await loadPassphraseFromVault())?.stellarAddress).toBe(addrB);
+
+      // Default unlockPassphraseSession persists and unlocks cleanly
+      const unlockedA = await unlockPassphraseSession(phraseA, true);
+      expect(unlockedA.stellarAddress).toBe(addrA);
+      expect((await loadPassphraseFromVault(addrA))?.backupVerified).toBe(true);
+
+      // Stale ownership predicate prevents overwriting localStorage or active session
+      const phraseStale = generatePassphrase();
+      const addrStale = (await deriveKeypairFromPassphrase(phraseStale)).publicKey();
+      await savePassphraseToVault(phraseStale, addrStale, false, { isCurrent: () => false });
+      expect(await loadPassphraseFromVault(addrStale)).toBeNull();
+      await unlockPassphraseSession(phraseStale, false, { isCurrent: () => false });
+      expect(await loadPassphraseFromVault(addrStale)).toBeNull();
+
+      // 2. switchPasskeyAccount surfaces auxiliary multisig/allowance query failures
+      mockFetchXlmBalance.mockResolvedValue("50.0000");
+      mockFetchAssetBalances.mockResolvedValue({ XLM: "50.0000", USDC: "0.00", EURC: "0.00" });
+      mockGetRoleContractQuery.mockResolvedValue("AFFILIATE");
+      mockInspectMultiSigAccount.mockRejectedValueOnce(new Error("Multisig Horizon offline"));
+      mockGetTokenAllowanceQuery.mockRejectedValueOnce(new Error("Allowance RPC down"));
+
+      const wrapper = ({ children }: { children: React.ReactNode }) => (
+        <Web3Provider>{children}</Web3Provider>
+      );
+      const { result } = renderHook(() => useWeb3(), { wrapper });
+      let outcome!: { refreshed: boolean; error: string | null };
+      await act(async () => {
+        outcome = await result.current.switchPasskeyAccount(addrA);
+      });
+      expect(outcome.refreshed).toBe(false);
+      expect(outcome.error).toContain("Multisig Horizon offline");
+      expect(outcome.error).toContain("Allowance RPC down");
+    });
   });
 });

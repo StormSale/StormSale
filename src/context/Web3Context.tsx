@@ -119,6 +119,10 @@ export function Web3Provider({
   const [sep10AuthRequired, setSep10AuthRequired] = useState<boolean>(false);
   const activeFundingRunRef = useRef<number>(0);
   const activeAccountRequestIdRef = useRef<number>(0);
+  const admissionAttemptTokenRef = useRef<number>(0);
+  const committedAddressRef = useRef<string | null>(
+    overrideAddress ?? initialUserAddress ?? initialPersisted?.userAddress ?? null,
+  );
   const getAccountGeneration = useCallback(() => activeAccountRequestIdRef.current, []);
 
   const refreshContractPaused = useCallback(async () => {
@@ -238,7 +242,10 @@ export function Web3Provider({
         return;
       }
       const reqId = requestId ?? activeAccountRequestIdRef.current;
-      if (reqId !== activeAccountRequestIdRef.current) {
+      if (
+        reqId !== activeAccountRequestIdRef.current ||
+        committedAddressRef.current !== address
+      ) {
         return undefined;
       }
       try {
@@ -246,7 +253,10 @@ export function Web3Provider({
           fetchXlmBalance(address, { throwOnError: true }),
           fetchAssetBalances(address, { throwOnError: true }),
         ]);
-        if (reqId !== activeAccountRequestIdRef.current) {
+        if (
+          reqId !== activeAccountRequestIdRef.current ||
+          committedAddressRef.current !== address
+        ) {
           return undefined;
         }
         setXlmBalance(bal);
@@ -255,7 +265,10 @@ export function Web3Provider({
         setBalanceDataError(null);
         return bal;
       } catch (err) {
-        if (reqId !== activeAccountRequestIdRef.current) {
+        if (
+          reqId !== activeAccountRequestIdRef.current ||
+          committedAddressRef.current !== address
+        ) {
           return undefined;
         }
         setBalanceDataError(
@@ -293,6 +306,7 @@ export function Web3Provider({
       assetCode: SupportedEscrowAssetCode = "XLM",
       ownerAddress?: string,
       requestId?: number,
+      options?: { throwOnError?: boolean },
     ) => {
       const reqId = requestId ?? activeAccountRequestIdRef.current;
       if (reqId !== activeAccountRequestIdRef.current) {
@@ -300,7 +314,12 @@ export function Web3Provider({
       }
       const activeOwner = ownerAddress || userAddress;
       if (!activeOwner) {
-        setTokenAllowance(0);
+        if (committedAddressRef.current === null) {
+          setTokenAllowance(0);
+        }
+        return 0;
+      }
+      if (committedAddressRef.current !== activeOwner) {
         return 0;
       }
       try {
@@ -310,14 +329,21 @@ export function Web3Provider({
           spender,
           assetConfig.contractAddress,
           assetConfig.decimals,
+          options,
         );
-        if (reqId !== activeAccountRequestIdRef.current) {
+        if (
+          reqId !== activeAccountRequestIdRef.current ||
+          committedAddressRef.current !== activeOwner
+        ) {
           return 0;
         }
         setTokenAllowance(allowance);
         return allowance;
       } catch (err) {
         console.warn("Could not fetch token allowance:", err);
+        if (options?.throwOnError) {
+          throw err instanceof Error ? err : new Error("Could not fetch token allowance.");
+        }
         return 0;
       }
     },
@@ -357,10 +383,20 @@ export function Web3Provider({
 
   const syncUserWithBackend = useCallback(async (address: string, requestId?: number) => {
     const reqId = requestId ?? activeAccountRequestIdRef.current;
-    if (reqId !== activeAccountRequestIdRef.current) return;
+    if (
+      reqId !== activeAccountRequestIdRef.current ||
+      committedAddressRef.current !== address
+    ) {
+      return;
+    }
     try {
       const savedUser = await registerUser(address);
-      if (reqId !== activeAccountRequestIdRef.current) return;
+      if (
+        reqId !== activeAccountRequestIdRef.current ||
+        committedAddressRef.current !== address
+      ) {
+        return;
+      }
       if (savedUser && savedUser.role) {
         setUserRole(savedUser.role);
         const existing = loadPersistedWalletSession();
@@ -480,7 +516,10 @@ export function Web3Provider({
             await import("../lib/passphraseVault");
           const entry = await loadPassphraseFromVault(persisted.userAddress);
           if (isHydrationCurrent() && entry) {
-            await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
+            await unlockPassphraseSession(entry.passphrase, entry.backupVerified, {
+              isCurrent: isHydrationCurrent,
+              persist: false,
+            });
           }
         } catch {
           // Non-blocking: passkey encrypted-seed signing remains available
@@ -511,8 +550,11 @@ export function Web3Provider({
     type: WalletType = "passkey",
     customAddressOrPassphrase?: string,
   ) => {
+    const admissionToken = ++admissionAttemptTokenRef.current;
+    const isAdmissionCurrent = () => admissionToken === admissionAttemptTokenRef.current;
     try {
       let address = "";
+      let resolvedNetwork: string = STELLAR_CONFIG.network;
       if (type === "freighter" || type === "albedo" || type === "xbull") {
         // Legacy extension/web-wallet connectors are no longer exported by
         // lib/stellar in the passkey/passphrase build; use them only if a
@@ -537,7 +579,7 @@ export function Web3Provider({
             );
           }
           address = await stellar.connectFreighterWallet();
-          setNetwork((await stellar.getCurrentNetwork?.()) ?? STELLAR_CONFIG.network);
+          resolvedNetwork = (await stellar.getCurrentNetwork?.()) ?? STELLAR_CONFIG.network;
         } else {
           const connectLegacy =
             type === "albedo" ? stellar.connectAlbedoWallet : stellar.connectXbullWallet;
@@ -547,7 +589,7 @@ export function Web3Provider({
             );
           }
           address = await connectLegacy();
-          setNetwork(STELLAR_CONFIG.network);
+          resolvedNetwork = STELLAR_CONFIG.network;
         }
       } else if (type === "ledger") {
         const { connectLedgerDevice, DEFAULT_STELLAR_BIP_PATH } =
@@ -556,7 +598,7 @@ export function Web3Provider({
         setLedgerBipPath(path);
         const info = await connectLedgerDevice(path);
         address = info.address;
-        setNetwork(STELLAR_CONFIG.network);
+        resolvedNetwork = STELLAR_CONFIG.network;
       } else if (type === "passkey") {
         const {
           authenticateWithPasskey,
@@ -580,32 +622,45 @@ export function Web3Provider({
           address = customAddressOrPassphrase;
         } else {
           const vault = await loadEncryptedPasskeyVault();
+          if (!isAdmissionCurrent()) return;
           if (vault.length === 0) {
             const passphrase = generatePassphrase();
             const keypair = await deriveKeypairFromPassphrase(passphrase);
             address = keypair.publicKey();
             const userName = customAddressOrPassphrase || "StormSale User";
-            await bindPasskeyToAddress(address, userName, "Primary Device Passkey");
-            await savePassphraseToVault(passphrase, address, false);
+            await bindPasskeyToAddress(address, userName, "Primary Device Passkey", {
+              recoveryPassphrase: passphrase,
+            });
+            await savePassphraseToVault(passphrase, address, false, {
+              isCurrent: isAdmissionCurrent,
+            });
           } else {
             const authResult = await authenticateWithPasskey();
             address = authResult.record.stellarAddress;
           }
         }
+        if (!isAdmissionCurrent()) return;
         // Unlock the passphrase signing session when a matching vault entry
         // exists so passkey-bound accounts can actually sign.
         try {
           const entry = await loadPassphraseFromVault(address);
-          if (entry) await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
+          if (isAdmissionCurrent() && entry) {
+            await unlockPassphraseSession(entry.passphrase, entry.backupVerified, {
+              isCurrent: isAdmissionCurrent,
+              persist: false,
+            });
+          }
         } catch {
           // Non-blocking: passkey encrypted-seed signing may still work.
         }
-        setNetwork(STELLAR_CONFIG.network);
+        resolvedNetwork = STELLAR_CONFIG.network;
       } else if (type === "passphrase") {
         const { loadPassphraseFromVault, unlockPassphraseSession, loadPassphraseVaultRecord } =
           await import("../lib/passphraseVault");
         if (customAddressOrPassphrase && customAddressOrPassphrase.trim().length > 0) {
-          const unlocked = await unlockPassphraseSession(customAddressOrPassphrase);
+          const unlocked = await unlockPassphraseSession(customAddressOrPassphrase, true, {
+            isCurrent: isAdmissionCurrent,
+          });
           address = unlocked.stellarAddress;
         } else {
           const existing = loadPassphraseVaultRecord();
@@ -613,40 +668,48 @@ export function Web3Provider({
           if (!existing || !entry) {
             throw new Error("Please enter your 12-word recovery passphrase to unlock.");
           }
-          const unlocked = await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
+          const unlocked = await unlockPassphraseSession(entry.passphrase, entry.backupVerified, {
+            isCurrent: isAdmissionCurrent,
+          });
           address = unlocked.stellarAddress;
         }
-        setNetwork(STELLAR_CONFIG.network);
+        resolvedNetwork = STELLAR_CONFIG.network;
       } else if (type === "readonly") {
         const { StrKey } = await import("@stellar/stellar-sdk");
         if (!customAddressOrPassphrase || !StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)) {
           throw new Error("A valid Stellar G... address is required for read-only mode.");
         }
         address = customAddressOrPassphrase;
-        setNetwork(STELLAR_CONFIG.network);
+        resolvedNetwork = STELLAR_CONFIG.network;
       } else if (type === "demo" || type === "mock") {
         const { StrKey } = await import("@stellar/stellar-sdk");
         address =
           customAddressOrPassphrase && StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)
             ? customAddressOrPassphrase
             : "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777";
-        setNetwork("TESTNET");
-        setXlmBalance("10000.00");
+        resolvedNetwork = "TESTNET";
       } else {
         throw new Error(
           `Wallet type "${type}" cannot connect in this build. Connect with Passkey or Passphrase and retry.`,
         );
       }
 
+      if (!isAdmissionCurrent()) return;
       await assertNotSanctioned(address, `wallet-connect:${type}`);
+      if (!isAdmissionCurrent()) return;
 
       const requestId = ++activeAccountRequestIdRef.current;
+      committedAddressRef.current = address;
       activeFundingRunRef.current += 1;
       const isCurrent = () => requestId === activeAccountRequestIdRef.current;
 
       setUserAddress(address);
       setIsConnected(true);
       setConnectorType(type);
+      setNetwork(resolvedNetwork);
+      if (type === "demo" || type === "mock") {
+        setXlmBalance("10000.00");
+      }
       setActivePasskeyAccount(type === "passkey" ? address : null);
       setIsFundingTestnet(false);
       setFundingError(null);
@@ -658,7 +721,7 @@ export function Web3Provider({
       savePersistedWalletSession({
         connectorType: type,
         userAddress: address,
-        network: type === "demo" || type === "mock" ? "TESTNET" : STELLAR_CONFIG.network,
+        network: resolvedNetwork,
         userRole,
         persistedAt: Date.now(),
       });
@@ -697,25 +760,21 @@ export function Web3Provider({
         throw new Error("A valid Stellar G... address is required to switch Passkey accounts.");
       }
 
-      // Allocate generation before async admission checks to preserve request ordering,
-      // and release any invalidated busy flags if this check fails before replacement takes over.
-      const requestId = ++activeAccountRequestIdRef.current;
-      activeFundingRunRef.current += 1;
-      const isCurrent = () => requestId === activeAccountRequestIdRef.current;
-      setIsFundingTestnet(false);
+      // Allocate an admission token before async checks so ordering is preserved without
+      // invalidating in-flight loads for the currently displayed account if admission rejects.
+      const admissionToken = ++admissionAttemptTokenRef.current;
+      const isAdmissionCurrent = () => admissionToken === admissionAttemptTokenRef.current;
 
-      try {
-        await assertNotSanctioned(stellarAddress, "wallet-switch:passkey");
-      } catch (err) {
-        if (isCurrent()) {
-          setIsAccountDataLoading(false);
-        }
-        throw err;
-      }
+      await assertNotSanctioned(stellarAddress, "wallet-switch:passkey");
 
-      if (!isCurrent()) {
+      if (!isAdmissionCurrent()) {
         return { refreshed: false, superseded: true, error: null };
       }
+
+      const requestId = ++activeAccountRequestIdRef.current;
+      committedAddressRef.current = stellarAddress;
+      activeFundingRunRef.current += 1;
+      const isCurrent = () => requestId === activeAccountRequestIdRef.current;
 
       // Immediately clear previous account state to a loading state so stale balances/roles
       // are never displayed under the newly selected address.
@@ -749,7 +808,7 @@ export function Web3Provider({
         persistedAt: Date.now(),
       });
 
-      let combinedError: string | null = null;
+      let combinedError: string | null;
       let shouldAutoFund = false;
 
       try {
@@ -758,7 +817,10 @@ export function Web3Provider({
             await import("../lib/passphraseVault");
           const entry = await loadPassphraseFromVault(stellarAddress);
           if (isCurrent() && entry) {
-            await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
+            await unlockPassphraseSession(entry.passphrase, entry.backupVerified, {
+              isCurrent,
+              persist: false,
+            });
           }
         } catch {
           // Non-blocking: encrypted-seed passkey signing remains available.
@@ -846,11 +908,40 @@ export function Web3Provider({
         void runFriendbotFunding(stellarAddress, "passkey", requestId);
       }
 
-      await multiSigState.refreshMultiSigInfo(stellarAddress, isCurrent);
+      const auxiliaryErrors: string[] = [];
+      try {
+        await multiSigState.refreshMultiSigInfo(stellarAddress, isCurrent, {
+          throwOnError: true,
+        });
+      } catch (auxErr) {
+        auxiliaryErrors.push(
+          auxErr instanceof Error ? auxErr.message : "Failed to inspect multi-sig account info.",
+        );
+      }
       if (!isCurrent()) {
         return { refreshed: false, superseded: true, error: null };
       }
-      await refreshTokenAllowance(undefined, "XLM", stellarAddress, requestId);
+
+      try {
+        await refreshTokenAllowance(undefined, "XLM", stellarAddress, requestId, {
+          throwOnError: true,
+        });
+      } catch (auxErr) {
+        auxiliaryErrors.push(
+          auxErr instanceof Error ? auxErr.message : "Failed to query token allowance.",
+        );
+      }
+      if (!isCurrent()) {
+        return { refreshed: false, superseded: true, error: null };
+      }
+
+      if (auxiliaryErrors.length > 0) {
+        const mergedError = [combinedError, ...auxiliaryErrors].filter(Boolean).join(" · ");
+        combinedError = mergedError;
+        setBalanceDataError((prev) =>
+          [prev, ...auxiliaryErrors].filter(Boolean).join(" · ") || null,
+        );
+      }
 
       return {
         refreshed: combinedError === null,
@@ -861,7 +952,9 @@ export function Web3Provider({
   );
 
   const disconnectWallet = () => {
+    admissionAttemptTokenRef.current += 1;
     activeAccountRequestIdRef.current += 1;
+    committedAddressRef.current = null;
     activeFundingRunRef.current += 1;
     setUserAddress(null);
     setUserRole(null);

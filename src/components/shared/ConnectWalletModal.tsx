@@ -28,9 +28,7 @@ import { resolveRecipient } from "../../lib/stellar";
 import type { WalletType } from "../../lib/stellar";
 
 export const ConnectWalletModal: React.FC = () => {
-  const { connectWallet } = useWeb3();
-  const isWalletModalOpen = false;
-  const closeWalletModal = () => {};
+  const { connectWallet, isWalletModalOpen, closeWalletModal } = useWeb3();
   const { connect: connectWalletConnect } = useWalletConnect();
   const [connectingType, setConnectingType] = useState<WalletType | "walletconnect" | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
