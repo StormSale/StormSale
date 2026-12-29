@@ -273,13 +273,13 @@ describe("BatchSaleUploader component", () => {
     expect(screen.getByText("Log Batch On-Chain (3)")).toBeDefined();
   });
 
-  it("opens the wallet modal instead of logging when disconnected", async () => {
+  it("warns to sign in instead of logging when disconnected", async () => {
     web3.isConnected = false;
     const { container } = renderUploader();
     await uploadFile(container, "orders.csv", SMALL_CSV);
 
     fireEvent.click(screen.getByText("Log Batch On-Chain (2)"));
-    expect(web3.openWalletModal).toHaveBeenCalled();
+    expect(await screen.findByText("Sign In Required")).toBeDefined();
     expect(web3.logSaleOnChain).not.toHaveBeenCalled();
   });
 

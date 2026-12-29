@@ -107,6 +107,10 @@ export function Web3Provider({
   const [sep10AuthRequired, setSep10AuthRequired] = useState<boolean>(false);
   const activeFundingRunRef = useRef<number>(0);
   const activeSessionTokenRef = useRef<number>(0);
+  const connectAttemptTokenRef = useRef<number>(0);
+  const committedAddressRef = useRef<string | null>(
+    overrideAddress ?? initialUserAddress ?? initialPersisted?.userAddress ?? null,
+  );
 
   const refreshContractPaused = useCallback(async () => {
     if (connectorType === "demo") return;
@@ -215,13 +219,19 @@ export function Web3Provider({
         return;
       }
       const token = sessionToken ?? activeSessionTokenRef.current;
-      if (token !== activeSessionTokenRef.current) return undefined;
+      if (token !== activeSessionTokenRef.current || committedAddressRef.current !== address) {
+        return undefined;
+      }
       try {
         const bal = await fetchXlmBalance(address);
-        if (token !== activeSessionTokenRef.current) return undefined;
+        if (token !== activeSessionTokenRef.current || committedAddressRef.current !== address) {
+          return undefined;
+        }
         setXlmBalance(bal);
         const multi = await fetchAssetBalances(address);
-        if (token !== activeSessionTokenRef.current) return undefined;
+        if (token !== activeSessionTokenRef.current || committedAddressRef.current !== address) {
+          return undefined;
+        }
         setAssetBalances(multi);
         return bal;
       } catch (err) {
@@ -263,9 +273,12 @@ export function Web3Provider({
       if (token !== activeSessionTokenRef.current) return 0;
       const activeOwner = ownerAddress || userAddress;
       if (!activeOwner) {
-        setTokenAllowance(0);
+        if (committedAddressRef.current === null) {
+          setTokenAllowance(0);
+        }
         return 0;
       }
+      if (committedAddressRef.current !== activeOwner) return 0;
       try {
         const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
         const allowance = await getTokenAllowanceQuery(
@@ -274,7 +287,12 @@ export function Web3Provider({
           assetConfig.contractAddress,
           assetConfig.decimals,
         );
-        if (token !== activeSessionTokenRef.current) return 0;
+        if (
+          token !== activeSessionTokenRef.current ||
+          committedAddressRef.current !== activeOwner
+        ) {
+          return 0;
+        }
         setTokenAllowance(allowance);
         return allowance;
       } catch (err) {
@@ -318,10 +336,10 @@ export function Web3Provider({
 
   const syncUserWithBackend = useCallback(async (address: string, sessionToken?: number) => {
     const token = sessionToken ?? activeSessionTokenRef.current;
-    if (token !== activeSessionTokenRef.current) return;
+    if (token !== activeSessionTokenRef.current || committedAddressRef.current !== address) return;
     try {
       const savedUser = await registerUser(address);
-      if (token !== activeSessionTokenRef.current) return;
+      if (token !== activeSessionTokenRef.current || committedAddressRef.current !== address) return;
       if (savedUser && savedUser.role) {
         setUserRole(savedUser.role);
         const existing = loadPersistedWalletSession();
@@ -463,8 +481,8 @@ export function Web3Provider({
     type: WalletType = "passkey",
     customAddressOrPassphrase?: string,
   ) => {
-    const connectToken = ++activeSessionTokenRef.current;
-    const isAttemptCurrent = () => connectToken === activeSessionTokenRef.current;
+    const attemptToken = ++connectAttemptTokenRef.current;
+    const isAttemptCurrent = () => attemptToken === connectAttemptTokenRef.current;
     try {
       let address = "";
       let resolvedNetwork: string = STELLAR_CONFIG.network;
@@ -600,6 +618,12 @@ export function Web3Provider({
       await assertNotSanctioned(address, `wallet-connect:${type}`);
       if (!isAttemptCurrent()) return;
 
+      // Retire any prior active-session work only once this new identity actually commits,
+      // so a failed/cancelled attempt preserves pending work for the retained session.
+      const committedSessionToken = ++activeSessionTokenRef.current;
+      committedAddressRef.current = address;
+      const isCommittedSessionCurrent = () =>
+        committedSessionToken === activeSessionTokenRef.current;
       activeFundingRunRef.current += 1;
 
       const isSandboxType = type === "demo" || type === "mock";
@@ -648,24 +672,24 @@ export function Web3Provider({
         persistedAt: Date.now(),
       });
 
-      await multiSigState.refreshMultiSigInfo(address, isAttemptCurrent);
-      if (!isAttemptCurrent()) return;
+      await multiSigState.refreshMultiSigInfo(address, isCommittedSessionCurrent);
+      if (!isCommittedSessionCurrent()) return;
 
       if (!isSandboxType) {
-        const balance = await refreshBalance(address, type, connectToken);
-        if (!isAttemptCurrent()) return;
+        const balance = await refreshBalance(address, type, committedSessionToken);
+        if (!isCommittedSessionCurrent()) return;
         if (
           (type === "passkey" || type === "passphrase") &&
           STELLAR_CONFIG.network === "TESTNET" &&
           !hasPositiveXlmBalance(balance)
         ) {
-          void runFriendbotFunding(address, type, connectToken);
+          void runFriendbotFunding(address, type, committedSessionToken);
         }
       }
-      if (!isAttemptCurrent()) return;
-      await refreshTokenAllowance(undefined, "XLM", address, connectToken);
-      if (!isAttemptCurrent()) return;
-      await syncUserWithBackend(address, connectToken);
+      if (!isCommittedSessionCurrent()) return;
+      await refreshTokenAllowance(undefined, "XLM", address, committedSessionToken);
+      if (!isCommittedSessionCurrent()) return;
+      await syncUserWithBackend(address, committedSessionToken);
     } catch (error) {
       console.error("Wallet connection failed:", error);
       throw error;
@@ -673,7 +697,9 @@ export function Web3Provider({
   };
 
   const disconnectWallet = () => {
+    connectAttemptTokenRef.current += 1;
     activeSessionTokenRef.current += 1;
+    committedAddressRef.current = null;
     activeFundingRunRef.current += 1;
     setUserAddress(null);
     setUserRole(null);

@@ -116,6 +116,11 @@ describe("Web3Context Demo Sandbox -> Live Passkey upgrade isolation (#651)", ()
       pendingUpgrade = result.current.connectWallet("passkey", liveAddr);
     });
 
+    // Wait until sanctions screening is actually in flight for the live address
+    await waitFor(() => {
+      expect(mockAssertNotSanctioned).toHaveBeenCalledWith(liveAddr, "wallet-connect:passkey");
+    });
+
     // User clicks Disconnect while upgrade is awaiting screening
     act(() => {
       result.current.disconnectWallet();
@@ -253,12 +258,17 @@ describe("Web3Context Demo Sandbox -> Live Passkey upgrade isolation (#651)", ()
 
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
+    // Wait until hydration actually enters multisig inspection before disconnecting
+    await waitFor(() => {
+      expect(mockInspectMultiSigAccount).toHaveBeenCalledWith(persistedAddr);
+    });
+
     let pendingRole!: Promise<void>;
     act(() => {
       pendingRole = result.current.updateUserRole("ADMIN");
     });
 
-    // Disconnect before hydration or role update completes
+    // Disconnect while hydration multisig inspection and role update are in flight
     act(() => {
       result.current.disconnectWallet();
     });
@@ -272,6 +282,7 @@ describe("Web3Context Demo Sandbox -> Live Passkey upgrade isolation (#651)", ()
       });
       roleUpdateDeferred.resolve({ success: true, role: "ADMIN" });
       await pendingRole;
+      await Promise.resolve();
     });
 
     expect(result.current.isConnected).toBe(false);
@@ -282,6 +293,117 @@ describe("Web3Context Demo Sandbox -> Live Passkey upgrade isolation (#651)", ()
     await act(async () => {
       const info = await result.current.refreshMultiSigInfo();
       expect(info).toBeNull();
+    });
+  });
+
+  it("retains pending active-session role updates when a concurrent Passkey upgrade rejects", async () => {
+    const existingAddr = Keypair.random().publicKey();
+    mockLoadEncryptedPasskeyVault.mockResolvedValueOnce([
+      {
+        credentialId: "cred-retain",
+        publicKeySpki: btoa("pk-retain"),
+        stellarAddress: existingAddr,
+        userName: "Existing",
+        createdAt: 1,
+      },
+    ]);
+    mockAuthenticateWithPasskey.mockRejectedValueOnce(new Error("Biometric prompt dismissed"));
+
+    const { result } = renderHook(() => useWeb3(), { wrapper });
+
+    await act(async () => {
+      await result.current.connectWallet("demo");
+    });
+    expect(result.current.userRole).toBe("AFFILIATE");
+
+    const roleDeferred = createDeferred<{ success: boolean; role: string }>();
+    mockRegisterUser.mockReturnValueOnce(roleDeferred.promise);
+
+    let pendingRole!: Promise<void>;
+    act(() => {
+      pendingRole = result.current.updateUserRole("ADVERTISER");
+    });
+
+    // Start a Passkey upgrade that fails before committing — must NOT invalidate pendingRole
+    await expect(
+      act(async () => {
+        await result.current.connectWallet("passkey");
+      }),
+    ).rejects.toThrow(/Biometric prompt dismissed/);
+
+    await act(async () => {
+      roleDeferred.resolve({ success: true, role: "ADVERTISER" });
+      await pendingRole;
+    });
+
+    expect(result.current.connectorType).toBe("demo");
+    expect(result.current.userRole).toBe("ADVERTISER");
+  });
+
+  it("rejects delayed allowance reads bound to a previous account after switching accounts", async () => {
+    const accountA = Keypair.random().publicKey();
+    const accountB = Keypair.random().publicKey();
+
+    mockFetchXlmBalance.mockResolvedValueOnce("10.0000").mockResolvedValueOnce("99.0000");
+    mockFetchAssetBalances
+      .mockResolvedValueOnce({ XLM: "10.0000", USDC: "1.00", EURC: "0.00" })
+      .mockResolvedValueOnce({ XLM: "99.0000", USDC: "50.00", EURC: "0.00" });
+    mockGetTokenAllowanceQuery.mockResolvedValueOnce(100).mockResolvedValueOnce(250);
+
+    const { result } = renderHook(() => useWeb3(), { wrapper });
+
+    await act(async () => {
+      await result.current.connectWallet("passkey", accountA);
+    });
+    expect(result.current.userAddress).toBe(accountA);
+    expect(result.current.tokenAllowance).toBe(100);
+
+    // Switch to account B
+    await act(async () => {
+      await result.current.connectWallet("passkey", accountB);
+    });
+    expect(result.current.userAddress).toBe(accountB);
+    expect(result.current.tokenAllowance).toBe(250);
+
+    // A stale delayed allowance read for account A fires after account B is committed
+    mockGetTokenAllowanceQuery.mockResolvedValueOnce(999);
+    await act(async () => {
+      const stale = await result.current.refreshTokenAllowance(undefined, "XLM", accountA);
+      expect(stale).toBe(0);
+    });
+
+    // Account B's allowance must remain intact
+    expect(result.current.tokenAllowance).toBe(250);
+
+    // Mid-flight balance and allowance refreshes must not write after disconnectWallet()
+    const staleXlm = createDeferred<string>();
+    const staleAllowance = createDeferred<number>();
+    mockFetchXlmBalance.mockReturnValueOnce(staleXlm.promise);
+    mockGetTokenAllowanceQuery.mockReturnValueOnce(staleAllowance.promise);
+
+    let pendingBal!: Promise<void>;
+    let pendingAllow!: Promise<number>;
+    act(() => {
+      pendingBal = result.current.refreshBalances();
+      pendingAllow = result.current.refreshTokenAllowance(undefined, "XLM", accountB);
+    });
+
+    act(() => {
+      result.current.disconnectWallet();
+    });
+
+    await act(async () => {
+      staleXlm.resolve("777.0000");
+      staleAllowance.resolve(777);
+      await pendingBal;
+      expect(await pendingAllow).toBe(0);
+    });
+
+    expect(result.current.xlmBalance).toBe("0.00");
+    expect(result.current.tokenAllowance).toBe(0);
+    // Calling refreshTokenAllowance while disconnected clears cleanly and returns 0
+    await act(async () => {
+      expect(await result.current.refreshTokenAllowance()).toBe(0);
     });
   });
 });

@@ -178,9 +178,9 @@ describe("Multi-signature transaction approval and status tracking (#425)", () =
     it("rejects a forged signature that carries a registered signer's hint", () => {
       const tx = buildTx();
       tx.sign(master);
-      const hint = StrKey.decodeEd25519PublicKey(coSigner.publicKey()).subarray(-4);
+      const hint = new Uint8Array(StrKey.decodeEd25519PublicKey(coSigner.publicKey()).subarray(-4));
       tx.signatures.push(
-        new xdr.DecoratedSignature({ hint, signature: Buffer.alloc(64, 7) }),
+        new xdr.DecoratedSignature({ hint, signature: new Uint8Array(64).fill(7) }),
       );
 
       const result = validateCoSignerSignatures(tx.toXDR(), account, PASSPHRASE);

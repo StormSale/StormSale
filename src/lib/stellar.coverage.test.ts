@@ -307,14 +307,16 @@ describe("minimum reserve calculations", () => {
 
 describe("Soroban invocation engine", () => {
   it("returns a simulated hash for the mock wallet", async () => {
-    const result = await stellar.invokeSorobanMethod(PUBKEY, "noop", [], "mock");
+    const result = await withFakeTimers(() =>
+      stellar.invokeSorobanMethod(PUBKEY, "noop", [], "mock"),
+    );
     expect(result.success).toBe(true);
-    expect(result.txHash).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(result.txHash).toBe("tx-hash");
   });
 
   it("prepares, signs, submits, and confirms a transaction", async () => {
     const result = await withFakeTimers(() =>
-      stellar.invokeSorobanMethod(PUBKEY, "noop", [], "freighter"),
+      stellar.invokeSorobanMethod(PUBKEY, "noop", [], "passkey"),
     );
     expect(result).toMatchObject({ success: true, txHash: "tx-hash", resultValue: 7 });
     expect(server.sendTransaction).toHaveBeenCalled();
@@ -331,7 +333,7 @@ describe("Soroban invocation engine", () => {
     vi.useFakeTimers();
     const timeoutSpy = vi.spyOn(globalThis, "setTimeout");
     try {
-      const promise = stellar.invokeSorobanMethod(PUBKEY, "noop", [], "freighter");
+      const promise = stellar.invokeSorobanMethod(PUBKEY, "noop", [], "passkey");
       promise.catch(() => {});
       await vi.runAllTimersAsync();
       await expect(promise).resolves.toMatchObject({ success: true, txHash: "tx-hash" });
@@ -347,25 +349,25 @@ describe("Soroban invocation engine", () => {
 
   it("wraps simulation errors during preparation", async () => {
     sdk.isSimulationError.mockReturnValue(true);
-    await expect(stellar.invokeSorobanMethod(PUBKEY, "noop", [], "freighter")).rejects.toThrow(
+    await expect(stellar.invokeSorobanMethod(PUBKEY, "noop", [], "passkey")).rejects.toThrow(
       /Soroban simulation failed/,
     );
   });
 
   it("rejects ERROR submissions and FAILED ledger results", async () => {
     server.sendTransaction.mockResolvedValueOnce({ status: "ERROR", errorResult: {} });
-    await expect(stellar.invokeSorobanMethod(PUBKEY, "noop", [], "freighter")).rejects.toThrow(
+    await expect(stellar.invokeSorobanMethod(PUBKEY, "noop", [], "passkey")).rejects.toThrow(
       /Failed to submit transaction/,
     );
 
     server.getTransaction.mockResolvedValueOnce({ status: "FAILED" });
     await expect(
-      withFakeTimers(() => stellar.invokeSorobanMethod(PUBKEY, "noop", [], "freighter")),
+      withFakeTimers(() => stellar.invokeSorobanMethod(PUBKEY, "noop", [], "passkey")),
     ).rejects.toThrow(/reverted/);
 
     server.getTransaction.mockResolvedValueOnce({ status: "SUCCESS" });
     await expect(
-      withFakeTimers(() => stellar.invokeSorobanMethod(PUBKEY, "noop", [], "freighter")),
+      withFakeTimers(() => stellar.invokeSorobanMethod(PUBKEY, "noop", [], "passkey")),
     ).resolves.toMatchObject({ resultValue: null });
   });
 
@@ -373,7 +375,7 @@ describe("Soroban invocation engine", () => {
     server.getTransaction.mockResolvedValue({ status: "PENDING" });
 
     await expect(
-      withFakeTimers(() => stellar.invokeSorobanMethod(PUBKEY, "noop", [], "freighter")),
+      withFakeTimers(() => stellar.invokeSorobanMethod(PUBKEY, "noop", [], "passkey")),
     ).rejects.toThrow(
       "Transaction confirmation timed out after 25 attempts. Check transaction tx-hash status or resume tracking this hash before considering resubmission.",
     );
@@ -428,48 +430,36 @@ describe("contract call wrappers", () => {
 
   it("logs sales through the mock and live paths", async () => {
     await expect(
-      stellar.logSaleContractCall(PUBKEY, 1, AFFILIATE, 5, "mock"),
+      withFakeTimers(() => stellar.logSaleContractCall(PUBKEY, 1, AFFILIATE, 5, "mock")),
     ).resolves.toMatchObject({ success: true });
 
     await expect(
-      stellar.logSaleContractCall("GASTORMSALE7DEMO", 1, AFFILIATE, 5),
-    ).resolves.toMatchObject({ success: true });
-
-    await expect(
-      withFakeTimers(() => stellar.logSaleContractCall(PUBKEY, 1, AFFILIATE, 5)),
+      withFakeTimers(() => stellar.logSaleContractCall(PUBKEY, 1, AFFILIATE, 5, "passkey")),
     ).resolves.toMatchObject({ txHash: "tx-hash" });
   });
 
   it("claims payouts with explicit and discovered assets", async () => {
     await expect(
-      stellar.claimPayoutContractCall(AFFILIATE, 1, "mock", "USDC"),
+      withFakeTimers(() => stellar.claimPayoutContractCall(AFFILIATE, 1, "mock", "USDC")),
     ).resolves.toMatchObject({ asset: "USDC" });
-
-    await expect(stellar.claimPayoutContractCall("GASTORMSALE7DEMO", 1)).resolves.toMatchObject({
-      success: true,
-    });
 
     server.simulateTransaction.mockRejectedValueOnce(new Error("query failed"));
     await expect(
-      withFakeTimers(() => stellar.claimPayoutContractCall(AFFILIATE, 1, "freighter")),
+      withFakeTimers(() => stellar.claimPayoutContractCall(AFFILIATE, 1, "passkey")),
     ).resolves.toMatchObject({ success: true, txHash: "tx-hash" });
 
     await expect(
-      withFakeTimers(() => stellar.claimPayoutContractCall(AFFILIATE, 1, "freighter", "EURC")),
+      withFakeTimers(() => stellar.claimPayoutContractCall(AFFILIATE, 1, "passkey", "EURC")),
     ).resolves.toMatchObject({ asset: "EURC" });
   });
 
   it("refunds escrow through the mock and live paths", async () => {
     await expect(
-      stellar.refundCampaignEscrowContractCall(PUBKEY, 1, "mock"),
+      withFakeTimers(() => stellar.refundCampaignEscrowContractCall(PUBKEY, 1, "mock")),
     ).resolves.toMatchObject({ success: true });
 
     await expect(
-      stellar.refundCampaignEscrowContractCall("GASTORMSALE7DEMO", 1),
-    ).resolves.toMatchObject({ success: true });
-
-    await expect(
-      withFakeTimers(() => stellar.refundCampaignEscrowContractCall(PUBKEY, 1, "freighter")),
+      withFakeTimers(() => stellar.refundCampaignEscrowContractCall(PUBKEY, 1, "passkey")),
     ).resolves.toMatchObject({ txHash: "tx-hash" });
   });
 
@@ -544,7 +534,7 @@ describe("contract call wrappers", () => {
   it("approves allowances for the mock wallet and live wallet", async () => {
     const previousEnv = process.env.NODE_ENV;
     await expect(
-      stellar.approveTokenAllowance(PUBKEY, CONTRACT, CONTRACT, 10, "mock"),
+      stellar.approveTokenAllowance(PUBKEY, CONTRACT, CONTRACT, 10, "demo"),
     ).resolves.toMatchObject({ success: true });
 
     process.env.NODE_ENV = "production";
@@ -554,7 +544,7 @@ describe("contract call wrappers", () => {
         .mockResolvedValue({ success: true, txHash: "hash" });
 
       await expect(
-        stellar.approveTokenAllowance(PUBKEY, CONTRACT, CONTRACT, 10, "freighter"),
+        stellar.approveTokenAllowance(PUBKEY, CONTRACT, CONTRACT, 10, "passkey"),
       ).resolves.toMatchObject({ txHash: "hash" });
 
       invoke.mockRestore();

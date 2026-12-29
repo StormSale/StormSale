@@ -41,21 +41,31 @@ export function validateCoSignerSignatures(
     };
   }
 
-  const hash: Buffer = tx.hash();
+  const hash: Uint8Array = tx.hash();
   const signersByHint = new Map<string, string[]>();
   for (const s of accountInfo.signers) {
     const hint = hex(StrKey.decodeEd25519PublicKey(s.key).subarray(-4));
     signersByHint.set(hint, [...(signersByHint.get(hint) ?? []), s.key]);
   }
 
+  const unwrapBytes = (val: unknown): Uint8Array => {
+    if (val instanceof Uint8Array) return val;
+    const obj = val as { toBytes?: () => Uint8Array; value?: Uint8Array } | null | undefined;
+    return obj?.toBytes?.() ?? obj?.value ?? new Uint8Array(0);
+  };
+
   for (const sig of tx.signatures as any[]) {
-    const hint = hex(sig.hint());
+    const rawHint = typeof sig.hint === "function" ? sig.hint() : sig.hint;
+    const hintBytes = unwrapBytes(rawHint);
+    const rawSig = typeof sig.signature === "function" ? sig.signature() : sig.signature;
+    const sigBytes = unwrapBytes(rawSig);
+    const hint = hex(hintBytes);
     const candidates = signersByHint.get(hint);
     if (!candidates) {
       errors.push(`Signature ${hint} is not from an authorized signer of this account.`);
       continue;
     }
-    const ok = candidates.some((key) => Keypair.fromPublicKey(key).verify(hash, sig.signature()));
+    const ok = candidates.some((key) => Keypair.fromPublicKey(key).verify(hash, sigBytes));
     if (!ok) {
       errors.push(`Signature ${hint} is invalid for this transaction.`);
     }
