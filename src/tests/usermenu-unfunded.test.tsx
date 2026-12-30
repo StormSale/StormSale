@@ -306,6 +306,32 @@ describe("UserMenu unfunded account and Horizon state handling (#656)", () => {
     expect(screen.getByTestId("usermenu-friendbot-status")).toBeTruthy();
   });
 
+  it("moves focus to the menu trigger before starting a manual balance refresh", () => {
+    let trigger: HTMLElement | null = null;
+    let focusedBeforeRefresh = false;
+    const refreshBalances = vi.fn(() => {
+      focusedBeforeRefresh = document.activeElement === trigger;
+      return Promise.resolve();
+    });
+    web3Mock.current = makeWeb3({
+      horizonAccountState: "offline",
+      refreshBalances,
+    });
+    render(<UserMenu />);
+    trigger = openAccountMenu();
+
+    const retryBtn = screen.getByTestId("usermenu-retry-balance-refresh") as HTMLButtonElement;
+    retryBtn.focus();
+    expect(document.activeElement).toBe(retryBtn);
+
+    fireEvent.click(retryBtn);
+
+    expect(focusedBeforeRefresh).toBe(true);
+    expect(document.activeElement).toBe(trigger);
+    expect(refreshBalances).toHaveBeenCalledTimes(1);
+    expect((trigger as HTMLButtonElement).getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("disables the balance retry button and shows a pending label while refreshing", () => {
     web3Mock.current = makeWeb3({
       horizonAccountState: "offline",

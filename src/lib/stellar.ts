@@ -99,7 +99,7 @@ export interface AssetBalancesResult {
 }
 
 interface HorizonAccountData {
-  balances?: HorizonAccountBalance[];
+  balances: HorizonAccountBalance[];
 }
 
 export function parseHorizonAccountState(status?: number): HorizonAccountState {
@@ -119,7 +119,16 @@ async function fetchHorizonAccountData(
     if (state !== "active") {
       return { state, data: null };
     }
-    return { state, data: (await response.json()) as HorizonAccountData };
+    const payload = (await response.json()) as HorizonAccountData | null;
+    if (
+      !payload ||
+      typeof payload !== "object" ||
+      !Array.isArray(payload.balances) ||
+      payload.balances.some((entry) => !entry || typeof entry !== "object")
+    ) {
+      return { state: "offline", data: null };
+    }
+    return { state: "active", data: payload };
   } catch (error) {
     console.warn("Error fetching Horizon account:", error);
     return { state: "offline", data: null };
@@ -134,7 +143,7 @@ export async function fetchXlmBalanceWithState(address: string): Promise<XlmBala
   if (state === "offline") {
     return { state, balance: "0.00" };
   }
-  const nativeBalance = data?.balances?.find((b) => b.asset_type === "native");
+  const nativeBalance = data?.balances.find((b) => b.asset_type === "native");
   return {
     state,
     balance: nativeBalance?.balance ? parseFloat(nativeBalance.balance).toFixed(4) : "0.0000",
@@ -735,13 +744,17 @@ export const FRIENDBOT_REQUEST_TIMEOUT_MS = 15_000;
 /**
  * Helper to request friendbot testnet XLM funding for new testnet accounts.
  */
-export async function fundTestnetAccount(address: string): Promise<boolean> {
+export async function fundTestnetAccount(
+  address: string,
+  options?: { onTimeout?: () => void },
+): Promise<boolean> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const timeoutPromise = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         controller.abort();
+        options?.onTimeout?.();
         reject(new Error("Friendbot request timed out"));
       }, FRIENDBOT_REQUEST_TIMEOUT_MS);
     });
