@@ -18,6 +18,10 @@ import type { HorizonAccountState } from "../lib/stellar";
 import { SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
 import { DEFAULT_HORIZON_NODES, rpcFallbackManager } from "../lib/rpcFallback";
 import { savePersistedWalletSession } from "../features/auth/web3/sessionPersistence";
+import { inspectMultiSigAccount } from "../lib/multisig";
+
+type MultiSigResult = Awaited<ReturnType<typeof inspectMultiSigAccount>>;
+const NULL_MULTISIG = null as unknown as MultiSigResult;
 
 const providerDeps = vi.hoisted(() => ({
   isPausedContractQuery: vi.fn(),
@@ -408,6 +412,9 @@ describe("State-aware Horizon balance functions and Friendbot helper (#656)", ()
       { balances: ["native"] },
       null,
       [],
+      { balances: [{ asset_type: "native", balance: { toString: null } }] },
+      { balances: [{ asset_type: "native", balance: { bad: true } }] },
+      { balances: [{ asset_type: "native", balance: 123 }] },
     ];
 
     for (const payload of malformedPayloads) {
@@ -485,6 +492,7 @@ describe("Web3Context + UserMenu integration with real Horizon fetchers (#656)",
 
     providerDeps.isPausedContractQuery.mockReset().mockResolvedValue(false);
     providerDeps.getTokenAllowanceQuery.mockReset().mockResolvedValue(0);
+    vi.mocked(inspectMultiSigAccount).mockReset().mockResolvedValue(NULL_MULTISIG);
     vi.spyOn(rpcFallbackManager, "checkAllHealth").mockResolvedValue([]);
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(console, "info").mockImplementation(() => {});
@@ -1208,6 +1216,173 @@ describe("Web3Context + UserMenu integration with real Horizon fetchers (#656)",
     expect(result.current.xlmBalance).toBe("0.00");
     expect(result.current.horizonAccountState).toBeNull();
     expect(result.current.isRefreshingBalance).toBe(false);
+    unmount();
+  });
+
+  it("rejects stale persisted hydration across a wallet switch without superseding the new wallet refresh or stranding loading state", async () => {
+    const addressA = Keypair.random().publicKey();
+    const addressB = Keypair.random().publicKey();
+    persistSession({ connectorType: "freighter", userAddress: addressA });
+
+    let releaseHydrationMultiSig: ((value: MultiSigResult) => void) | undefined;
+    vi.mocked(inspectMultiSigAccount).mockImplementation((addr: string) => {
+      if (addr === addressA) {
+        return new Promise<MultiSigResult>((resolve) => {
+          releaseHydrationMultiSig = resolve;
+        });
+      }
+      return Promise.resolve(NULL_MULTISIG);
+    });
+
+    const deferredBResolvers: Array<(res: Response) => void> = [];
+    let deferB = true;
+    horizonScript.account = () => {
+      const url = horizonCalls[horizonCalls.length - 1] ?? "";
+      if (url.includes(addressB) && deferB) {
+        return new Promise<Response>((resolve) => {
+          deferredBResolvers.push(resolve);
+        });
+      }
+      return jsonResponse(200, accountPayload("30.00"));
+    };
+
+    const { result, unmount } = renderHook(() => useWeb3(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <Web3Provider>{children}</Web3Provider>
+      ),
+    });
+
+    await act(async () => {
+      for (let i = 0; i < 20 && !releaseHydrationMultiSig; i++) {
+        await Promise.resolve();
+      }
+    });
+    expect(typeof releaseHydrationMultiSig).toBe("function");
+    expect(horizonCalls.filter((u) => u.includes(addressA))).toHaveLength(0);
+
+    let connectB: Promise<void> = Promise.resolve();
+    act(() => {
+      connectB = result.current.connectWallet("passkey", addressB);
+    });
+    await act(async () => {
+      for (let i = 0; i < 30 && deferredBResolvers.length < 1; i++) {
+        await Promise.resolve();
+      }
+    });
+    expect(deferredBResolvers.length).toBeGreaterThanOrEqual(1);
+    expect(result.current.userAddress).toBe(addressB);
+    expect(result.current.isRefreshingBalance).toBe(true);
+
+    await act(async () => {
+      releaseHydrationMultiSig!(NULL_MULTISIG);
+      for (let i = 0; i < 10; i++) {
+        await Promise.resolve();
+      }
+    });
+
+    deferB = false;
+    await act(async () => {
+      for (const resolve of deferredBResolvers.splice(0)) {
+        resolve(jsonResponse(200, accountPayload("30.00")));
+      }
+      await connectB;
+    });
+
+    expect(result.current.userAddress).toBe(addressB);
+    expect(result.current.horizonAccountState).toBe("active");
+    expect(result.current.xlmBalance).toBe("30.0000");
+    expect(result.current.isRefreshingBalance).toBe(false);
+    expect(horizonCalls.filter((u) => u.includes(addressA))).toHaveLength(0);
+    unmount();
+  });
+
+  it("checks Horizon on non-timeout Friendbot failures and clears false funding errors on retry when the account is funded", async () => {
+    const address = Keypair.random().publicKey();
+    horizonScript.account = () => jsonResponse(404);
+    horizonScript.friendbot = () =>
+      jsonResponse(400, { detail: "Account already funded or exists" });
+    persistSession({ connectorType: "passkey", userAddress: address, network: "TESTNET" });
+
+    const { result, unmount } = renderHook(() => useWeb3(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <Web3Provider>{children}</Web3Provider>
+      ),
+    });
+
+    await act(async () => {
+      await result.current.connectWallet("passkey", address);
+    });
+    await waitFor(() => {
+      expect(result.current.fundingError).toBeTruthy();
+      expect(result.current.isFundingTestnet).toBe(false);
+    });
+    expect(friendbotCalls).toHaveLength(1);
+    expect(result.current.horizonAccountState).toBe("unfunded");
+
+    horizonScript.account = () => jsonResponse(200, accountPayload("50.00"));
+
+    let retryOk = false;
+    await act(async () => {
+      retryOk = await result.current.requestFriendbotFunding();
+    });
+
+    expect(retryOk).toBe(true);
+    expect(friendbotCalls).toHaveLength(2);
+    expect(result.current.horizonAccountState).toBe("active");
+    expect(result.current.xlmBalance).toBe("50.0000");
+    expect(result.current.fundingError).toBeNull();
+    expect(result.current.isFundingTestnet).toBe(false);
+    unmount();
+  });
+
+  it("resets isFundingTestnet when connecting a new wallet replaces an in-flight funding run", async () => {
+    const addressA = Keypair.random().publicKey();
+    const addressB = Keypair.random().publicKey();
+
+    let releaseFriendbot: ((res: Response) => void) | undefined;
+    horizonScript.friendbot = (url: string) => {
+      if (url.includes(addressA)) {
+        return new Promise<Response>((resolve) => {
+          releaseFriendbot = resolve;
+        });
+      }
+      return jsonResponse(400, { detail: "already funded" });
+    };
+    let horizonFunded = false;
+    horizonScript.account = () =>
+      horizonFunded ? jsonResponse(200, accountPayload("75.00")) : jsonResponse(404);
+
+    const { result, unmount } = renderHook(() => useWeb3(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <Web3Provider>{children}</Web3Provider>
+      ),
+    });
+
+    await act(async () => {
+      await result.current.connectWallet("passkey", addressA);
+    });
+    await waitFor(() => {
+      expect(friendbotCalls.some((c) => c.url.includes(addressA))).toBe(true);
+      expect(result.current.isFundingTestnet).toBe(true);
+    });
+
+    horizonFunded = true;
+    await act(async () => {
+      await result.current.connectWallet("passkey", addressB);
+    });
+    expect(result.current.userAddress).toBe(addressB);
+    expect(result.current.isFundingTestnet).toBe(false);
+    expect(result.current.horizonAccountState).toBe("active");
+
+    releaseFriendbot?.(jsonResponse(200, { detail: "Account created" }));
+    await act(async () => {
+      for (let i = 0; i < 10; i++) {
+        await Promise.resolve();
+      }
+    });
+    expect(result.current.isFundingTestnet).toBe(false);
+    expect(result.current.fundingError).toBeNull();
+    expect(result.current.userAddress).toBe(addressB);
     unmount();
   });
 });

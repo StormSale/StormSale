@@ -221,6 +221,9 @@ export function Web3Provider({
       ) {
         return;
       }
+      if (activeWalletAddressRef.current !== address) {
+        return;
+      }
       const session = walletSessionRef.current;
       const seq = ++refreshSeqRef.current;
       const isCurrent = () =>
@@ -407,17 +410,15 @@ export function Web3Provider({
         });
         if (activeFundingRunRef.current !== runId) return false;
         if (!funded) {
-          if (timedOut) {
-            const reconciled = await pollHorizonUntilFunded(address, overrideConnector, runId, {
-              maxAttempts: FRIENDBOT_RECONCILE_MAX_ATTEMPTS,
-              intervalMs: FRIENDBOT_RECONCILE_INTERVAL_MS,
-              stopOnOffline: true,
-            });
-            if (activeFundingRunRef.current !== runId) return false;
-            if (reconciled) {
-              setFundingError(null);
-              return true;
-            }
+          const reconciled = await pollHorizonUntilFunded(address, overrideConnector, runId, {
+            maxAttempts: timedOut ? FRIENDBOT_RECONCILE_MAX_ATTEMPTS : 1,
+            intervalMs: FRIENDBOT_RECONCILE_INTERVAL_MS,
+            stopOnOffline: true,
+          });
+          if (activeFundingRunRef.current !== runId) return false;
+          if (reconciled) {
+            setFundingError(null);
+            return true;
           }
           setFundingError("Friendbot funding failed or was rate-limited. Click Retry to try again.");
           return false;
@@ -456,6 +457,11 @@ export function Web3Provider({
     const persisted = initialPersisted;
     if (!persisted) return;
     let cancelled = false;
+    const hydrateSession = walletSessionRef.current;
+    const isHydrationCurrent = () =>
+      !cancelled &&
+      walletSessionRef.current === hydrateSession &&
+      activeWalletAddressRef.current === persisted.userAddress;
 
     const hydratePersistedSession = async () => {
       if (persisted.connectorType === "passkey") {
@@ -463,7 +469,7 @@ export function Web3Provider({
           const { loadPassphraseFromVault, unlockPassphraseSession } =
             await import("../lib/passphraseVault");
           const entry = await loadPassphraseFromVault(persisted.userAddress);
-          if (!cancelled && entry) {
+          if (isHydrationCurrent() && entry) {
             await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
           }
         } catch {
@@ -471,14 +477,15 @@ export function Web3Provider({
         }
       }
 
-      if (cancelled) return;
+      if (!isHydrationCurrent()) return;
       await multiSigState.refreshMultiSigInfo(persisted.userAddress);
+      if (!isHydrationCurrent()) return;
       if (persisted.connectorType !== "demo" && persisted.connectorType !== "mock") {
         await refreshBalance(persisted.userAddress, persisted.connectorType);
       }
-      if (cancelled) return;
+      if (!isHydrationCurrent()) return;
       await refreshTokenAllowance(undefined, "XLM", persisted.userAddress);
-      if (cancelled) return;
+      if (!isHydrationCurrent()) return;
       await syncUserWithBackend(persisted.userAddress);
     };
 
@@ -628,6 +635,7 @@ export function Web3Provider({
       activeWalletAddressRef.current = address;
       activeFundingRunRef.current += 1;
 
+      setIsFundingTestnet(false);
       setUserAddress(address);
       setIsConnected(true);
       setConnectorType(type);

@@ -124,7 +124,12 @@ async function fetchHorizonAccountData(
       !payload ||
       typeof payload !== "object" ||
       !Array.isArray(payload.balances) ||
-      payload.balances.some((entry) => !entry || typeof entry !== "object")
+      payload.balances.some(
+        (entry) =>
+          !entry ||
+          typeof entry !== "object" ||
+          (entry.balance !== undefined && typeof entry.balance !== "string"),
+      )
     ) {
       return { state: "offline", data: null };
     }
