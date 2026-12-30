@@ -1,4 +1,9 @@
-import type { ExecuteSplitResult, SplitRecipientInput, WalletType } from "../../../lib/stellar";
+import type {
+  ExecuteSplitResult,
+  HorizonAccountState,
+  SplitRecipientInput,
+  WalletType,
+} from "../../../lib/stellar";
 import type { SupportedEscrowAssetCode } from "../../../config/stellar";
 import type { ClaimableCampaignItem, BatchClaimReceipt } from "../../../lib/batchClaim";
 import type { SplitPlan } from "../../../lib/commissionSplit";
@@ -43,6 +48,8 @@ export interface Web3ContextType {
   isStellarNetwork: boolean;
   network: string;
   xlmBalance: string;
+  horizonAccountState?: HorizonAccountState | null;
+  isRefreshingBalance?: boolean;
   assetBalances: Record<SupportedEscrowAssetCode, string>;
   connectorType: WalletType | null;
   connectWallet: (

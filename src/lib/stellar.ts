@@ -98,6 +98,10 @@ export interface AssetBalancesResult {
   balances: Record<SupportedEscrowAssetCode, string>;
 }
 
+interface HorizonAccountData {
+  balances?: HorizonAccountBalance[];
+}
+
 export function parseHorizonAccountState(status?: number): HorizonAccountState {
   if (status === 404) return "unfunded";
   if (typeof status === "number" && status >= 200 && status < 300) return "active";
@@ -106,16 +110,16 @@ export function parseHorizonAccountState(status?: number): HorizonAccountState {
 
 async function fetchHorizonAccountData(
   address: string,
-): Promise<{ state: HorizonAccountState; data: any | null }> {
+): Promise<{ state: HorizonAccountState; data: HorizonAccountData | null }> {
   try {
     const response = await rpcFallbackManager.executeHorizonFetchWithFallback(
       (horizonBaseUrl) => `${horizonBaseUrl}/accounts/${address}`,
     );
-    const state = response.ok ? "active" : parseHorizonAccountState(response.status);
+    const state = parseHorizonAccountState(response.status);
     if (state !== "active") {
       return { state, data: null };
     }
-    return { state, data: await response.json() };
+    return { state, data: (await response.json()) as HorizonAccountData };
   } catch (error) {
     console.warn("Error fetching Horizon account:", error);
     return { state: "offline", data: null };
@@ -130,10 +134,10 @@ export async function fetchXlmBalanceWithState(address: string): Promise<XlmBala
   if (state === "offline") {
     return { state, balance: "0.00" };
   }
-  const nativeBalance = data?.balances?.find((b: any) => b.asset_type === "native");
+  const nativeBalance = data?.balances?.find((b) => b.asset_type === "native");
   return {
     state,
-    balance: nativeBalance ? parseFloat(nativeBalance.balance).toFixed(4) : "0.0000",
+    balance: nativeBalance?.balance ? parseFloat(nativeBalance.balance).toFixed(4) : "0.0000",
   };
 }
 
@@ -173,18 +177,18 @@ export async function fetchAssetBalancesWithState(
     };
   }
 
-  const balances = data?.balances || [];
+  const balances = data?.balances ?? [];
 
-  const native = balances.find((b: any) => b.asset_type === "native");
+  const native = balances.find((b) => b.asset_type === "native");
   const usdc = balances.find(
-    (b: any) =>
+    (b) =>
       b.asset_code === "USDC" &&
       (!SUPPORTED_ESCROW_ASSETS.USDC.issuer ||
         b.asset_issuer === SUPPORTED_ESCROW_ASSETS.USDC.issuer),
   );
 
   const eurc = balances.find(
-    (b: any) =>
+    (b) =>
       b.asset_code === "EURC" &&
       (!SUPPORTED_ESCROW_ASSETS.EURC.issuer ||
         b.asset_issuer === SUPPORTED_ESCROW_ASSETS.EURC.issuer),
@@ -193,9 +197,9 @@ export async function fetchAssetBalancesWithState(
   return {
     state,
     balances: {
-      XLM: native ? parseFloat(native.balance).toFixed(4) : "0.00",
-      USDC: usdc ? parseFloat(usdc.balance).toFixed(2) : "0.00",
-      EURC: eurc ? parseFloat(eurc.balance).toFixed(2) : "0.00",
+      XLM: native?.balance ? parseFloat(native.balance).toFixed(4) : "0.00",
+      USDC: usdc?.balance ? parseFloat(usdc.balance).toFixed(2) : "0.00",
+      EURC: eurc?.balance ? parseFloat(eurc.balance).toFixed(2) : "0.00",
     },
   };
 }
@@ -397,6 +401,7 @@ export function calculateSpendableBalance(
 interface HorizonAccountBalance {
   asset_type?: string;
   asset_code?: string;
+  asset_issuer?: string;
   balance?: string;
   selling_liabilities?: string;
 }
@@ -725,15 +730,32 @@ export async function resolveRecipient(
   }
 }
 
+export const FRIENDBOT_REQUEST_TIMEOUT_MS = 15_000;
+
 /**
  * Helper to request friendbot testnet XLM funding for new testnet accounts.
  */
 export async function fundTestnetAccount(address: string): Promise<boolean> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const response = await fetch(`https://friendbot.stellar.org?addr=${address}`);
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error("Friendbot request timed out"));
+      }, FRIENDBOT_REQUEST_TIMEOUT_MS);
+    });
+    const response = await Promise.race([
+      fetch(`https://friendbot.stellar.org?addr=${address}`, {
+        signal: controller.signal,
+      }),
+      timeoutPromise,
+    ]);
     return response.ok;
   } catch {
     return false;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 

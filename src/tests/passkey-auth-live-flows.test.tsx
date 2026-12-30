@@ -49,6 +49,20 @@ vi.mock("../lib/stellar", async (importOriginal) => {
     ...actual,
     fetchXlmBalance: (...args: unknown[]) => mockFetchXlmBalance(...args),
     fetchAssetBalances: (...args: unknown[]) => mockFetchAssetBalances(...args),
+    fetchXlmBalanceWithState: (...args: unknown[]) =>
+      Promise.resolve(mockFetchXlmBalance(...args)).then((balance: string) => ({
+        state: balance.includes("Unfunded")
+          ? "unfunded"
+          : balance === "0.00"
+            ? "offline"
+            : "active",
+        balance,
+      })),
+    fetchAssetBalancesWithState: (...args: unknown[]) =>
+      Promise.resolve(mockFetchAssetBalances(...args)).then((balances: Record<string, string>) => ({
+        state: "active",
+        balances,
+      })),
     fundTestnetAccount: (...args: unknown[]) => mockFundTestnetAccount(...args),
     getTokenAllowanceQuery: vi.fn().mockResolvedValue(0),
     isPausedContractQuery: vi.fn().mockResolvedValue(false),
