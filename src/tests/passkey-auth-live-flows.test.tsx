@@ -111,7 +111,7 @@ describe("Passkey Auth Live Flows (#647, #648, #649, #650)", () => {
     it("exposes isFundingTestnet and fundingError on Web3Context and supports manual retry without re-logging in", async () => {
       const testAddr = Keypair.random().publicKey();
       // Initial balance is unfunded, Friendbot fails on first try (rate-limited)
-      mockFetchXlmBalance.mockResolvedValueOnce("0.0000000 (Unfunded)");
+      mockFetchXlmBalance.mockResolvedValue("0.0000000 (Unfunded)");
       mockFundTestnetAccount.mockResolvedValueOnce(false);
 
       const wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -130,7 +130,7 @@ describe("Passkey Auth Live Flows (#647, #648, #649, #650)", () => {
 
       // Now Friendbot succeeds and Horizon confirms balance > 0 on manual retry
       mockFundTestnetAccount.mockResolvedValueOnce(true);
-      mockFetchXlmBalance.mockResolvedValueOnce("10000.0000");
+      mockFetchXlmBalance.mockResolvedValue("10000.0000");
 
       let retryOk = false;
       await act(async () => {
@@ -145,7 +145,7 @@ describe("Passkey Auth Live Flows (#647, #648, #649, #650)", () => {
 
     it("renders inline Friendbot funding banner on Dashboard and UserMenu with working Retry button", async () => {
       const testAddr = Keypair.random().publicKey();
-      mockFetchXlmBalance.mockResolvedValueOnce("0.0000000 (Unfunded)");
+      mockFetchXlmBalance.mockResolvedValue("0.0000000 (Unfunded)");
       mockFundTestnetAccount.mockResolvedValueOnce(false);
 
       savePersistedWalletSession({
