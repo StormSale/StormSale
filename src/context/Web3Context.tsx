@@ -63,6 +63,8 @@ function hasPositiveXlmBalance(balance?: string | null): boolean {
 
 const FRIENDBOT_POLL_MAX_ATTEMPTS = 6;
 const FRIENDBOT_POLL_INTERVAL_MS = 1500;
+export const FRIENDBOT_RECONCILE_MAX_ATTEMPTS = 3;
+export const FRIENDBOT_RECONCILE_INTERVAL_MS = 500;
 
 export function Web3Provider({
   children,
@@ -109,6 +111,9 @@ export function Web3Provider({
   const [isRefreshingBalance, setIsRefreshingBalance] = useState<boolean>(false);
   const [sep10AuthRequired, setSep10AuthRequired] = useState<boolean>(false);
   const activeFundingRunRef = useRef<number>(0);
+  const activeWalletAddressRef = useRef<string | null>(userAddress);
+  const walletSessionRef = useRef<number>(0);
+  const refreshSeqRef = useRef<number>(0);
 
   const refreshContractPaused = useCallback(async () => {
     if (connectorType === "demo") return;
@@ -216,10 +221,18 @@ export function Web3Provider({
       ) {
         return;
       }
+      const session = walletSessionRef.current;
+      const seq = ++refreshSeqRef.current;
+      const isCurrent = () =>
+        walletSessionRef.current === session &&
+        activeWalletAddressRef.current === address &&
+        refreshSeqRef.current === seq;
+
       setIsRefreshingBalance(true);
       try {
         const xlmResult = await fetchXlmBalanceWithState(address);
         const assetResult = await fetchAssetBalancesWithState(address);
+        if (!isCurrent()) return undefined;
         const state: HorizonAccountState =
           xlmResult.state === "offline" || assetResult.state === "offline"
             ? "offline"
@@ -230,14 +243,20 @@ export function Web3Provider({
         setHorizonAccountState(state);
         setXlmBalance(xlmResult.balance);
         setAssetBalances(assetResult.balances);
+        if (state === "active" && hasPositiveXlmBalance(xlmResult.balance)) {
+          setFundingError(null);
+        }
         return xlmResult.balance;
       } catch (err) {
+        if (!isCurrent()) return undefined;
         console.warn("Could not fetch balance:", err);
         horizonAccountStateRef.current = "offline";
         setHorizonAccountState("offline");
         return undefined;
       } finally {
-        setIsRefreshingBalance(false);
+        if (isCurrent()) {
+          setIsRefreshingBalance(false);
+        }
       }
     },
     [connectorType],
@@ -347,17 +366,26 @@ export function Web3Provider({
       address: string,
       overrideConnector?: WalletType,
       runId?: number,
+      options?: { maxAttempts?: number; intervalMs?: number; stopOnOffline?: boolean },
     ): Promise<boolean> => {
-      for (let attempt = 0; attempt < FRIENDBOT_POLL_MAX_ATTEMPTS; attempt++) {
+      const maxAttempts = options?.maxAttempts ?? FRIENDBOT_POLL_MAX_ATTEMPTS;
+      const intervalMs = options?.intervalMs ?? FRIENDBOT_POLL_INTERVAL_MS;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
         if (runId !== undefined && activeFundingRunRef.current !== runId) {
           return false;
         }
         const bal = await refreshBalance(address, overrideConnector);
+        if (runId !== undefined && activeFundingRunRef.current !== runId) {
+          return false;
+        }
         if (hasPositiveXlmBalance(bal)) {
           return true;
         }
-        if (attempt < FRIENDBOT_POLL_MAX_ATTEMPTS - 1) {
-          await new Promise((resolve) => setTimeout(resolve, FRIENDBOT_POLL_INTERVAL_MS));
+        if (options?.stopOnOffline && horizonAccountStateRef.current === "offline") {
+          return false;
+        }
+        if (attempt < maxAttempts - 1) {
+          await new Promise((resolve) => setTimeout(resolve, intervalMs));
         }
       }
       return false;
@@ -371,9 +399,26 @@ export function Web3Provider({
       setIsFundingTestnet(true);
       setFundingError(null);
       try {
-        const funded = await fundTestnetAccount(address);
+        let timedOut = false;
+        const funded = await fundTestnetAccount(address, {
+          onTimeout: () => {
+            timedOut = true;
+          },
+        });
         if (activeFundingRunRef.current !== runId) return false;
         if (!funded) {
+          if (timedOut) {
+            const reconciled = await pollHorizonUntilFunded(address, overrideConnector, runId, {
+              maxAttempts: FRIENDBOT_RECONCILE_MAX_ATTEMPTS,
+              intervalMs: FRIENDBOT_RECONCILE_INTERVAL_MS,
+              stopOnOffline: true,
+            });
+            if (activeFundingRunRef.current !== runId) return false;
+            if (reconciled) {
+              setFundingError(null);
+              return true;
+            }
+          }
           setFundingError("Friendbot funding failed or was rate-limited. Click Retry to try again.");
           return false;
         }
@@ -578,12 +623,18 @@ export function Web3Provider({
 
       await assertNotSanctioned(address, `wallet-connect:${type}`);
 
+      walletSessionRef.current += 1;
+      const connectSession = walletSessionRef.current;
+      activeWalletAddressRef.current = address;
+      activeFundingRunRef.current += 1;
+
       setUserAddress(address);
       setIsConnected(true);
       setConnectorType(type);
       setFundingError(null);
       setHorizonAccountState(null);
       horizonAccountStateRef.current = null;
+      setIsRefreshingBalance(false);
       setSep10AuthRequired(false);
 
       savePersistedWalletSession({
@@ -595,9 +646,21 @@ export function Web3Provider({
       });
 
       await multiSigState.refreshMultiSigInfo(address);
+      if (
+        walletSessionRef.current !== connectSession ||
+        activeWalletAddressRef.current !== address
+      ) {
+        return;
+      }
 
       if (type !== "demo" && type !== "mock") {
         const balance = await refreshBalance(address, type);
+        if (
+          walletSessionRef.current !== connectSession ||
+          activeWalletAddressRef.current !== address
+        ) {
+          return;
+        }
         if (
           (type === "passkey" || type === "passphrase") &&
           STELLAR_CONFIG.network === "TESTNET" &&
@@ -608,6 +671,12 @@ export function Web3Provider({
         }
       }
       await refreshTokenAllowance(undefined, "XLM", address);
+      if (
+        walletSessionRef.current !== connectSession ||
+        activeWalletAddressRef.current !== address
+      ) {
+        return;
+      }
       await syncUserWithBackend(address);
     } catch (error) {
       console.error("Wallet connection failed:", error);
@@ -616,6 +685,9 @@ export function Web3Provider({
   };
 
   const disconnectWallet = () => {
+    walletSessionRef.current += 1;
+    activeWalletAddressRef.current = null;
+    refreshSeqRef.current += 1;
     activeFundingRunRef.current += 1;
     setUserAddress(null);
     setUserRole(null);

@@ -314,6 +314,7 @@ function WalletUserMenu({
                   data-testid="usermenu-retry-balance-refresh"
                   disabled={Boolean(isRefreshingBalance)}
                   onClick={() => {
+                    triggerRef.current?.focus();
                     void refreshBalances?.();
                   }}
                   className="mt-2 inline-flex items-center gap-1 rounded-md bg-red-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-red-500 disabled:opacity-60"

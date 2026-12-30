@@ -54,7 +54,7 @@ import {
   FRIENDBOT_REQUEST_TIMEOUT_MS,
   parseHorizonAccountState,
 } from "../lib/stellar";
-import { Web3Provider, useWeb3 } from "../context/Web3Context";
+import { FRIENDBOT_RECONCILE_INTERVAL_MS, Web3Provider, useWeb3 } from "../context/Web3Context";
 import { UserMenu } from "../components/shared/UserMenu";
 
 function jsonResponse(status: number, body: unknown = {}): Response {
@@ -272,7 +272,7 @@ describe("State-aware Horizon balance functions and Friendbot helper (#656)", ()
       balances: { XLM: "12.5000", USDC: "250.56", EURC: "0.00" },
     });
 
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, {}));
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { balances: [] }));
     expect(await fetchAssetBalancesWithState("GTEST")).toEqual({
       state: "active",
       balances: { XLM: "0.00", USDC: "0.00", EURC: "0.00" },
@@ -397,6 +397,65 @@ describe("State-aware Horizon balance functions and Friendbot helper (#656)", ()
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("returns offline state and legacy zero-balance fallbacks for malformed 200 Horizon payloads", async () => {
+    const malformedPayloads: unknown[] = [
+      { balances: {} },
+      {},
+      { balances: null },
+      { balances: [null] },
+      { balances: ["native"] },
+      null,
+      [],
+    ];
+
+    for (const payload of malformedPayloads) {
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValue(jsonResponse(200, payload));
+
+      expect(await fetchXlmBalanceWithState("GMALFORMED")).toEqual({
+        state: "offline",
+        balance: "0.00",
+      });
+      expect(await fetchAssetBalancesWithState("GMALFORMED")).toEqual({
+        state: "offline",
+        balances: { XLM: "0.00", USDC: "0.00", EURC: "0.00" },
+      });
+      await expect(fetchXlmBalance("GMALFORMED")).resolves.toBe("0.00");
+      await expect(fetchAssetBalances("GMALFORMED")).resolves.toEqual({
+        XLM: "0.00",
+        USDC: "0.00",
+        EURC: "0.00",
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    }
+  });
+
+  it("notifies onTimeout only on ambiguous Friendbot timeouts and never on fast HTTP failures", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementation(() => new Promise<Response>(() => {}));
+      const onTimeout = vi.fn();
+      const pending = fundTestnetAccount("GTIMEOUTCB", { onTimeout });
+      expect(onTimeout).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(FRIENDBOT_REQUEST_TIMEOUT_MS);
+      expect(await pending).toBe(false);
+      expect(onTimeout).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const onHttpFailureTimeout = vi.fn();
+    fetchMock.mockResolvedValueOnce(jsonResponse(400, { detail: "Too many requests" }));
+    expect(await fundTestnetAccount("GRATELIMIT", { onTimeout: onHttpFailureTimeout })).toBe(false);
+    expect(onHttpFailureTimeout).not.toHaveBeenCalled();
+
+    const onOkTimeout = vi.fn();
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { detail: "Account created" }));
+    expect(await fundTestnetAccount("GOKCB", { onTimeout: onOkTimeout })).toBe(true);
+    expect(onOkTimeout).not.toHaveBeenCalled();
   });
 });
 
@@ -635,6 +694,12 @@ describe("Web3Context + UserMenu integration with real Horizon fetchers (#656)",
         await vi.advanceTimersByTimeAsync(FRIENDBOT_REQUEST_TIMEOUT_MS);
       });
 
+      for (let i = 0; i < 4; i++) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(FRIENDBOT_RECONCILE_INTERVAL_MS);
+        });
+      }
+
       expect(readProbe().isFundingTestnet).toBe(false);
       expect(String(readProbe().fundingError)).toMatch(/rate-limited|failed/i);
       expect(screen.getByTestId("usermenu-friendbot-status").getAttribute("role")).toBe("alert");
@@ -821,6 +886,328 @@ describe("Web3Context + UserMenu integration with real Horizon fetchers (#656)",
       }
     }
 
+    unmount();
+  });
+
+  it("reconciles Horizon after an ambiguous Friendbot timeout without resubmitting Friendbot", async () => {
+    let createdOnChain = false;
+    horizonScript.account = () =>
+      createdOnChain
+        ? jsonResponse(200, accountPayload("88.25"))
+        : jsonResponse(404, { detail: "not found" });
+    horizonScript.friendbot = () => new Promise<Response>(() => {});
+    persistSession();
+
+    const { result, unmount } = renderHook(() => useWeb3(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <Web3Provider>{children}</Web3Provider>
+      ),
+    });
+    await waitFor(() => {
+      expect(result.current.horizonAccountState).toBe("unfunded");
+    });
+
+    vi.useFakeTimers();
+    try {
+      let settled = false;
+      let ok = false;
+      let fundingPromise: Promise<boolean> = Promise.resolve(false);
+      act(() => {
+        fundingPromise = result.current.requestFriendbotFunding().then((value) => {
+          settled = true;
+          ok = value;
+          return value;
+        });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(friendbotCalls).toHaveLength(1);
+      expect(result.current.isFundingTestnet).toBe(true);
+
+      createdOnChain = true;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FRIENDBOT_REQUEST_TIMEOUT_MS - 1000);
+      });
+      expect(settled).toBe(false);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+        for (let i = 0; i < 20 && !settled; i++) {
+          await vi.advanceTimersByTimeAsync(10);
+        }
+      });
+      expect(settled).toBe(true);
+      await act(async () => {
+        await fundingPromise;
+      });
+
+      expect(ok).toBe(true);
+      expect(friendbotCalls).toHaveLength(1);
+      expect(result.current.horizonAccountState).toBe("active");
+      expect(result.current.xlmBalance).toBe("88.2500");
+      expect(result.current.fundingError).toBeNull();
+      expect(result.current.isFundingTestnet).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      unmount();
+    }
+  });
+
+  it("stops ambiguous-timeout reconciliation when Horizon is offline and keeps failure state visible", async () => {
+    horizonScript.account = () => jsonResponse(404);
+    persistSession();
+
+    const { result, unmount } = renderHook(() => useWeb3(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <Web3Provider>{children}</Web3Provider>
+      ),
+    });
+    await waitFor(() => {
+      expect(result.current.horizonAccountState).toBe("unfunded");
+    });
+
+    horizonScript.account = () => jsonResponse(503, { detail: "Horizon down" });
+    horizonScript.friendbot = () => new Promise<Response>(() => {});
+
+    vi.useFakeTimers();
+    try {
+      let settled = false;
+      let ok = true;
+      let fundingPromise: Promise<boolean> = Promise.resolve(false);
+      act(() => {
+        fundingPromise = result.current.requestFriendbotFunding().then((value) => {
+          settled = true;
+          ok = value;
+          return value;
+        });
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(FRIENDBOT_REQUEST_TIMEOUT_MS);
+        for (let i = 0; i < 20 && !settled; i++) {
+          await vi.advanceTimersByTimeAsync(10);
+        }
+      });
+      expect(settled).toBe(true);
+      await act(async () => {
+        await fundingPromise;
+      });
+
+      expect(ok).toBe(false);
+      expect(friendbotCalls).toHaveLength(1);
+      expect(String(result.current.fundingError)).toMatch(/rate-limited|failed/i);
+      expect(result.current.horizonAccountState).toBe("offline");
+      expect(result.current.isFundingTestnet).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      unmount();
+    }
+  });
+
+  it("clears an obsolete Friendbot error only after refresh confirms active positive balance", async () => {
+    horizonScript.account = () => jsonResponse(404);
+    horizonScript.friendbot = () => jsonResponse(400, { detail: "Too many requests" });
+    persistSession();
+
+    renderWithProvider();
+    await waitFor(() => {
+      expect(readProbe().horizonAccountState).toBe("unfunded");
+    });
+    openMenu();
+
+    fireEvent.click(screen.getByTestId("usermenu-activate-friendbot"));
+    await waitFor(() => {
+      expect(readProbe().fundingError).toBeTruthy();
+      expect(screen.getByTestId("usermenu-friendbot-status").getAttribute("role")).toBe("alert");
+    });
+    expect(screen.getByTestId("usermenu-retry-friendbot")).toBeTruthy();
+
+    horizonScript.account = () => jsonResponse(200, accountPayload("12.75"));
+    fireEvent.click(screen.getByTestId("probe-refresh"));
+
+    await waitFor(() => {
+      expect(readProbe().horizonAccountState).toBe("active");
+      expect(readProbe().fundingError).toBeNull();
+      expect(screen.getByTestId("user-xlm-balance").textContent).toBe("12.7500 XLM");
+    });
+    expect(screen.queryByTestId("usermenu-friendbot-status")).toBeNull();
+    expect(friendbotCalls).toHaveLength(1);
+
+    horizonScript.account = () => jsonResponse(404);
+    fireEvent.click(screen.getByTestId("probe-friendbot"));
+    await waitFor(() => {
+      expect(readProbe().fundingError).toBeTruthy();
+    });
+
+    horizonScript.account = () => jsonResponse(503, { detail: "Horizon down" });
+    fireEvent.click(screen.getByTestId("probe-refresh"));
+    await waitFor(() => {
+      expect(readProbe().horizonAccountState).toBe("offline");
+    });
+    expect(readProbe().fundingError).toBeTruthy();
+    expect(screen.getByTestId("usermenu-horizon-offline")).toBeTruthy();
+  });
+
+  it("moves focus to the menu trigger before retrying Horizon balance refresh", async () => {
+    horizonScript.account = () => jsonResponse(503, { detail: "Horizon down" });
+    persistSession();
+
+    renderWithProvider();
+    await waitFor(() => {
+      expect(readProbe().horizonAccountState).toBe("offline");
+    });
+    openMenu();
+    const menuTrigger = screen.getByRole("button", { name: /Account menu for/i });
+
+    let activeDuringFetch: Element | null = null;
+    horizonScript.account = () => {
+      if (activeDuringFetch === null) activeDuringFetch = document.activeElement;
+      return jsonResponse(200, accountPayload("15.00"));
+    };
+
+    const retryBtn = screen.getByTestId("usermenu-retry-balance-refresh") as HTMLButtonElement;
+    retryBtn.focus();
+    expect(document.activeElement).toBe(retryBtn);
+    fireEvent.click(retryBtn);
+
+    expect(document.activeElement).toBe(menuTrigger);
+    expect(activeDuringFetch).toBe(menuTrigger);
+    await waitFor(() => {
+      expect(readProbe().horizonAccountState).toBe("active");
+    });
+  });
+
+  it("ignores refresh completions that belong to a wallet replaced by connectWallet", async () => {
+    const addressA = Keypair.random().publicKey();
+    const addressB = Keypair.random().publicKey();
+    let addressACalls = 0;
+    let resolveAssetA: ((res: Response) => void) | undefined;
+
+    horizonScript.account = () => {
+      const url = horizonCalls[horizonCalls.length - 1] ?? "";
+      if (url.includes(addressA)) {
+        addressACalls++;
+        if (addressACalls === 1) return jsonResponse(404);
+        if (addressACalls === 2) {
+          return new Promise<Response>((resolve) => {
+            resolveAssetA = resolve;
+          });
+        }
+      }
+      return jsonResponse(200, accountPayload("25.00"));
+    };
+
+    const { result, unmount } = renderHook(() => useWeb3(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <Web3Provider initialUserAddress={addressA}>{children}</Web3Provider>
+      ),
+    });
+
+    let refreshA: Promise<unknown> = Promise.resolve();
+    act(() => {
+      refreshA = result.current.refreshBalances();
+    });
+    await act(async () => {
+      for (let i = 0; i < 20 && !resolveAssetA; i++) {
+        await Promise.resolve();
+      }
+    });
+    expect(typeof resolveAssetA).toBe("function");
+    expect(result.current.isRefreshingBalance).toBe(true);
+
+    await act(async () => {
+      await result.current.connectWallet("passkey", addressB);
+    });
+
+    expect(result.current.userAddress).toBe(addressB);
+    expect(result.current.horizonAccountState).toBe("active");
+    expect(result.current.xlmBalance).toBe("25.0000");
+    expect(result.current.isRefreshingBalance).toBe(false);
+
+    await act(async () => {
+      resolveAssetA!(jsonResponse(404));
+      await refreshA;
+    });
+
+    expect(result.current.userAddress).toBe(addressB);
+    expect(result.current.horizonAccountState).toBe("active");
+    expect(result.current.xlmBalance).toBe("25.0000");
+    expect(result.current.isRefreshingBalance).toBe(false);
+    unmount();
+  });
+
+  it("supersedes overlapping refreshes for the same wallet and ignores refreshes after disconnect", async () => {
+    const addressA = Keypair.random().publicKey();
+    let deferFetches = false;
+    const pendingResolvers: Array<(res: Response) => void> = [];
+
+    horizonScript.account = () => {
+      if (deferFetches) {
+        return new Promise<Response>((resolve) => {
+          pendingResolvers.push(resolve);
+        });
+      }
+      return jsonResponse(200, accountPayload("25.00"));
+    };
+
+    const { result, unmount } = renderHook(() => useWeb3(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <Web3Provider initialUserAddress={addressA}>{children}</Web3Provider>
+      ),
+    });
+
+    deferFetches = true;
+    let firstRefresh: Promise<unknown> = Promise.resolve();
+    act(() => {
+      firstRefresh = result.current.refreshBalances();
+    });
+    await act(async () => {
+      for (let i = 0; i < 20 && pendingResolvers.length < 1; i++) {
+        await Promise.resolve();
+      }
+    });
+    expect(pendingResolvers.length).toBeGreaterThanOrEqual(1);
+
+    deferFetches = false;
+    await act(async () => {
+      await result.current.refreshBalances();
+    });
+    expect(result.current.xlmBalance).toBe("25.0000");
+
+    deferFetches = false;
+    await act(async () => {
+      pendingResolvers[0]!(jsonResponse(200, accountPayload("5.00")));
+      await firstRefresh;
+    });
+    expect(result.current.xlmBalance).toBe("25.0000");
+    expect(result.current.isRefreshingBalance).toBe(false);
+
+    deferFetches = true;
+    pendingResolvers.length = 0;
+    let thirdRefresh: Promise<unknown> = Promise.resolve();
+    act(() => {
+      thirdRefresh = result.current.refreshBalances();
+    });
+    await act(async () => {
+      for (let i = 0; i < 20 && pendingResolvers.length < 1; i++) {
+        await Promise.resolve();
+      }
+    });
+    deferFetches = false;
+    act(() => {
+      result.current.disconnectWallet();
+    });
+
+    await act(async () => {
+      pendingResolvers[0]!(jsonResponse(200, accountPayload("999.00")));
+      await thirdRefresh;
+    });
+    expect(result.current.userAddress).toBeNull();
+    expect(result.current.xlmBalance).toBe("0.00");
+    expect(result.current.horizonAccountState).toBeNull();
+    expect(result.current.isRefreshingBalance).toBe(false);
     unmount();
   });
 });
