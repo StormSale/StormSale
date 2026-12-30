@@ -183,6 +183,14 @@ describe("State-aware Horizon balance functions and Friendbot helper (#656)", ()
 
     expect(await fetchXlmBalanceWithState("GTEST")).toEqual({ state: "offline", balance: "0.00" });
     expect(fetchMock.mock.calls.length).toBe(DEFAULT_HORIZON_NODES.length);
+
+    fetchMock.mockClear();
+    const assets = await fetchAssetBalancesWithState("GTEST");
+    expect(assets).toEqual({
+      state: "offline",
+      balances: { XLM: "0.00", USDC: "0.00", EURC: "0.00" },
+    });
+    expect(fetchMock.mock.calls.length).toBe(DEFAULT_HORIZON_NODES.length);
   });
 
   it("fails over from an unreachable primary node to a healthy secondary node and reports active", async () => {
@@ -195,6 +203,24 @@ describe("State-aware Horizon balance functions and Friendbot helper (#656)", ()
 
     expect(result).toEqual({ state: "active", balance: "77.7000" });
     expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    fetchMock.mockReset();
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(503, { detail: "Service Unavailable" }))
+      .mockResolvedValueOnce(
+        jsonResponse(
+          200,
+          accountPayload("8.25", [
+            { asset_code: "USDC", asset_issuer: ISSUER_USDC, balance: "31.50" },
+          ]),
+        ),
+      );
+    const assets = await fetchAssetBalancesWithState("GTEST");
+    expect(assets).toEqual({
+      state: "active",
+      balances: { XLM: "8.2500", USDC: "31.50", EURC: "0.00" },
+    });
+    expect(fetchMock.mock.calls.length).toBe(2);
   });
 
   it("handles response.json() failures on 2xx responses as offline", async () => {
