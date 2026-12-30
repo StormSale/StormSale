@@ -1,13 +1,14 @@
 import { createContext, useContext, useState, useCallback, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
-  fetchXlmBalance,
-  fetchAssetBalances,
+  fetchXlmBalanceWithState,
+  fetchAssetBalancesWithState,
   approveTokenAllowance as approveTokenAllowanceCall,
   fundTestnetAccount,
   getTokenAllowanceQuery,
   approveTokenContractCall,
   isPausedContractQuery,
+  type HorizonAccountState,
   type WalletType,
 } from "../lib/stellar";
 import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
@@ -103,6 +104,9 @@ export function Web3Provider({
   const [isContractPaused, setIsContractPaused] = useState<boolean>(false);
   const [isFundingTestnet, setIsFundingTestnet] = useState<boolean>(false);
   const [fundingError, setFundingError] = useState<string | null>(null);
+  const [horizonAccountState, setHorizonAccountState] = useState<HorizonAccountState | null>(null);
+  const horizonAccountStateRef = useRef<HorizonAccountState | null>(null);
+  const [isRefreshingBalance, setIsRefreshingBalance] = useState<boolean>(false);
   const [sep10AuthRequired, setSep10AuthRequired] = useState<boolean>(false);
   const activeFundingRunRef = useRef<number>(0);
 
@@ -212,15 +216,28 @@ export function Web3Provider({
       ) {
         return;
       }
+      setIsRefreshingBalance(true);
       try {
-        const bal = await fetchXlmBalance(address);
-        setXlmBalance(bal);
-        const multi = await fetchAssetBalances(address);
-        setAssetBalances(multi);
-        return bal;
+        const xlmResult = await fetchXlmBalanceWithState(address);
+        const assetResult = await fetchAssetBalancesWithState(address);
+        const state: HorizonAccountState =
+          xlmResult.state === "offline" || assetResult.state === "offline"
+            ? "offline"
+            : xlmResult.state === "unfunded" || assetResult.state === "unfunded"
+              ? "unfunded"
+              : "active";
+        horizonAccountStateRef.current = state;
+        setHorizonAccountState(state);
+        setXlmBalance(xlmResult.balance);
+        setAssetBalances(assetResult.balances);
+        return xlmResult.balance;
       } catch (err) {
         console.warn("Could not fetch balance:", err);
+        horizonAccountStateRef.current = "offline";
+        setHorizonAccountState("offline");
         return undefined;
+      } finally {
+        setIsRefreshingBalance(false);
       }
     },
     [connectorType],
@@ -565,6 +582,8 @@ export function Web3Provider({
       setIsConnected(true);
       setConnectorType(type);
       setFundingError(null);
+      setHorizonAccountState(null);
+      horizonAccountStateRef.current = null;
       setSep10AuthRequired(false);
 
       savePersistedWalletSession({
@@ -582,6 +601,7 @@ export function Web3Provider({
         if (
           (type === "passkey" || type === "passphrase") &&
           STELLAR_CONFIG.network === "TESTNET" &&
+          horizonAccountStateRef.current !== "offline" &&
           !hasPositiveXlmBalance(balance)
         ) {
           void runFriendbotFunding(address, type);
@@ -603,6 +623,9 @@ export function Web3Provider({
     setConnectorType(null);
     setIsFundingTestnet(false);
     setFundingError(null);
+    setHorizonAccountState(null);
+    horizonAccountStateRef.current = null;
+    setIsRefreshingBalance(false);
     setSep10AuthRequired(false);
     setXlmBalance("0.00");
     setAssetBalances({
@@ -645,6 +668,8 @@ export function Web3Provider({
 
   const requestFriendbotFunding = async (): Promise<boolean> => {
     if (!userAddress) return false;
+    if (connectorType === "demo" || connectorType === "mock") return false;
+    if (network.toUpperCase() !== "TESTNET") return false;
     return runFriendbotFunding(userAddress, connectorType ?? undefined);
   };
 
@@ -691,6 +716,8 @@ export function Web3Provider({
         isStellarNetwork: network.toUpperCase() === "TESTNET" || network.toUpperCase() === "PUBLIC",
         network,
         xlmBalance,
+        horizonAccountState,
+        isRefreshingBalance,
         assetBalances,
         connectorType,
         connectWallet,
