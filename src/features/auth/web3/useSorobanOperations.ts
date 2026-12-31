@@ -8,6 +8,8 @@ import {
   decodeSorobanContractError,
   auditSaleContractCall,
   executeSplitContractCall,
+  getSplitContractQuery,
+  type SplitRecipientInput,
   type WalletType,
 } from "../../../lib/stellar";
 import { topUpCampaignEscrowContractCall } from "../../../lib/escrowTopUp";
@@ -592,24 +594,15 @@ export function useSorobanOperations({
     );
   };
 
-  const executeSplitOnChain = async (campaignId: number, amount: number) => {
-    if (!userAddress) throw new Error("Wallet not connected");
-    return executeWithOptimismAndQueue(
-      "execute_split",
-      `Execute commission split for Campaign #${campaignId}`,
-      () => ({
-        previousSnapshot: {
-          xlmBalance,
-          assetBalances: { ...assetBalances },
-          tokenAllowance,
-        },
-      }),
-      async () => {
-        if (!connectorType) throw new Error("Wallet not connected");
-        const signerMode: WalletType = isSandboxConnector(connectorType) ? "demo" : connectorType;
-        return executeSplitContractCall(userAddress, campaignId, amount, signerMode);
-      },
-    );
+  const executeSplitOnChain = async (
+    assetCode: SupportedEscrowAssetCode,
+    totalAmount: number,
+    recipients: SplitRecipientInput[],
+  ) => {
+    if (!userAddress || !connectorType) {
+      throw new Error("Wallet must be connected to execute split");
+    }
+    return executeSplitContractCall(userAddress, assetCode, totalAmount, recipients, connectorType);
   };
 
   return {
@@ -621,6 +614,7 @@ export function useSorobanOperations({
     batchClaimPayoutsOnChain,
     auditSaleOnChain,
     executeSplitOnChain,
+    getSplitContractQuery,
     factoryContract,
     getCampaignContract,
   };

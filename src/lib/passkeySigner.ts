@@ -1,5 +1,6 @@
 import {
   Keypair,
+  StrKey,
   TransactionBuilder,
   FeeBumpTransaction,
   Transaction,
@@ -15,6 +16,7 @@ import {
   zeroizeBytes,
   deriveKeypairFromPassphrase,
   loadPassphraseFromVault,
+  savePassphraseToVault,
   type EncryptedVaultEnvelope,
 } from "./passphraseVault";
 
@@ -55,6 +57,39 @@ export class PasskeyUnsupportedError extends Error {
   }
 }
 
+export class PasskeyAuthCancelledError extends Error {
+  public readonly code = "PASSKEY_CANCELLED" as const;
+
+  constructor(
+    message: string = "Biometric Passkey authentication was cancelled.",
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = "PasskeyAuthCancelledError";
+  }
+}
+
+export class PasskeyAuthExpiredError extends Error {
+  public readonly code = "PASSKEY_EXPIRED" as const;
+
+  constructor(
+    message: string = "Biometric Passkey authentication timed out or expired.",
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = "PasskeyAuthExpiredError";
+  }
+}
+
+export class PasskeyVerificationError extends Error {
+  public readonly code = "PASSKEY_VERIFICATION_FAILED" as const;
+
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "PasskeyVerificationError";
+  }
+}
+
 export const LEGACY_VAULT_STORAGE_KEY = "stormsale_passkey_vault_v1";
 export const VAULT_STORAGE_KEY = "stormsale_passkey_vault_v2";
 const DEVICE_WRAP_KEY_STORAGE = "stormsale_device_wrap_key_v2";
@@ -76,6 +111,14 @@ function getWebCrypto(): Crypto {
 function isProductionBuild(): boolean {
   try {
     return Boolean(import.meta.env?.PROD);
+  } catch {
+    return false;
+  }
+}
+
+function isTestModeBuild(): boolean {
+  try {
+    return import.meta.env?.MODE === "test";
   } catch {
     return false;
   }
@@ -497,15 +540,61 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
   let assertion: PublicKeyCredential | null;
   try {
     assertion = (await navigator.credentials.get(getOptions)) as PublicKeyCredential | null;
-  } catch {
-    throw new Error("Biometric Passkey authentication was cancelled.");
+  } catch (err: unknown) {
+    const errName =
+      err && typeof err === "object" && "name" in err ? String((err as { name: unknown }).name) : "";
+    const errMsg = err instanceof Error ? err.message : "";
+    if (errName === "TimeoutError" || /timeout|expired/i.test(errMsg)) {
+      throw new PasskeyAuthExpiredError("Biometric Passkey authentication timed out or expired.", {
+        cause: err,
+      });
+    }
+    if (
+      errName === "AbortError" ||
+      errName === "NotAllowedError" ||
+      /cancel|abort|notallowed/i.test(errMsg)
+    ) {
+      throw new PasskeyAuthCancelledError("Biometric Passkey authentication was cancelled.", {
+        cause: err,
+      });
+    }
+    throw new Error(
+      `Biometric Passkey authentication failed: ${errMsg || "unexpected WebAuthn error"}`,
+      { cause: err },
+    );
   }
 
   if (!assertion) {
-    throw new Error("Biometric Passkey authentication was cancelled.");
+    throw new PasskeyAuthCancelledError();
   }
 
   const authResponse = assertion.response as AuthenticatorAssertionResponse;
+  const expectedChallengeBase64Url = bufferToBase64Url(challenge.slice().buffer);
+
+  // If the authenticator returned a JSON clientDataJSON payload, verify its type and challenge
+  // match the requested transaction/auth challenge so replayed or mismatched assertions fail closed.
+  if (authResponse?.clientDataJSON) {
+    const clientDataText = new TextDecoder().decode(new Uint8Array(authResponse.clientDataJSON));
+    if (clientDataText.trim().startsWith("{")) {
+      let parsedClientData: { type?: unknown; challenge?: unknown };
+      try {
+        parsedClientData = JSON.parse(clientDataText) as { type?: unknown; challenge?: unknown };
+      } catch (err) {
+        throw new PasskeyVerificationError("Malformed WebAuthn clientDataJSON payload.", {
+          cause: err,
+        });
+      }
+      if (parsedClientData.type !== "webauthn.get") {
+        throw new PasskeyVerificationError("Unexpected WebAuthn clientDataJSON ceremony type.");
+      }
+      if (parsedClientData.challenge !== expectedChallengeBase64Url) {
+        throw new PasskeyVerificationError(
+          "WebAuthn assertion challenge does not match the expected transaction payload.",
+        );
+      }
+    }
+  }
+
   const rawId = bufferToBase64Url(assertion.rawId);
 
   let matchedRecord = vault.find((v) => v.credentialId === rawId);
@@ -533,26 +622,121 @@ export async function authenticateWithPasskey(challengeBytes?: Uint8Array): Prom
   };
 }
 
+function unwrapXdrBytes(val: unknown): Uint8Array | null {
+  if (val instanceof Uint8Array) return val;
+  if (val && typeof val === "object" && "value" in val) {
+    const inner = (val as { value: unknown }).value;
+    if (inner instanceof Uint8Array) return inner;
+  }
+  return null;
+}
+
+/**
+ * Verifies that a signed Stellar/Soroban transaction XDR carries a valid Ed25519
+ * signature over the network-specific transaction hash.
+ * When `expectedSignerAddress` is supplied, verifies against that exact public key
+ * using `@stellar/stellar-sdk` `Keypair.verify`.
+ */
+export function verifyTransactionSignature(
+  signedXdr: string,
+  networkPassphrase: string = STELLAR_CONFIG.networkPassphrase,
+  expectedSignerAddress?: string,
+): Transaction | FeeBumpTransaction {
+  if (!networkPassphrase || !networkPassphrase.trim()) {
+    throw new PasskeyVerificationError("Network passphrase is required for signature verification.");
+  }
+
+  let parsedTx: Transaction | FeeBumpTransaction;
+  try {
+    parsedTx = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
+  } catch (err: unknown) {
+    throw new PasskeyVerificationError(
+      `Invalid signed transaction XDR: ${err instanceof Error ? err.message : "parse error"}`,
+      { cause: err },
+    );
+  }
+
+  const signatures = parsedTx.signatures ?? [];
+  if (signatures.length === 0) {
+    throw new PasskeyVerificationError("Transaction envelope has no attached signatures.");
+  }
+
+  const payloadHash = Buffer.from(parsedTx.hash());
+
+  if (expectedSignerAddress) {
+    if (!StrKey.isValidEd25519PublicKey(expectedSignerAddress)) {
+      throw new PasskeyVerificationError("Expected signer address is not a valid Stellar G... key.");
+    }
+    const verifier = Keypair.fromPublicKey(expectedSignerAddress);
+    const expectedHint = Buffer.from(verifier.signatureHint());
+
+    const matched = signatures.some((decorated) => {
+      const hintBytes = unwrapXdrBytes(decorated.hint);
+      const sigBytes = unwrapXdrBytes(decorated.signature);
+      if (!hintBytes || !sigBytes || sigBytes.length !== 64) {
+        return false;
+      }
+      if (Buffer.compare(Buffer.from(hintBytes), expectedHint) !== 0) {
+        return false;
+      }
+      return verifier.verify(payloadHash, Buffer.from(sigBytes));
+    });
+
+    if (!matched) {
+      throw new PasskeyVerificationError(
+        "Transaction signature failed Ed25519 verification for the expected Stellar account.",
+      );
+    }
+  } else {
+    const hasWellFormedSig = signatures.some((decorated) => {
+      const sigBytes = unwrapXdrBytes(decorated.signature);
+      return Boolean(sigBytes && sigBytes.length === 64);
+    });
+    if (!hasWellFormedSig) {
+      throw new PasskeyVerificationError("Transaction envelope contains malformed signature bytes.");
+    }
+  }
+
+  return parsedTx;
+}
+
 /**
  * Authenticates via Passkey (binding tx.hash() directly as the WebAuthn challenge)
  * and signs a prepared Stellar/Soroban transaction XDR.
+ * Verifies signer identity, signature attachment, and Ed25519 validity before returning.
  * Raw Ed25519 seed Uint8Array buffers are zeroized in a finally block immediately after signing.
  */
 export async function signXdrWithPasskey(
   preparedXdr: string,
   networkPassphrase: string = STELLAR_CONFIG.networkPassphrase,
 ): Promise<string> {
+  if (!networkPassphrase || !networkPassphrase.trim()) {
+    throw new PasskeyVerificationError("Network passphrase is required for passkey signing.");
+  }
+
   const tx = TransactionBuilder.fromXDR(preparedXdr, networkPassphrase);
   const txHash = new Uint8Array(tx.hash());
 
   const { record } = await authenticateWithPasskey(txHash);
+  if (!StrKey.isValidEd25519PublicKey(record.stellarAddress)) {
+    throw new PasskeyVerificationError("Passkey record does not contain a valid Stellar address.");
+  }
 
   let rawSeed: Uint8Array | null = null;
   let wrappingSecret: Uint8Array | null = null;
+  let signedXdr: string;
   try {
     if (record.encryptedSeed) {
       wrappingSecret = getOrCreateDeviceWrappingSecret();
       rawSeed = await decryptVaultData(record.encryptedSeed, wrappingSecret);
+      const keypair = Keypair.fromRawEd25519Seed(Buffer.from(rawSeed));
+      if (keypair.publicKey() !== record.stellarAddress) {
+        throw new PasskeyVerificationError(
+          "Decrypted passkey seed does not match the account address.",
+        );
+      }
+      tx.sign(keypair);
+      signedXdr = tx.toXDR();
     } else {
       // Records bound without an encrypted seed (e.g. passphrase recovery)
       // sign via the address-checked passphrase vault entry.
@@ -560,30 +744,46 @@ export async function signXdrWithPasskey(
       if (entry) {
         const vaultKeypair = await deriveKeypairFromPassphrase(entry.passphrase);
         if (vaultKeypair.publicKey() !== record.stellarAddress) {
-          throw new Error("Passphrase vault entry does not match the passkey account address.");
+          throw new PasskeyVerificationError(
+            "Passphrase vault entry does not match the passkey account address.",
+          );
         }
         tx.sign(vaultKeypair);
-        return tx.toXDR();
-      }
-      if (!isExplicitMockAllowed()) {
+        signedXdr = tx.toXDR();
+      } else if (isTestModeBuild() && isExplicitMockAllowed()) {
+        // Explicit unit-test sandbox only; disabled in development and production builds.
+        rawSeed = deriveLegacyRawSeedFromPasskey(record.publicKeySpki);
+        const keypair = Keypair.fromRawEd25519Seed(Buffer.from(rawSeed));
+        if (keypair.publicKey() !== record.stellarAddress) {
+          throw new PasskeyVerificationError(
+            "Derived passkey keypair does not match the account address.",
+          );
+        }
+        tx.sign(keypair);
+        signedXdr = tx.toXDR();
+      } else {
         throw new Error(
           "This legacy passkey record has no encrypted signing seed. Recover with your 12-word passphrase to bind a signing key.",
         );
       }
-      // Explicit mock/demo sandbox only; never a real signature.
-      rawSeed = deriveLegacyRawSeedFromPasskey(record.publicKeySpki);
     }
-
-    const keypair = Keypair.fromRawEd25519Seed(Buffer.from(rawSeed));
-    if (record.encryptedSeed && keypair.publicKey() !== record.stellarAddress) {
-      throw new Error("Decrypted passkey seed does not match the account address.");
-    }
-    tx.sign(keypair);
-    return tx.toXDR();
   } finally {
     zeroizeBytes(rawSeed);
     zeroizeBytes(wrappingSecret);
   }
+
+  const verifiedTx = verifyTransactionSignature(
+    signedXdr,
+    networkPassphrase,
+    record.stellarAddress,
+  );
+  if (Buffer.compare(Buffer.from(verifiedTx.hash()), Buffer.from(txHash)) !== 0) {
+    throw new PasskeyVerificationError(
+      "Signed transaction hash does not match the original prepared transaction.",
+    );
+  }
+
+  return signedXdr;
 }
 
 /**
@@ -718,4 +918,313 @@ export async function verifyPasskeyBiometric(stellarAddress?: string): Promise<b
     if (!hasLinked) return false;
   }
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Encrypted Passkey Vault Backup Export & Restore (.stormkey.json) (#648)
+// ---------------------------------------------------------------------------
+
+export const PASSKEY_BACKUP_FORMAT = "stormsale-passkey-vault-backup" as const;
+export const PASSKEY_BACKUP_VERSION = 1 as const;
+export const PASSKEY_BACKUP_EXTENSION = ".stormkey.json";
+export const PASSKEY_BACKUP_MIN_PASSWORD_LENGTH = 6;
+
+export interface EncryptedPasskeyBackupFile {
+  format: typeof PASSKEY_BACKUP_FORMAT;
+  version: typeof PASSKEY_BACKUP_VERSION;
+  exportedAt: string;
+  recordCount: number;
+  addresses: string[];
+  checksum: string;
+  envelope: EncryptedVaultEnvelope;
+}
+
+interface PasskeyBackupInnerPayload {
+  records: PasskeyCredentialRecord[];
+  exportedSeeds?: Record<string, string>;
+  passphrases?: Record<string, string>;
+}
+
+export interface PasskeyVaultRestoreResult {
+  restoredRecords: PasskeyCredentialRecord[];
+  primaryAddress: string;
+  totalVaultRecords: number;
+}
+
+async function computeBackupEnvelopeChecksum(envelope: EncryptedVaultEnvelope): Promise<string> {
+  const cryptoApi = getWebCrypto();
+  const canonical = [
+    String(envelope.version),
+    envelope.kdf,
+    String(envelope.iterations),
+    envelope.salt,
+    envelope.iv,
+    envelope.ciphertext,
+  ].join("|");
+  const encoded = new TextEncoder().encode(canonical);
+  const digest = await cryptoApi.subtle.digest("SHA-256", encoded);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Exports all local PasskeyCredentialRecord vault entries into a password-protected
+ * AES-256-GCM encrypted `.stormkey.json` backup object with SHA-256 integrity checksum.
+ * Zeroizes plaintext passphrase and seed buffers immediately after key derivation/encryption.
+ */
+export async function exportEncryptedPasskeyVault(
+  password: string,
+  options?: { records?: PasskeyCredentialRecord[] },
+): Promise<EncryptedPasskeyBackupFile> {
+  if (!password || password.trim().length < PASSKEY_BACKUP_MIN_PASSWORD_LENGTH) {
+    throw new Error(
+      `Backup passphrase must be at least ${PASSKEY_BACKUP_MIN_PASSWORD_LENGTH} characters long.`,
+    );
+  }
+
+  const records = options?.records ?? (await loadEncryptedPasskeyVault());
+  if (!records || records.length === 0) {
+    throw new Error("No Passkey vault entries found to export.");
+  }
+
+  const passwordBytes = new TextEncoder().encode(password);
+  const exportedSeeds: Record<string, string> = {};
+  const passphrases: Record<string, string> = {};
+  const wrappingSecret = getOrCreateDeviceWrappingSecret();
+
+  try {
+    for (const record of records) {
+      if (record.encryptedSeed) {
+        let rawSeed: Uint8Array | null = null;
+        try {
+          rawSeed = await decryptVaultData(record.encryptedSeed, wrappingSecret);
+          exportedSeeds[record.stellarAddress] = uint8ToBase64(rawSeed);
+        } catch {
+          // If seed was wrapped under another key, retain record metadata as-is
+        } finally {
+          zeroizeBytes(rawSeed);
+        }
+      }
+      try {
+        const entry = await loadPassphraseFromVault(record.stellarAddress);
+        if (entry?.passphrase) {
+          passphrases[record.stellarAddress] = entry.passphrase;
+        }
+      } catch {
+        // Non-blocking: optional recovery passphrase linkage
+      }
+    }
+
+    const payload: PasskeyBackupInnerPayload = {
+      records,
+      ...(Object.keys(exportedSeeds).length > 0 ? { exportedSeeds } : {}),
+      ...(Object.keys(passphrases).length > 0 ? { passphrases } : {}),
+    };
+
+    const plaintextBytes = new TextEncoder().encode(JSON.stringify(payload));
+    let envelope: EncryptedVaultEnvelope;
+    try {
+      envelope = await encryptVaultData(plaintextBytes, passwordBytes, {
+        kdf: "PBKDF2-SHA256",
+      });
+    } finally {
+      zeroizeBytes(plaintextBytes);
+    }
+
+    const checksum = await computeBackupEnvelopeChecksum(envelope);
+    const addresses = Array.from(new Set(records.map((r) => r.stellarAddress)));
+
+    return {
+      format: PASSKEY_BACKUP_FORMAT,
+      version: PASSKEY_BACKUP_VERSION,
+      exportedAt: new Date().toISOString(),
+      recordCount: records.length,
+      addresses,
+      checksum,
+      envelope,
+    };
+  } finally {
+    zeroizeBytes(passwordBytes);
+    zeroizeBytes(wrappingSecret);
+  }
+}
+
+/**
+ * Validates checksum and structure of an encrypted `.stormkey.json` backup, decrypts
+ * the credentials with the supplied password, re-wraps signing seeds for the current
+ * browser, and merges them into the local Passkey vault without corrupting existing data on error.
+ */
+export async function importEncryptedPasskeyVault(
+  rawBackup: string | EncryptedPasskeyBackupFile,
+  password: string,
+): Promise<PasskeyVaultRestoreResult> {
+  if (!password || password.trim().length === 0) {
+    throw new Error("Please enter the backup passphrase to decrypt this file.");
+  }
+
+  let parsed: Partial<EncryptedPasskeyBackupFile>;
+  try {
+    parsed =
+      typeof rawBackup === "string"
+        ? (JSON.parse(rawBackup) as Partial<EncryptedPasskeyBackupFile>)
+        : rawBackup;
+  } catch {
+    throw new Error("Invalid .stormkey.json backup file: malformed JSON.");
+  }
+
+  if (
+    !parsed ||
+    parsed.format !== PASSKEY_BACKUP_FORMAT ||
+    parsed.version !== PASSKEY_BACKUP_VERSION ||
+    typeof parsed.checksum !== "string" ||
+    !parsed.envelope ||
+    typeof parsed.envelope.salt !== "string" ||
+    typeof parsed.envelope.iv !== "string" ||
+    typeof parsed.envelope.ciphertext !== "string"
+  ) {
+    throw new Error("Invalid .stormkey.json backup file format.");
+  }
+
+  const expectedChecksum = await computeBackupEnvelopeChecksum(parsed.envelope);
+  if (expectedChecksum !== parsed.checksum) {
+    throw new Error(
+      "Backup checksum verification failed. The file may be corrupted or tampered with.",
+    );
+  }
+
+  const passwordBytes = new TextEncoder().encode(password);
+  let decryptedBytes: Uint8Array | null = null;
+
+  try {
+    try {
+      decryptedBytes = await decryptVaultData(parsed.envelope, passwordBytes);
+    } catch {
+      throw new Error("Incorrect backup passphrase. Could not decrypt Passkey vault.");
+    }
+
+    let payload: PasskeyBackupInnerPayload;
+    try {
+      const jsonText = new TextDecoder().decode(decryptedBytes);
+      payload = JSON.parse(jsonText) as PasskeyBackupInnerPayload;
+    } catch {
+      throw new Error("Decrypted backup payload is corrupted.");
+    }
+
+    if (!payload || !Array.isArray(payload.records) || payload.records.length === 0) {
+      throw new Error("Backup file contains no Passkey credentials.");
+    }
+
+    const wrappingSecret = getOrCreateDeviceWrappingSecret();
+    const restoredRecords: PasskeyCredentialRecord[] = [];
+    try {
+      for (const rec of payload.records) {
+        if (!rec || typeof rec.credentialId !== "string" || typeof rec.stellarAddress !== "string") {
+          continue;
+        }
+        const nextRec: PasskeyCredentialRecord = { ...rec };
+        const exportedSeedB64 = payload.exportedSeeds?.[rec.stellarAddress];
+        if (exportedSeedB64) {
+          const seedBytes = base64ToUint8(exportedSeedB64);
+          try {
+            const derivedAddr = Keypair.fromRawEd25519Seed(Buffer.from(seedBytes)).publicKey();
+            if (derivedAddr !== rec.stellarAddress) {
+              throw new Error(
+                "Backup integrity error: decrypted signing seed does not match Stellar address.",
+              );
+            }
+            nextRec.encryptedSeed = await encryptVaultData(seedBytes, wrappingSecret);
+          } finally {
+            zeroizeBytes(seedBytes);
+          }
+        }
+        restoredRecords.push(nextRec);
+
+        const phrase = payload.passphrases?.[rec.stellarAddress];
+        if (phrase) {
+          try {
+            await savePassphraseToVault(phrase, rec.stellarAddress, true);
+          } catch {
+            // Non-blocking: passkey seed is already restored
+          }
+        }
+      }
+    } finally {
+      zeroizeBytes(wrappingSecret);
+    }
+
+    if (restoredRecords.length === 0) {
+      throw new Error("Backup file contains no valid Passkey credentials.");
+    }
+
+    const existingVault = await loadEncryptedPasskeyVault();
+    const merged = [...existingVault];
+    for (const rec of restoredRecords) {
+      const idx = merged.findIndex((existing) => existing.credentialId === rec.credentialId);
+      if (idx >= 0) {
+        merged[idx] = rec;
+      } else {
+        merged.push(rec);
+      }
+    }
+
+    await saveEncryptedPasskeyVault(merged);
+
+    return {
+      restoredRecords,
+      primaryAddress: restoredRecords[0].stellarAddress,
+      totalVaultRecords: merged.length,
+    };
+  } finally {
+    zeroizeBytes(passwordBytes);
+    zeroizeBytes(decryptedBytes);
+  }
+}
+
+/**
+ * Triggers a browser file download for an encrypted `.stormkey.json` vault backup.
+ */
+export function downloadPasskeyBackupFile(
+  backup: EncryptedPasskeyBackupFile,
+  fileName?: string,
+): string {
+  const shortAddr = backup.addresses[0]
+    ? `${backup.addresses[0].slice(0, 6).toLowerCase()}`
+    : "vault";
+  const resolvedName =
+    fileName ??
+    `stormsale-${shortAddr}-${new Date().toISOString().slice(0, 10)}${PASSKEY_BACKUP_EXTENSION}`;
+
+  if (typeof document !== "undefined" && typeof URL !== "undefined" && URL.createObjectURL) {
+    const blob = new Blob([JSON.stringify(backup, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = resolvedName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  return resolvedName;
 }

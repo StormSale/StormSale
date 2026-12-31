@@ -854,7 +854,7 @@ export const BulkSaleLogModal: React.FC<BulkSaleLogModalProps> = ({
               ) : !userAddress || !connectorType ? (
                 <div className="flex items-center space-x-2">
                   <Zap className="w-5 h-5" />
-                  <span>Connect Wallet to Execute Bulk Log</span>
+                  <span>Sign in with Passkey to Execute Bulk Log</span>
                 </div>
               ) : (
                 <div className="flex items-center space-x-2">

@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback, useEffect } from "react";
+import { createContext, useContext, useState, useCallback, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
   fetchXlmBalance,
@@ -8,6 +8,9 @@ import {
   getTokenAllowanceQuery,
   approveTokenContractCall,
   isPausedContractQuery,
+  checkFreighterInstalled,
+  connectFreighterWallet,
+  getCurrentNetwork,
   getWalletNetworkMismatch,
   type WalletNetworkMismatch,
   type WalletType,
@@ -22,9 +25,16 @@ import {
   authenticateWithSep10,
   getActiveSep10Session,
   clearSep10Session,
+  isSep10SessionExpired,
+  SEP10_EXPIRED_EVENT,
   type Sep10AuthSession,
   type Sep10AuthResult,
 } from "../lib/sep10Auth";
+import {
+  clearPersistedWalletSession,
+  loadPersistedWalletSession,
+  savePersistedWalletSession,
+} from "../features/auth/web3/sessionPersistence";
 import type { OptimisticAction, Web3ContextType } from "../features/auth/web3/types";
 import { useRpcFallbackState } from "../features/auth/web3/useRpcFallbackState";
 import { useMultiSigState } from "../features/auth/web3/useMultiSigState";
@@ -50,6 +60,15 @@ declare global {
   }
 }
 
+function hasPositiveXlmBalance(balance?: string | null): boolean {
+  if (!balance || balance.includes("Unfunded")) return false;
+  const parsed = Number.parseFloat(balance);
+  return Number.isFinite(parsed) && parsed > 0;
+}
+
+const FRIENDBOT_POLL_MAX_ATTEMPTS = 6;
+const FRIENDBOT_POLL_INTERVAL_MS = 1500;
+
 export function Web3Provider({
   children,
   overrideAddress,
@@ -59,20 +78,34 @@ export function Web3Provider({
   overrideAddress?: string | null;
   initialUserAddress?: string | null;
 }) {
-  const [userAddress, setUserAddress] = useState<string | null>(
-    overrideAddress ?? initialUserAddress ?? null,
+  const [initialPersisted] = useState(() =>
+    overrideAddress || initialUserAddress ? null : loadPersistedWalletSession(),
   );
-  const [userRole, setUserRole] = useState<string | null>(null);
-  const [isConnected, setIsConnected] = useState(Boolean(overrideAddress ?? initialUserAddress));
-  const [network, setNetwork] = useState<string>(STELLAR_CONFIG.network);
-  const [xlmBalance, setXlmBalance] = useState<string>("0.00");
+
+  const [userAddress, setUserAddress] = useState<string | null>(
+    overrideAddress ?? initialUserAddress ?? initialPersisted?.userAddress ?? null,
+  );
+  const [userRole, setUserRole] = useState<string | null>(initialPersisted?.userRole ?? null);
+  const [isConnected, setIsConnected] = useState(
+    Boolean(overrideAddress ?? initialUserAddress ?? initialPersisted?.userAddress),
+  );
+  const [network, setNetwork] = useState<string>(
+    initialPersisted?.network ?? STELLAR_CONFIG.network,
+  );
+  const [xlmBalance, setXlmBalance] = useState<string>(
+    initialPersisted?.connectorType === "demo" || initialPersisted?.connectorType === "mock"
+      ? "10000.00"
+      : "0.00",
+  );
   const [assetBalances, setAssetBalances] = useState<Record<SupportedEscrowAssetCode, string>>({
     XLM: "0.00",
     USDC: "0.00",
     EURC: "0.00",
   });
   const [tokenAllowance, setTokenAllowance] = useState<number>(0);
-  const [connectorType, setConnectorType] = useState<WalletType | null>(null);
+  const [connectorType, setConnectorType] = useState<WalletType | null>(
+    initialPersisted?.connectorType ?? null,
+  );
   const [networkMismatch, setNetworkMismatch] = useState<WalletNetworkMismatch | null>(null);
 
   const checkWalletNetwork = useCallback(async () => {
@@ -81,7 +114,6 @@ export function Web3Provider({
       return;
     }
     try {
-      const { getCurrentNetwork } = await import("../lib/stellar");
       const walletNetwork = await getCurrentNetwork();
       setNetwork(walletNetwork);
       setNetworkMismatch(getWalletNetworkMismatch(walletNetwork));
@@ -94,15 +126,20 @@ export function Web3Provider({
   // auto-dismisses as soon as the user switches network.
   useEffect(() => {
     if (connectorType !== "freighter") return;
-    void checkWalletNetwork();
+    const initialCheck = window.setTimeout(() => void checkWalletNetwork(), 0);
     const interval = window.setInterval(() => void checkWalletNetwork(), 3000);
     window.addEventListener("focus", checkWalletNetwork);
     return () => {
+      window.clearTimeout(initialCheck);
       window.clearInterval(interval);
       window.removeEventListener("focus", checkWalletNetwork);
     };
   }, [connectorType, checkWalletNetwork]);
   const [isContractPaused, setIsContractPaused] = useState<boolean>(false);
+  const [isFundingTestnet, setIsFundingTestnet] = useState<boolean>(false);
+  const [fundingError, setFundingError] = useState<string | null>(null);
+  const [sep10AuthRequired, setSep10AuthRequired] = useState<boolean>(false);
+  const activeFundingRunRef = useRef<number>(0);
 
   const refreshContractPaused = useCallback(async () => {
     if (connectorType === "demo") return;
@@ -156,9 +193,12 @@ export function Web3Provider({
       if (!userAddress) throw new Error("Wallet not connected");
       const targetRole = roleOverride || userRole || "affiliate";
       const isMock = connectorType === "demo" || connectorType === "mock";
-      const result = await authenticateWithSep10(userAddress, targetRole, isMock);
+      const result = await authenticateWithSep10(userAddress, targetRole, isMock, undefined, {
+        connectorType: connectorType ?? "passkey",
+      });
       if (result.success && result.session) {
         setSep10Session(result.session);
+        setSep10AuthRequired(false);
         if (result.session.role) {
           setUserRole(result.session.role);
         }
@@ -167,6 +207,35 @@ export function Web3Provider({
     },
     [userAddress, userRole, connectorType],
   );
+
+  // React to expired SEP-10 tokens (401 event or elapsed expiry): attempt silent
+  // re-authentication where possible or surface a clean sign-in prompt state.
+  useEffect(() => {
+    const handleExpired = () => {
+      setSep10Session(null);
+      if (!userAddress) return;
+      if (connectorType === "demo" || connectorType === "mock" || connectorType === "passphrase") {
+        void authenticateSep10().then((res) => {
+          if (!res.success) {
+            setSep10AuthRequired(true);
+          }
+        });
+      } else {
+        setSep10AuthRequired(true);
+      }
+    };
+
+    if (sep10Session && isSep10SessionExpired(sep10Session)) {
+      clearSep10Session();
+      handleExpired();
+    }
+
+    if (typeof window !== "undefined") {
+      window.addEventListener(SEP10_EXPIRED_EVENT, handleExpired);
+      return () => window.removeEventListener(SEP10_EXPIRED_EVENT, handleExpired);
+    }
+    return undefined;
+  }, [sep10Session, userAddress, connectorType, authenticateSep10]);
 
   const refreshBalance = useCallback(
     async (address: string, overrideConnector?: WalletType) => {
@@ -277,10 +346,121 @@ export function Web3Provider({
       const savedUser = await registerUser(address);
       if (savedUser && savedUser.role) {
         setUserRole(savedUser.role);
+        const existing = loadPersistedWalletSession();
+        if (existing && existing.userAddress === address) {
+          savePersistedWalletSession({
+            ...existing,
+            userRole: savedUser.role,
+            persistedAt: Date.now(),
+          });
+        }
       }
     } catch (err) {
       console.error("Error registering user with backend:", err);
     }
+  }, []);
+
+  const pollHorizonUntilFunded = useCallback(
+    async (
+      address: string,
+      overrideConnector?: WalletType,
+      runId?: number,
+    ): Promise<boolean> => {
+      for (let attempt = 0; attempt < FRIENDBOT_POLL_MAX_ATTEMPTS; attempt++) {
+        if (runId !== undefined && activeFundingRunRef.current !== runId) {
+          return false;
+        }
+        const bal = await refreshBalance(address, overrideConnector);
+        if (hasPositiveXlmBalance(bal)) {
+          return true;
+        }
+        if (attempt < FRIENDBOT_POLL_MAX_ATTEMPTS - 1) {
+          await new Promise((resolve) => setTimeout(resolve, FRIENDBOT_POLL_INTERVAL_MS));
+        }
+      }
+      return false;
+    },
+    [refreshBalance],
+  );
+
+  const runFriendbotFunding = useCallback(
+    async (address: string, overrideConnector?: WalletType): Promise<boolean> => {
+      const runId = ++activeFundingRunRef.current;
+      setIsFundingTestnet(true);
+      setFundingError(null);
+      try {
+        const funded = await fundTestnetAccount(address);
+        if (activeFundingRunRef.current !== runId) return false;
+        if (!funded) {
+          setFundingError("Friendbot funding failed or was rate-limited. Click Retry to try again.");
+          return false;
+        }
+        const confirmed = await pollHorizonUntilFunded(address, overrideConnector, runId);
+        if (activeFundingRunRef.current !== runId) return false;
+        if (!confirmed) {
+          setFundingError(
+            "Timed out waiting for Horizon to confirm XLM balance. Click Retry to fund or check again.",
+          );
+          return false;
+        }
+        setFundingError(null);
+        return true;
+      } catch (err) {
+        if (activeFundingRunRef.current === runId) {
+          setFundingError(
+            err instanceof Error
+              ? err.message
+              : "Friendbot funding failed. Click Retry to try again.",
+          );
+        }
+        return false;
+      } finally {
+        if (activeFundingRunRef.current === runId) {
+          setIsFundingTestnet(false);
+        }
+      }
+    },
+    [pollHorizonUntilFunded],
+  );
+
+  // Hydrate live Horizon balances, allowance, multisig, and backend role when
+  // restoring a persisted Passkey / wallet session across page reloads (#650).
+  useEffect(() => {
+    const persisted = initialPersisted;
+    if (!persisted) return;
+    let cancelled = false;
+
+    const hydratePersistedSession = async () => {
+      if (persisted.connectorType === "passkey") {
+        try {
+          const { loadPassphraseFromVault, unlockPassphraseSession } =
+            await import("../lib/passphraseVault");
+          const entry = await loadPassphraseFromVault(persisted.userAddress);
+          if (!cancelled && entry) {
+            await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
+          }
+        } catch {
+          // Non-blocking: passkey encrypted-seed signing remains available
+        }
+      }
+
+      if (cancelled) return;
+      await multiSigState.refreshMultiSigInfo(persisted.userAddress);
+      if (persisted.connectorType !== "demo" && persisted.connectorType !== "mock") {
+        await refreshBalance(persisted.userAddress, persisted.connectorType);
+      }
+      if (cancelled) return;
+      await refreshTokenAllowance(undefined, "XLM", persisted.userAddress);
+      if (cancelled) return;
+      await syncUserWithBackend(persisted.userAddress);
+    };
+
+    void hydratePersistedSession();
+    return () => {
+      cancelled = true;
+    };
+    // Run once on mount for the persisted session snapshot
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const connectWallet = async (
@@ -289,45 +469,32 @@ export function Web3Provider({
   ) => {
     try {
       let address = "";
-      if (type === "freighter" || type === "albedo" || type === "xbull") {
-        // Legacy extension/web-wallet connectors are no longer exported by
-        // lib/stellar in the passkey/passphrase build; use them only if a
-        // build still provides them, otherwise fail honestly (no fake connect).
+      if (type === "freighter") {
+        if (!(await checkFreighterInstalled())) {
+          throw new Error(
+            "Freighter extension is not installed. If you are on a mobile device, please select Albedo (Web Wallet) or Demo Account.",
+          );
+        }
+        address = await connectFreighterWallet();
+        const walletNetwork = await getCurrentNetwork().catch(() => STELLAR_CONFIG.network);
+        setNetwork(walletNetwork);
+        setNetworkMismatch(getWalletNetworkMismatch(walletNetwork));
+      } else if (type === "albedo" || type === "xbull") {
+        // Legacy web-wallet connectors are only used when a build provides them.
         const stellar = (await import("../lib/stellar")) as unknown as {
-          checkFreighterInstalled?: () => Promise<boolean>;
-          connectFreighterWallet?: () => Promise<string>;
           connectAlbedoWallet?: () => Promise<string>;
           connectXbullWallet?: () => Promise<string>;
-          getCurrentNetwork?: () => Promise<string>;
         };
-        if (type === "freighter") {
-          if (!stellar.checkFreighterInstalled || !stellar.connectFreighterWallet) {
-            throw new Error(
-              "Freighter connect is not available in this build. Please sign in with Passkey or your Recovery Passphrase.",
-            );
-          }
-          const isInstalled = await stellar.checkFreighterInstalled();
-          if (!isInstalled) {
-            throw new Error(
-              "Freighter extension is not installed. If you are on a mobile device, please select Albedo (Web Wallet) or Demo Account.",
-            );
-          }
-          address = await stellar.connectFreighterWallet();
-          const walletNetwork = (await stellar.getCurrentNetwork?.()) ?? STELLAR_CONFIG.network;
-          setNetwork(walletNetwork);
-          setNetworkMismatch(getWalletNetworkMismatch(walletNetwork));
-        } else {
-          const connectLegacy =
-            type === "albedo" ? stellar.connectAlbedoWallet : stellar.connectXbullWallet;
-          if (!connectLegacy) {
-            throw new Error(
-              `${type === "albedo" ? "Albedo" : "xBull"} connect is not available in this build. Please sign in with Passkey or your Recovery Passphrase.`,
-            );
-          }
-          address = await connectLegacy();
-          setNetwork(STELLAR_CONFIG.network);
-          setNetworkMismatch(null);
+        const connectLegacy =
+          type === "albedo" ? stellar.connectAlbedoWallet : stellar.connectXbullWallet;
+        if (!connectLegacy) {
+          throw new Error(
+            `${type === "albedo" ? "Albedo" : "xBull"} connect is not available in this build. Please sign in with Passkey or your Recovery Passphrase.`,
+          );
         }
+        address = await connectLegacy();
+        setNetwork(STELLAR_CONFIG.network);
+        setNetworkMismatch(null);
       } else if (type === "ledger") {
         const { connectLedgerDevice, DEFAULT_STELLAR_BIP_PATH } =
           await import("../lib/ledgerBridge");
@@ -422,6 +589,16 @@ export function Web3Provider({
       setUserAddress(address);
       setIsConnected(true);
       setConnectorType(type);
+      setFundingError(null);
+      setSep10AuthRequired(false);
+
+      savePersistedWalletSession({
+        connectorType: type,
+        userAddress: address,
+        network: type === "demo" || type === "mock" ? "TESTNET" : STELLAR_CONFIG.network,
+        userRole,
+        persistedAt: Date.now(),
+      });
 
       await multiSigState.refreshMultiSigInfo(address);
 
@@ -430,16 +607,9 @@ export function Web3Provider({
         if (
           (type === "passkey" || type === "passphrase") &&
           STELLAR_CONFIG.network === "TESTNET" &&
-          (!balance || balance === "0.00" || balance.includes("Unfunded"))
+          !hasPositiveXlmBalance(balance)
         ) {
-          try {
-            const funded = await fundTestnetAccount(address);
-            if (funded) {
-              await refreshBalance(address, type);
-            }
-          } catch {
-            // Non-blocking: account can still be funded later via Friendbot
-          }
+          void runFriendbotFunding(address, type);
         }
       }
       await refreshTokenAllowance(undefined, "XLM", address);
@@ -452,10 +622,14 @@ export function Web3Provider({
 
   const disconnectWallet = () => {
     setNetworkMismatch(null);
+    activeFundingRunRef.current += 1;
     setUserAddress(null);
     setUserRole(null);
     setIsConnected(false);
     setConnectorType(null);
+    setIsFundingTestnet(false);
+    setFundingError(null);
+    setSep10AuthRequired(false);
     setXlmBalance("0.00");
     setAssetBalances({
       XLM: "0.00",
@@ -467,31 +641,37 @@ export function Web3Provider({
     txQueueState.clearQueueState();
     setSep10Session(null);
     clearSep10Session();
+    clearPersistedWalletSession();
     void import("../lib/passphraseVault").then((m) => m.clearActivePassphraseSession());
     void purgeOnLogout();
   };
 
   const updateUserRole = async (role: string) => {
     if (!userAddress) return;
+    let resolvedRole = role;
     try {
       const updated = await registerUser(userAddress, role);
       if (updated && updated.role) {
-        setUserRole(updated.role);
-        return;
+        resolvedRole = updated.role;
       }
     } catch (error) {
       console.error("Failed to update role:", error);
     }
-    setUserRole(role);
+    setUserRole(resolvedRole);
+    if (connectorType) {
+      savePersistedWalletSession({
+        connectorType,
+        userAddress,
+        network,
+        userRole: resolvedRole,
+        persistedAt: Date.now(),
+      });
+    }
   };
 
   const requestFriendbotFunding = async (): Promise<boolean> => {
     if (!userAddress) return false;
-    const ok = await fundTestnetAccount(userAddress);
-    if (ok) {
-      setTimeout(() => refreshBalance(userAddress), 2000);
-    }
-    return ok;
+    return runFriendbotFunding(userAddress, connectorType ?? undefined);
   };
 
   const registerPasskeyAccount = async (userName?: string) => {
@@ -551,6 +731,8 @@ export function Web3Provider({
         setLedgerBipPath,
         updateUserRole,
         requestFriendbotFunding,
+        isFundingTestnet,
+        fundingError,
         refreshBalances,
         approveAllowance,
         registerPasskeyAccount,
@@ -568,6 +750,7 @@ export function Web3Provider({
         ...rpcState,
         backendStatus,
         sep10Session,
+        sep10AuthRequired,
         authenticateSep10,
       }}
     >

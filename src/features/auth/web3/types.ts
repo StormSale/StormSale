@@ -1,4 +1,9 @@
-import type { WalletType, WalletNetworkMismatch } from "../../../lib/stellar";
+import type {
+  ExecuteSplitResult,
+  SplitRecipientInput,
+  WalletNetworkMismatch,
+  WalletType,
+} from "../../../lib/stellar";
 import type { SupportedEscrowAssetCode } from "../../../config/stellar";
 import type { ClaimableCampaignItem, BatchClaimReceipt } from "../../../lib/batchClaim";
 import type { SplitPlan } from "../../../lib/commissionSplit";
@@ -61,6 +66,8 @@ export interface Web3ContextType {
   setLedgerBipPath: (path: string) => void;
   updateUserRole: (role: string) => Promise<void>;
   requestFriendbotFunding: () => Promise<boolean>;
+  isFundingTestnet: boolean;
+  fundingError: string | null;
   refreshBalances: () => Promise<void>;
   approveAllowance: (
     tokenAddress: string,
@@ -120,9 +127,10 @@ export interface Web3ContextType {
   ) => Promise<{ success: boolean; txHash?: string }>;
 
   executeSplitOnChain: (
-    campaignId: number,
-    amount: number,
-  ) => Promise<{ success: boolean; txHash?: string }>;
+    assetCode: SupportedEscrowAssetCode,
+    totalAmount: number,
+    recipients: SplitRecipientInput[],
+  ) => Promise<ExecuteSplitResult>;
 
   registerPasskeyAccount: (userName?: string) => Promise<PasskeyCredentialRecord>;
 
@@ -182,7 +190,8 @@ export interface Web3ContextType {
   walletLabel: string;
   switchToStellarNetwork: () => Promise<boolean>;
 
-  // Stellar SEP-0010 Challenge-Response Authentication (#112)
+  // Stellar SEP-0010 Challenge-Response Authentication (#112, #649)
   sep10Session: Sep10AuthSession | null;
+  sep10AuthRequired: boolean;
   authenticateSep10: (role?: string) => Promise<Sep10AuthResult>;
 }
