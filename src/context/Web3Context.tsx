@@ -244,7 +244,7 @@ export function Web3Provider({
   }, [sep10Session, userAddress, connectorType, authenticateSep10]);
 
   const refreshBalance = useCallback(
-    async (address: string, overrideConnector?: WalletType) => {
+    async (address: string, overrideConnector?: WalletType, sessionToken?: number) => {
       const activeConnector = overrideConnector ?? connectorType;
       if (
         activeConnector === "demo" ||
@@ -299,7 +299,7 @@ export function Web3Provider({
 
   const refreshBalances = useCallback(async () => {
     if (userAddress) {
-      await refreshBalance(userAddress);
+      await refreshBalance(userAddress, undefined, activeSessionTokenRef.current);
     }
   }, [userAddress, refreshBalance]);
 
@@ -322,12 +322,18 @@ export function Web3Provider({
       spender?: string,
       assetCode: SupportedEscrowAssetCode = "XLM",
       ownerAddress?: string,
+      sessionToken?: number,
     ) => {
+      const token = sessionToken ?? activeSessionTokenRef.current;
+      if (token !== activeSessionTokenRef.current) return 0;
       const activeOwner = ownerAddress || userAddress;
       if (!activeOwner) {
-        setTokenAllowance(0);
+        if (committedAddressRef.current === null) {
+          setTokenAllowance(0);
+        }
         return 0;
       }
+      if (committedAddressRef.current !== activeOwner) return 0;
       try {
         const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
         const allowance = await getTokenAllowanceQuery(
@@ -336,6 +342,12 @@ export function Web3Provider({
           assetConfig.contractAddress,
           assetConfig.decimals,
         );
+        if (
+          token !== activeSessionTokenRef.current ||
+          committedAddressRef.current !== activeOwner
+        ) {
+          return 0;
+        }
         setTokenAllowance(allowance);
         return allowance;
       } catch (err) {
@@ -377,9 +389,12 @@ export function Web3Provider({
     [userAddress, connectorType, isContractPaused, refreshContractPaused],
   );
 
-  const syncUserWithBackend = useCallback(async (address: string) => {
+  const syncUserWithBackend = useCallback(async (address: string, sessionToken?: number) => {
+    const token = sessionToken ?? activeSessionTokenRef.current;
+    if (token !== activeSessionTokenRef.current || committedAddressRef.current !== address) return;
     try {
       const savedUser = await registerUser(address);
+      if (token !== activeSessionTokenRef.current || committedAddressRef.current !== address) return;
       if (savedUser && savedUser.role) {
         setUserRole(savedUser.role);
         const existing = loadPersistedWalletSession();
@@ -429,7 +444,12 @@ export function Web3Provider({
   );
 
   const runFriendbotFunding = useCallback(
-    async (address: string, overrideConnector?: WalletType): Promise<boolean> => {
+    async (
+      address: string,
+      overrideConnector?: WalletType,
+      sessionToken?: number,
+    ): Promise<boolean> => {
+      const token = sessionToken ?? activeSessionTokenRef.current;
       const runId = ++activeFundingRunRef.current;
       setIsFundingTestnet(true);
       setFundingError(null);
@@ -455,8 +475,10 @@ export function Web3Provider({
           setFundingError("Friendbot funding failed or was rate-limited. Click Retry to try again.");
           return false;
         }
-        const confirmed = await pollHorizonUntilFunded(address, overrideConnector, runId);
-        if (activeFundingRunRef.current !== runId) return false;
+        const confirmed = await pollHorizonUntilFunded(address, overrideConnector, runId, token);
+        if (activeFundingRunRef.current !== runId || token !== activeSessionTokenRef.current) {
+          return false;
+        }
         if (!confirmed) {
           setFundingError(
             "Timed out waiting for Horizon to confirm XLM balance. Click Retry to fund or check again.",
@@ -466,7 +488,7 @@ export function Web3Provider({
         setFundingError(null);
         return true;
       } catch (err) {
-        if (activeFundingRunRef.current === runId) {
+        if (activeFundingRunRef.current === runId && token === activeSessionTokenRef.current) {
           setFundingError(
             err instanceof Error
               ? err.message
@@ -513,7 +535,7 @@ export function Web3Provider({
       await multiSigState.refreshMultiSigInfo(persisted.userAddress);
       if (!isHydrationCurrent()) return;
       if (persisted.connectorType !== "demo" && persisted.connectorType !== "mock") {
-        await refreshBalance(persisted.userAddress, persisted.connectorType);
+        await refreshBalance(persisted.userAddress, persisted.connectorType, hydrationToken);
       }
       if (!isHydrationCurrent()) return;
       await refreshTokenAllowance(undefined, "XLM", persisted.userAddress);
@@ -533,6 +555,8 @@ export function Web3Provider({
     type: WalletType = "passkey",
     customAddressOrPassphrase?: string,
   ) => {
+    const attemptToken = ++connectAttemptTokenRef.current;
+    const isAttemptCurrent = () => attemptToken === connectAttemptTokenRef.current;
     try {
       let address = "";
       if (type === "freighter") {
@@ -592,6 +616,7 @@ export function Web3Provider({
           address = customAddressOrPassphrase;
         } else {
           const vault = await loadEncryptedPasskeyVault();
+          if (!isAttemptCurrent()) return;
           if (vault.length === 0) {
             const passphrase = generatePassphrase();
             const keypair = await deriveKeypairFromPassphrase(passphrase);
@@ -604,15 +629,18 @@ export function Web3Provider({
             address = authResult.record.stellarAddress;
           }
         }
+        if (!isAttemptCurrent()) return;
         // Unlock the passphrase signing session when a matching vault entry
         // exists so passkey-bound accounts can actually sign.
         try {
           const entry = await loadPassphraseFromVault(address);
-          if (entry) await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
+          if (isAttemptCurrent() && entry) {
+            await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
+          }
         } catch {
           // Non-blocking: passkey encrypted-seed signing may still work.
         }
-        setNetwork(STELLAR_CONFIG.network);
+        resolvedNetwork = STELLAR_CONFIG.network;
       } else if (type === "passphrase") {
         const { loadPassphraseFromVault, unlockPassphraseSession, loadPassphraseVaultRecord } =
           await import("../lib/passphraseVault");
@@ -628,22 +656,21 @@ export function Web3Provider({
           const unlocked = await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
           address = unlocked.stellarAddress;
         }
-        setNetwork(STELLAR_CONFIG.network);
+        resolvedNetwork = STELLAR_CONFIG.network;
       } else if (type === "readonly") {
         const { StrKey } = await import("@stellar/stellar-sdk");
         if (!customAddressOrPassphrase || !StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)) {
           throw new Error("A valid Stellar G... address is required for read-only mode.");
         }
         address = customAddressOrPassphrase;
-        setNetwork(STELLAR_CONFIG.network);
+        resolvedNetwork = STELLAR_CONFIG.network;
       } else if (type === "demo" || type === "mock") {
         const { StrKey } = await import("@stellar/stellar-sdk");
         address =
           customAddressOrPassphrase && StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)
             ? customAddressOrPassphrase
             : "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777";
-        setNetwork("TESTNET");
-        setXlmBalance("10000.00");
+        resolvedNetwork = "TESTNET";
       } else {
         throw new Error(
           `Wallet type "${type}" cannot connect in this build. Connect with Passkey or Passphrase and retry.`,
@@ -675,11 +702,37 @@ export function Web3Provider({
       setUserAddress(address);
       setIsConnected(true);
       setConnectorType(type);
+      setNetwork(resolvedNetwork);
+      setIsFundingTestnet(false);
       setFundingError(null);
       setHorizonAccountState(null);
       horizonAccountStateRef.current = null;
       setIsRefreshingBalance(false);
       setSep10AuthRequired(false);
+
+      if (isIdentityChange) {
+        setUserRole(null);
+        setTokenAllowance(0);
+        multiSigState.resetMultiSig();
+        setSep10Session(null);
+        clearSep10Session();
+      }
+
+      if (isSandboxType) {
+        setXlmBalance("10000.00");
+        setAssetBalances({
+          XLM: "10000.00",
+          USDC: "0.00",
+          EURC: "0.00",
+        });
+      } else {
+        setXlmBalance(LOADING_BALANCE_PLACEHOLDER);
+        setAssetBalances({
+          XLM: LOADING_BALANCE_PLACEHOLDER,
+          USDC: LOADING_BALANCE_PLACEHOLDER,
+          EURC: LOADING_BALANCE_PLACEHOLDER,
+        });
+      }
 
       savePersistedWalletSession({
         connectorType: type,
@@ -700,8 +753,9 @@ export function Web3Provider({
         return;
       }
 
-      if (type !== "demo" && type !== "mock") {
-        const balance = await refreshBalance(address, type);
+      if (!isSandboxType) {
+        const balance = await refreshBalance(address, type, committedSessionToken);
+        if (!isCommittedSessionCurrent()) return;
         if (
           walletSessionRef.current !== connectSession ||
           activeWalletAddressRef.current !== address
@@ -714,7 +768,7 @@ export function Web3Provider({
           horizonAccountStateRef.current !== "offline" &&
           !hasPositiveXlmBalance(balance)
         ) {
-          void runFriendbotFunding(address, type);
+          void runFriendbotFunding(address, type, committedSessionToken);
         }
       }
       await refreshTokenAllowance(undefined, "XLM", address);
@@ -765,21 +819,26 @@ export function Web3Provider({
 
   const updateUserRole = async (role: string) => {
     if (!userAddress) return;
+    const sessionToken = activeSessionTokenRef.current;
+    const targetAddress = userAddress;
+    const targetConnector = connectorType;
+    const targetNetwork = network;
     let resolvedRole = role;
     try {
-      const updated = await registerUser(userAddress, role);
+      const updated = await registerUser(targetAddress, role);
       if (updated && updated.role) {
         resolvedRole = updated.role;
       }
     } catch (error) {
       console.error("Failed to update role:", error);
     }
+    if (sessionToken !== activeSessionTokenRef.current) return;
     setUserRole(resolvedRole);
-    if (connectorType) {
+    if (targetConnector) {
       savePersistedWalletSession({
-        connectorType,
-        userAddress,
-        network,
+        connectorType: targetConnector,
+        userAddress: targetAddress,
+        network: targetNetwork,
         userRole: resolvedRole,
         ...(connectorType === "ledger" ? { ledgerBipPath } : {}),
         persistedAt: Date.now(),

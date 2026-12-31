@@ -142,6 +142,7 @@ export interface Web3ContextType {
     spender?: string,
     assetCode?: SupportedEscrowAssetCode,
     ownerAddress?: string,
+    sessionToken?: number,
   ) => Promise<number>;
   approveTokenAllowance: (
     amount: number,
@@ -165,7 +166,10 @@ export interface Web3ContextType {
   activeMultiSigDescription: string | null;
   openMultiSigModal: (initialXdr?: string, actionDescription?: string) => void;
   closeMultiSigModal: () => void;
-  refreshMultiSigInfo: (address?: string) => Promise<MultiSigAccountInfo | null>;
+  refreshMultiSigInfo: (
+    address?: string,
+    shouldCommit?: () => boolean,
+  ) => Promise<MultiSigAccountInfo | null>;
 
   // RPC Fallback & Multi-Endpoint Status (#109)
   activeRpcEndpoint: RpcEndpointStatus;

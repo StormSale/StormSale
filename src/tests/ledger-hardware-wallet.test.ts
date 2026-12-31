@@ -525,7 +525,7 @@ describe("Ledger Hardware Wallet WebUSB & WebHID Bridge Test Suite (#423)", () =
 
       // Connect with Account #1 path
       await click(buttonByText("Ledger Hardware Wallet"));
-      expect(web3.current.connectWallet).toHaveBeenCalledWith("ledger", undefined, "m/44'/148'/1'");
+      expect(web3.current.connectWallet).toHaveBeenCalledWith("ledger", "m/44'/148'/1'");
     });
 
     it("allows entering a custom derivation path in ConnectWalletModal", async () => {
@@ -543,7 +543,7 @@ describe("Ledger Hardware Wallet WebUSB & WebHID Bridge Test Suite (#423)", () =
       expect(container.textContent).toContain("Derivation Path: m/44'/148'/5'");
 
       await click(buttonByText("Ledger Hardware Wallet"));
-      expect(web3.current.connectWallet).toHaveBeenCalledWith("ledger", undefined, "m/44'/148'/5'");
+      expect(web3.current.connectWallet).toHaveBeenCalledWith("ledger", "m/44'/148'/5'");
     });
   });
 });

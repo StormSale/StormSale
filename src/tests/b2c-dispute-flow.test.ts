@@ -5,9 +5,11 @@ import {
   Address,
   Keypair,
   StrKey,
+  TransactionBuilder,
   scValToNative,
   type Transaction,
 } from "@stellar/stellar-sdk";
+import "../lib/passkeySigner";
 import {
   disputeFormSchema,
   computeScaledDimensions,
@@ -142,8 +144,19 @@ describe("evidence image compression", () => {
   });
 });
 
+const mockSignXdrWithPasskey = vi.fn();
+
+vi.mock("../lib/passkeySigner", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/passkeySigner")>();
+  return {
+    ...actual,
+    signXdrWithPasskey: (...args: unknown[]) => mockSignXdrWithPasskey(...args),
+  };
+});
+
 describe("open_dispute Soroban invocation (escrow lock)", () => {
-  const consumer = Keypair.random().publicKey();
+  const consumerKeypair = Keypair.random();
+  const consumer = consumerKeypair.publicKey();
   const originalContractId = STELLAR_CONFIG.contractId;
   const hash = "ab".repeat(32);
 
@@ -165,8 +178,16 @@ describe("open_dispute Soroban invocation (escrow lock)", () => {
       clear: () => undefined,
     });
     (STELLAR_CONFIG as any).contractId = StrKey.encodeContract(Buffer.alloc(32, 9));
-    signXDR = vi.fn(async (x: string) => x);
-    (globalThis as any).window = { xBullSDK: { signXDR } };
+    const signFn = vi.fn(async (x: string, networkPassphrase: string) => {
+      const tx = TransactionBuilder.fromXDR(x, networkPassphrase);
+      tx.sign(consumerKeypair);
+      return tx.toXDR();
+    });
+    signXDR = signFn;
+    mockSignXdrWithPasskey.mockReset();
+    mockSignXdrWithPasskey.mockImplementation((x: string, networkPassphrase?: string) =>
+      signFn(x, networkPassphrase ?? STELLAR_CONFIG.networkPassphrase),
+    );
   });
 
   afterEach(() => {
@@ -174,7 +195,6 @@ describe("open_dispute Soroban invocation (escrow lock)", () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     (STELLAR_CONFIG as any).contractId = originalContractId;
-    delete (globalThis as any).window;
   });
 
   it("invokes open_dispute with address, u32 order id, reason symbol and evidence hash", async () => {
@@ -183,8 +203,8 @@ describe("open_dispute Soroban invocation (escrow lock)", () => {
       fn(server),
     );
 
-    const pending = openDisputeContractCall(consumer, 42, "not_delivered", hash, "xbull");
-    await vi.advanceTimersByTimeAsync(1500);
+    const pending = openDisputeContractCall(consumer, 42, "not_delivered", hash, "passkey");
+    await vi.runAllTimersAsync();
     const res = await pending;
 
     expect(res).toEqual({ success: true, txHash: "e".repeat(64) });
@@ -210,7 +230,7 @@ describe("open_dispute Soroban invocation (escrow lock)", () => {
     vi.spyOn(rpcFallbackManager, "executeWithFallback").mockImplementation(async (fn: any) =>
       fn(server),
     );
-    await expect(openDisputeContractCall(consumer, 42, "damaged", hash, "xbull")).rejects.toThrow(
+    await expect(openDisputeContractCall(consumer, 42, "damaged", hash, "passkey")).rejects.toThrow(
       /Soroban/,
     );
     expect(signXDR).not.toHaveBeenCalled();
@@ -225,7 +245,7 @@ describe("open_dispute Soroban invocation (escrow lock)", () => {
     vi.spyOn(rpcFallbackManager, "executeWithFallback").mockImplementation(async (fn: any) =>
       fn(server),
     );
-    const pending = openDisputeContractCall(consumer, 42, "other", hash, "xbull");
+    const pending = openDisputeContractCall(consumer, 42, "other", hash, "passkey");
     const assertion = expect(pending).rejects.toThrow(/reverted/);
     await vi.advanceTimersByTimeAsync(1500);
     await assertion;
@@ -233,14 +253,14 @@ describe("open_dispute Soroban invocation (escrow lock)", () => {
 
   it("rejects a bad address or order id before touching the network", async () => {
     const spy = vi.spyOn(rpcFallbackManager, "executeWithFallback");
-    await expect(openDisputeContractCall("nope", 1, "other", hash, "xbull")).rejects.toThrow(
+    await expect(openDisputeContractCall("nope", 1, "other", hash, "passkey")).rejects.toThrow(
       /address/,
     );
-    await expect(openDisputeContractCall(consumer, 0, "other", hash, "xbull")).rejects.toThrow(
+    await expect(openDisputeContractCall(consumer, 0, "other", hash, "passkey")).rejects.toThrow(
       /order/,
     );
     await expect(
-      openDisputeContractCall(consumer, 2 ** 32, "other", hash, "xbull"),
+      openDisputeContractCall(consumer, 2 ** 32, "other", hash, "passkey"),
     ).rejects.toThrow(/order/);
     expect(spy).not.toHaveBeenCalled();
   });

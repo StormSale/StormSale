@@ -3,7 +3,10 @@ import {
   BriefcaseBusiness,
   Check,
   ChevronDown,
+  ExternalLink,
   FileKey2,
+  Fingerprint,
+  FlaskConical,
   LayoutDashboard,
   Loader2,
   LogOut,
@@ -22,6 +25,13 @@ import {
   isBackupVerified,
   loadPassphraseFromVault,
 } from "../../lib/passphraseVault";
+import {
+  getConfiguredLiveNetworkName,
+  getConfiguredLiveNetworkShortName,
+  getLiveAccountExplorerUrl,
+  getLiveNetworkLabel,
+  isDemoSandboxConnector,
+} from "../../lib/sandboxMode";
 
 const ROLE_OPTIONS = [
   { value: "ADVERTISER", label: "Advertiser", page: "advertiser" },
@@ -74,6 +84,8 @@ function WalletUserMenu({
   const [isEditingName, setIsEditingName] = useState(false);
   const [isUpdatingRole, setIsUpdatingRole] = useState(false);
   const [roleError, setRoleError] = useState<string | null>(null);
+  const [isUpgrading, setIsUpgrading] = useState(false);
+  const [upgradeError, setUpgradeError] = useState<string | null>(null);
   const [backupVerified, setBackupVerified] = useState(() => isBackupVerified(userAddress));
   const [backupPassphrase, setBackupPassphrase] = useState<string | null>(null);
   const [isSecurityOpen, setIsSecurityOpen] = useState(false);
@@ -208,6 +220,16 @@ function WalletUserMenu({
 
   return (
     <div className="relative flex items-center gap-2" ref={rootRef}>
+      {isSandbox && (
+        <span
+          data-testid="user-menu-sandbox-badge"
+          title="Demo Sandbox Mode — Simulated funds only, not on Stellar Testnet"
+          className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-300"
+        >
+          <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Demo Sandbox</span>
+        </span>
+      )}
       {connectorType === "passkey" && !backupVerified && (
         <button
           type="button"

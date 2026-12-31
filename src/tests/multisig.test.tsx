@@ -265,7 +265,7 @@ describe("Stellar Multi-Signature & SEP-0030 Campaign Escrow Approvals (#122)", 
 
       const res = await coSignTransaction(
         tx.toXDR(),
-        "mock",
+        "demo",
         multiSigAccountConfig,
         Networks.TESTNET,
       );
