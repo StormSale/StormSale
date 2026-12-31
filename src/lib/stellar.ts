@@ -362,8 +362,16 @@ export const stellarOperations = {
     scValArgs: xdr.ScVal[],
     walletType: WalletType = "passkey",
     contractIdOverride?: string,
+    onSubmitted?: (txHash: string) => void,
   ): Promise<SorobanInvokeResult> =>
-    invokeSorobanMethod(callerAddress, methodName, scValArgs, walletType, contractIdOverride),
+    invokeSorobanMethod(
+      callerAddress,
+      methodName,
+      scValArgs,
+      walletType,
+      contractIdOverride,
+      onSubmitted,
+    ),
 };
 
 const ALLOWANCE_LEDGER_OFFSET = 100_000;
@@ -963,6 +971,12 @@ export async function invokeSorobanMethod(
   scValArgs: xdr.ScVal[],
   walletType: WalletType = "passkey",
   contractIdOverride?: string,
+  /**
+   * Called with the tx hash as soon as submission is accepted, before
+   * confirmation polling — callers persisting recovery evidence must not
+   * wait for the receipt (the page may die while polling).
+   */
+  onSubmitted?: (txHash: string) => void,
 ): Promise<SorobanInvokeResult> {
   // If demo sandbox is active, return simulated success
   if (walletType === "demo") {
@@ -1079,6 +1093,12 @@ export async function invokeSorobanMethod(
   if (!txHash) {
     throw new Error("Soroban submission returned no transaction hash; not confirmed on-chain.");
   }
+  // Persist recovery evidence before the confirmation-polling window.
+  try {
+    onSubmitted?.(txHash);
+  } catch {
+    // Evidence persistence is best-effort here; never fail a submitted tx.
+  }
   let attempts = 0;
   const maxAttempts = 25;
   const initialPollDelayMs = 1500;
@@ -1119,6 +1139,66 @@ export async function invokeSorobanMethod(
 }
 
 /**
+ * Resolves a creation transaction on the configured deployment and returns
+ * the campaign id it confirmed, or null when the tx is not a successful
+ * create (unknown/failed/unreadable return value). Manual tier recovery
+ * uses this so a schedule is only attached to the campaign the recorded
+ * creation tx actually created — never to an id entered on trust.
+ */
+const CAMPAIGN_CREATION_ENTRYPOINTS = new Set(["create_campaign", "create_targeted_campaign"]);
+
+/**
+ * True only when the envelope invokes a campaign-creation entrypoint on
+ * the deployment escrow contract. A successful tx returning a number is
+ * not enough: any other contract/function could return a value that
+ * parses as a campaign id.
+ */
+export function isCampaignCreationEnvelope(
+  envelope: xdr.TransactionEnvelope,
+  contractId: string = STELLAR_CONFIG.contractId,
+): boolean {
+  try {
+    const operations =
+      envelope.type === "envelopeTypeTxFeeBump"
+        ? envelope.feeBump.tx.innerTx.v1.tx.operations
+        : envelope.type === "envelopeTypeTx"
+          ? envelope.v1.tx.operations
+          : [];
+    return operations.some((operation) => {
+      if (operation.body.type !== "invokeHostFunction") return false;
+      const hostFunction = operation.body.invokeHostFunctionOp.hostFunction;
+      if (hostFunction.type !== "hostFunctionTypeInvokeContract") return false;
+      const invocation = hostFunction.invokeContract;
+      const invokedContract = Address.fromScAddress(invocation.contractAddress).toString();
+      return (
+        invokedContract === contractId &&
+        CAMPAIGN_CREATION_ENTRYPOINTS.has(String(invocation.functionName))
+      );
+    });
+  } catch {
+    return false;
+  }
+}
+
+export async function verifyCampaignCreationTx(
+  txHash: string,
+): Promise<{ campaignId: number } | null> {
+  const normalized = txHash.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(normalized)) return null;
+  try {
+    const statusResponse = await rpcFallbackManager.executeWithFallback(async (activeServer) => {
+      return await activeServer.getTransaction(normalized);
+    });
+    if (statusResponse.status !== "SUCCESS" || !statusResponse.returnValue) return null;
+    if (!isCampaignCreationEnvelope(statusResponse.envelopeXdr)) return null;
+    const campaignId = parseCampaignId(scValToNative(statusResponse.returnValue));
+    return campaignId === null ? null : { campaignId };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Creates an on-chain campaign with an XLM or SAC stablecoin (USDC, EURC) escrow deposit.
  */
 export async function createCampaignContractCall(
@@ -1128,6 +1208,7 @@ export async function createCampaignContractCall(
   budgetAmount: number,
   walletType: WalletType = "passkey",
   assetCode: SupportedEscrowAssetCode = "XLM",
+  onSubmitted?: (txHash: string) => void,
 ): Promise<{
   success: boolean;
   campaignId: number | null;
@@ -1165,6 +1246,8 @@ export async function createCampaignContractCall(
     "create_campaign",
     args,
     walletType,
+    undefined,
+    onSubmitted,
   );
   // create_campaign returns the new id (u32). If it cannot be read, report
   // that instead of inventing one: the escrow is already locked, and a share
@@ -1193,6 +1276,7 @@ export async function createTargetedCampaignContractCall(
   audience: AudienceType = "B2C",
   walletType: WalletType = "passkey",
   assetCode: SupportedEscrowAssetCode = "XLM",
+  onSubmitted?: (txHash: string) => void,
 ): Promise<{
   success: boolean;
   campaignId: number | null;
@@ -1231,6 +1315,8 @@ export async function createTargetedCampaignContractCall(
     "create_targeted_campaign",
     args,
     walletType,
+    undefined,
+    onSubmitted,
   );
   // As with create_campaign: an unreadable id is reported, never invented.
   const campaignId = parseCampaignId(result.resultValue);
@@ -2118,7 +2204,7 @@ export async function auditSaleContractCall(
 
   // Issue #722 live signature: (auditorAddress, campaignId, affiliateAddress, walletType)
   const affiliateAddress = affiliateOrSaleId;
-  const walletType: WalletType = approvedOrWalletType ?? "freighter";
+  const walletType: WalletType = approvedOrWalletType ?? "passkey";
 
   if (walletType === "mock") {
     const mockHash =
@@ -2578,7 +2664,8 @@ export interface SplitRecipientInput {
 
 export interface ExecuteSplitResult {
   success: boolean;
-  splitId: number;
+  /** Null when the contract result could not be read; never invented. */
+  splitId: number | null;
   txHash: string;
   totalAmount: number;
   asset: SupportedEscrowAssetCode;
@@ -2616,7 +2703,7 @@ async function executeAssetSplitContractCall(
   assetCode: SupportedEscrowAssetCode,
   totalAmount: number,
   recipients: SplitRecipientInput[],
-  walletType: WalletType = "freighter",
+  walletType: WalletType = "passkey",
 ): Promise<ExecuteSplitResult> {
   const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
   const totalStroops = parseUnitsToBigInt(totalAmount, assetConfig.decimals);
@@ -2629,7 +2716,7 @@ async function executeAssetSplitContractCall(
   ];
 
   const result = await invokeSorobanMethod(payerAddress, "execute_split", args, walletType);
-  const splitId = typeof result.resultValue === "number" ? result.resultValue : 1;
+  const splitId = parseCampaignId(result.resultValue);
 
   return {
     success: true,
@@ -2683,13 +2770,36 @@ async function fetchAssetBalanceForAccount(
   try {
     const res = await fetch(`${STELLAR_CONFIG.horizonUrl}/accounts/${address}`);
     if (!res.ok) return { balance: 0, hasTrustline: false };
-    const data = (await res.json()) as { balances?: HorizonAccountBalance[] };
+    const data = (await res.json()) as {
+      balances?: HorizonAccountBalance[];
+      subentry_count?: number;
+      num_sponsoring?: number;
+      num_sponsored?: number;
+    };
     const balances = data.balances ?? [];
     if (assetCode === "XLM") {
       const native = balances.find((b) => b.asset_type === "native");
-      return { balance: native?.balance ? parseFloat(native.balance) : 0, hasTrustline: true };
+      const balanceXlm = native?.balance ? parseFloat(native.balance) : 0;
+      // Spendable, not gross: the minimum reserve (2 + subentries, adjusted
+      // for sponsorship) and selling liabilities cannot fund the split.
+      const reserveXlm = calculateAccountReserve(Number(data.subentry_count) || 0, {
+        numSponsoring: Number(data.num_sponsoring) || 0,
+        numSponsored: Number(data.num_sponsored) || 0,
+      });
+      const sellingLiabilities = native?.selling_liabilities
+        ? parseFloat(native.selling_liabilities) || 0
+        : 0;
+      return {
+        balance: Math.max(0, balanceXlm - reserveXlm - sellingLiabilities),
+        hasTrustline: true,
+      };
     }
-    const match = balances.find((b) => b.asset_code === assetCode);
+    // Match issuer as well as code: a same-code asset from another issuer
+    // is not the configured settlement token or its trustline.
+    const issuer = SUPPORTED_ESCROW_ASSETS[assetCode]?.issuer;
+    const match = balances.find(
+      (b) => b.asset_code === assetCode && (issuer === undefined || b.asset_issuer === issuer),
+    );
     return {
       balance: match?.balance ? parseFloat(match.balance) : 0,
       hasTrustline: Boolean(match),
