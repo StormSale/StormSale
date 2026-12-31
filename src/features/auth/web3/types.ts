@@ -1,7 +1,7 @@
 import type {
   ExecuteSplitResult,
+  HorizonAccountState,
   SplitRecipientInput,
-  WalletNetworkMismatch,
   WalletType,
 } from "../../../lib/stellar";
 import type { SupportedEscrowAssetCode } from "../../../config/stellar";
@@ -50,6 +50,8 @@ export interface Web3ContextType {
   /** Set while the connected wallet is on a different network than STELLAR_CONFIG.network. */
   networkMismatch: WalletNetworkMismatch | null;
   xlmBalance: string;
+  horizonAccountState?: HorizonAccountState | null;
+  isRefreshingBalance?: boolean;
   assetBalances: Record<SupportedEscrowAssetCode, string>;
   connectorType: WalletType | null;
   connectWallet: (
