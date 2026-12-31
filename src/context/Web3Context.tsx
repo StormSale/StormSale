@@ -40,6 +40,7 @@ import { TransactionStatusDrawer } from "../components/shared/TransactionStatusA
 import { useEvmProvider } from "../features/auth/web3/useEvmProvider";
 import { useSorobanOperations } from "../features/auth/web3/useSorobanOperations";
 import { setWeb3SentryContext } from "../lib/sentry";
+import { NetworkMismatchBanner } from "../components/shared/NetworkMismatchBanner";
 
 export type { OptimisticAction, Web3ContextType };
 
@@ -103,6 +104,35 @@ export function Web3Provider({
   const [connectorType, setConnectorType] = useState<WalletType | null>(
     initialPersisted?.connectorType ?? null,
   );
+  const [networkMismatch, setNetworkMismatch] = useState<WalletNetworkMismatch | null>(null);
+
+  const checkWalletNetwork = useCallback(async () => {
+    if (connectorType !== "freighter") {
+      setNetworkMismatch(null);
+      return;
+    }
+    try {
+      const walletNetwork = await getCurrentNetwork();
+      setNetwork(walletNetwork);
+      setNetworkMismatch(getWalletNetworkMismatch(walletNetwork));
+    } catch {
+      // Wallet unreachable: keep the last known state.
+    }
+  }, [connectorType]);
+
+  // Re-check while an extension wallet is connected so the banner
+  // auto-dismisses as soon as the user switches network.
+  useEffect(() => {
+    if (connectorType !== "freighter") return;
+    const initialCheck = window.setTimeout(() => void checkWalletNetwork(), 0);
+    const interval = window.setInterval(() => void checkWalletNetwork(), 3000);
+    window.addEventListener("focus", checkWalletNetwork);
+    return () => {
+      window.clearTimeout(initialCheck);
+      window.clearInterval(interval);
+      window.removeEventListener("focus", checkWalletNetwork);
+    };
+  }, [connectorType, checkWalletNetwork]);
   const [isContractPaused, setIsContractPaused] = useState<boolean>(false);
   const [isFundingTestnet, setIsFundingTestnet] = useState<boolean>(false);
   const [fundingError, setFundingError] = useState<string | null>(null);
@@ -503,42 +533,32 @@ export function Web3Provider({
   ) => {
     try {
       let address = "";
-      if (type === "freighter" || type === "albedo" || type === "xbull") {
-        // Legacy extension/web-wallet connectors are no longer exported by
-        // lib/stellar in the passkey/passphrase build; use them only if a
-        // build still provides them, otherwise fail honestly (no fake connect).
+      if (type === "freighter") {
+        if (!(await checkFreighterInstalled())) {
+          throw new Error(
+            "Freighter extension is not installed. If you are on a mobile device, please select Albedo (Web Wallet) or Demo Account.",
+          );
+        }
+        address = await connectFreighterWallet();
+        const walletNetwork = await getCurrentNetwork().catch(() => STELLAR_CONFIG.network);
+        setNetwork(walletNetwork);
+        setNetworkMismatch(getWalletNetworkMismatch(walletNetwork));
+      } else if (type === "albedo" || type === "xbull") {
+        // Legacy web-wallet connectors are only used when a build provides them.
         const stellar = (await import("../lib/stellar")) as unknown as {
-          checkFreighterInstalled?: () => Promise<boolean>;
-          connectFreighterWallet?: () => Promise<string>;
           connectAlbedoWallet?: () => Promise<string>;
           connectXbullWallet?: () => Promise<string>;
-          getCurrentNetwork?: () => Promise<string>;
         };
-        if (type === "freighter") {
-          if (!stellar.checkFreighterInstalled || !stellar.connectFreighterWallet) {
-            throw new Error(
-              "Freighter connect is not available in this build. Please sign in with Passkey or your Recovery Passphrase.",
-            );
-          }
-          const isInstalled = await stellar.checkFreighterInstalled();
-          if (!isInstalled) {
-            throw new Error(
-              "Freighter extension is not installed. If you are on a mobile device, please select Albedo (Web Wallet) or Demo Account.",
-            );
-          }
-          address = await stellar.connectFreighterWallet();
-          setNetwork((await stellar.getCurrentNetwork?.()) ?? STELLAR_CONFIG.network);
-        } else {
-          const connectLegacy =
-            type === "albedo" ? stellar.connectAlbedoWallet : stellar.connectXbullWallet;
-          if (!connectLegacy) {
-            throw new Error(
-              `${type === "albedo" ? "Albedo" : "xBull"} connect is not available in this build. Please sign in with Passkey or your Recovery Passphrase.`,
-            );
-          }
-          address = await connectLegacy();
-          setNetwork(STELLAR_CONFIG.network);
+        const connectLegacy =
+          type === "albedo" ? stellar.connectAlbedoWallet : stellar.connectXbullWallet;
+        if (!connectLegacy) {
+          throw new Error(
+            `${type === "albedo" ? "Albedo" : "xBull"} connect is not available in this build. Please sign in with Passkey or your Recovery Passphrase.`,
+          );
         }
+        address = await connectLegacy();
+        setNetwork(STELLAR_CONFIG.network);
+        setNetworkMismatch(null);
       } else if (type === "ledger") {
         const { connectLedgerDevice, DEFAULT_STELLAR_BIP_PATH } =
           await import("../lib/ledgerBridge");
@@ -795,6 +815,7 @@ export function Web3Provider({
         isConnected,
         isStellarNetwork: network.toUpperCase() === "TESTNET" || network.toUpperCase() === "PUBLIC",
         network,
+        networkMismatch,
         xlmBalance,
         horizonAccountState,
         isRefreshingBalance,
@@ -834,6 +855,7 @@ export function Web3Provider({
         authenticateSep10,
       }}
     >
+      <NetworkMismatchBanner mismatch={networkMismatch} />
       {children}
       <TransactionStatusDrawer
         announcement={announcement}

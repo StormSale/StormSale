@@ -47,6 +47,8 @@ export interface Web3ContextType {
   isConnected: boolean;
   isStellarNetwork: boolean;
   network: string;
+  /** Set while the connected wallet is on a different network than STELLAR_CONFIG.network. */
+  networkMismatch: WalletNetworkMismatch | null;
   xlmBalance: string;
   horizonAccountState?: HorizonAccountState | null;
   isRefreshingBalance?: boolean;
