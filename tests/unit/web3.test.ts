@@ -107,6 +107,8 @@ vi.mock("../../src/lib/ledgerBridge", () => ({
 
 // Mock Passkey Signer
 vi.mock("../../src/lib/passkeySigner", () => ({
+  getActivePasskeyAccount: vi.fn(() => null),
+  setActivePasskeyAccount: vi.fn(),
   loadEncryptedPasskeyVault: vi.fn().mockResolvedValue([]),
   bindPasskeyToAddress: vi.fn().mockResolvedValue({
     credentialId: "cred-bound-123",

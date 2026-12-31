@@ -34,6 +34,9 @@ export function useMultiSigState(userAddress: string | null) {
         return info;
       } catch (err) {
         console.warn("Could not inspect multi-sig account info:", err);
+        if (options?.throwOnError) {
+          throw err instanceof Error ? err : new Error("Could not inspect multi-sig account info.");
+        }
         return null;
       }
     },

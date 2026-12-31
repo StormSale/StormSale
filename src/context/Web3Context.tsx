@@ -31,7 +31,12 @@ import {
   loadPersistedWalletSession,
   savePersistedWalletSession,
 } from "../features/auth/web3/sessionPersistence";
-import type { OptimisticAction, Web3ContextType } from "../features/auth/web3/types";
+import type {
+  OptimisticAction,
+  SwitchPasskeyAccountOptions,
+  SwitchPasskeyAccountResult,
+  Web3ContextType,
+} from "../features/auth/web3/types";
 import { useRpcFallbackState } from "../features/auth/web3/useRpcFallbackState";
 import { useMultiSigState } from "../features/auth/web3/useMultiSigState";
 import { useOptimisticTxQueue } from "../features/auth/web3/useOptimisticTxQueue";
@@ -191,17 +196,27 @@ export function Web3Provider({
     setXlmBalance,
     setAssetBalances,
     setTokenAllowance,
+    getAccountGeneration,
   });
   const { announcement, clearAnnouncement } = useTransactionAnnouncer();
 
   const authenticateSep10 = useCallback(
     async (roleOverride?: string): Promise<Sep10AuthResult> => {
       if (!userAddress) throw new Error("Wallet not connected");
+      const requestId = activeAccountRequestIdRef.current;
+      const isCurrent = () => requestId === activeAccountRequestIdRef.current;
       const targetRole = roleOverride || userRole || "affiliate";
       const isMock = connectorType === "demo" || connectorType === "mock";
       const result = await authenticateWithSep10(userAddress, targetRole, isMock, undefined, {
         connectorType: connectorType ?? "passkey",
+        shouldCommit: isCurrent,
       });
+      if (!isCurrent()) {
+        return {
+          success: false,
+          error: "Active account changed before SEP-10 authentication completed.",
+        };
+      }
       if (result.success && result.session) {
         setSep10Session(result.session);
         setSep10AuthRequired(false);
@@ -341,6 +356,7 @@ export function Web3Provider({
           spender,
           assetConfig.contractAddress,
           assetConfig.decimals,
+          options,
         );
         if (
           token !== activeSessionTokenRef.current ||
@@ -352,6 +368,9 @@ export function Web3Provider({
         return allowance;
       } catch (err) {
         console.warn("Could not fetch token allowance:", err);
+        if (options?.throwOnError) {
+          throw err instanceof Error ? err : new Error("Could not fetch token allowance.");
+        }
         return 0;
       }
     },
@@ -622,8 +641,12 @@ export function Web3Provider({
             const keypair = await deriveKeypairFromPassphrase(passphrase);
             address = keypair.publicKey();
             const userName = customAddressOrPassphrase || "StormSale User";
-            await bindPasskeyToAddress(address, userName, "Primary Device Passkey");
-            await savePassphraseToVault(passphrase, address, false);
+            await bindPasskeyToAddress(address, userName, "Primary Device Passkey", {
+              recoveryPassphrase: passphrase,
+            });
+            await savePassphraseToVault(passphrase, address, false, {
+              isCurrent: isAdmissionCurrent,
+            });
           } else {
             const authResult = await authenticateWithPasskey();
             address = authResult.record.stellarAddress;
@@ -645,7 +668,9 @@ export function Web3Provider({
         const { loadPassphraseFromVault, unlockPassphraseSession, loadPassphraseVaultRecord } =
           await import("../lib/passphraseVault");
         if (customAddressOrPassphrase && customAddressOrPassphrase.trim().length > 0) {
-          const unlocked = await unlockPassphraseSession(customAddressOrPassphrase);
+          const unlocked = await unlockPassphraseSession(customAddressOrPassphrase, true, {
+            isCurrent: isAdmissionCurrent,
+          });
           address = unlocked.stellarAddress;
         } else {
           const existing = loadPassphraseVaultRecord();
@@ -653,7 +678,9 @@ export function Web3Provider({
           if (!existing || !entry) {
             throw new Error("Please enter your 12-word recovery passphrase to unlock.");
           }
-          const unlocked = await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
+          const unlocked = await unlockPassphraseSession(entry.passphrase, entry.backupVerified, {
+            isCurrent: isAdmissionCurrent,
+          });
           address = unlocked.stellarAddress;
         }
         resolvedNetwork = STELLAR_CONFIG.network;
@@ -737,7 +764,7 @@ export function Web3Provider({
       savePersistedWalletSession({
         connectorType: type,
         userAddress: address,
-        network: type === "demo" || type === "mock" ? "TESTNET" : STELLAR_CONFIG.network,
+        network: resolvedNetwork,
         userRole,
         ...(type === "ledger" && resolvedLedgerBipPath
           ? { ledgerBipPath: resolvedLedgerBipPath }
@@ -785,6 +812,207 @@ export function Web3Provider({
     }
   };
 
+  const switchPasskeyAccount = useCallback(
+    async (
+      stellarAddress: string,
+      options?: SwitchPasskeyAccountOptions,
+    ): Promise<SwitchPasskeyAccountResult> => {
+      const { StrKey } = await import("@stellar/stellar-sdk");
+      if (!StrKey.isValidEd25519PublicKey(stellarAddress)) {
+        throw new Error("A valid Stellar G... address is required to switch Passkey accounts.");
+      }
+
+      // Allocate an admission token before async checks so ordering is preserved without
+      // invalidating in-flight loads for the currently displayed account if admission rejects.
+      const admissionToken = ++admissionAttemptTokenRef.current;
+      const isAdmissionCurrent = () => admissionToken === admissionAttemptTokenRef.current;
+
+      await assertNotSanctioned(stellarAddress, "wallet-switch:passkey");
+
+      if (!isAdmissionCurrent()) {
+        return { refreshed: false, superseded: true, error: null };
+      }
+
+      const requestId = ++activeAccountRequestIdRef.current;
+      committedAddressRef.current = stellarAddress;
+      activeFundingRunRef.current += 1;
+      const isCurrent = () => requestId === activeAccountRequestIdRef.current;
+
+      // Immediately clear previous account state to a loading state so stale balances/roles
+      // are never displayed under the newly selected address.
+      setUserAddress(stellarAddress);
+      setIsConnected(true);
+      setConnectorType("passkey");
+      setActivePasskeyAccount(stellarAddress);
+      setNetwork(STELLAR_CONFIG.network);
+      setXlmBalance(LOADING_BALANCE_PLACEHOLDER);
+      setAssetBalances({
+        XLM: LOADING_BALANCE_PLACEHOLDER,
+        USDC: LOADING_BALANCE_PLACEHOLDER,
+        EURC: LOADING_BALANCE_PLACEHOLDER,
+      });
+      setUserRole(null);
+      setTokenAllowance(0);
+      setIsFundingTestnet(false);
+      setFundingError(null);
+      setSep10Session(null);
+      clearSep10Session();
+      setSep10AuthRequired(false);
+      setBalanceDataError(null);
+      setRoleDataError(null);
+      setIsAccountDataLoading(true);
+
+      savePersistedWalletSession({
+        connectorType: "passkey",
+        userAddress: stellarAddress,
+        network: STELLAR_CONFIG.network,
+        userRole: null,
+        persistedAt: Date.now(),
+      });
+
+      let combinedError: string | null;
+      let shouldAutoFund = false;
+
+      try {
+        try {
+          const { loadPassphraseFromVault, unlockPassphraseSession } =
+            await import("../lib/passphraseVault");
+          const entry = await loadPassphraseFromVault(stellarAddress);
+          if (isCurrent() && entry) {
+            await unlockPassphraseSession(entry.passphrase, entry.backupVerified, {
+              isCurrent,
+              persist: false,
+            });
+          }
+        } catch {
+          // Non-blocking: encrypted-seed passkey signing remains available.
+        }
+
+        if (!isCurrent()) {
+          return { refreshed: false, superseded: true, error: null };
+        }
+
+        const [xlmResult, assetsResult, roleResult] = await Promise.allSettled([
+          fetchXlmBalance(stellarAddress, { throwOnError: true }),
+          fetchAssetBalances(stellarAddress, { throwOnError: true }),
+          getRoleContractQuery(stellarAddress, { throwOnError: true }),
+        ]);
+
+        // Discard stale responses if the user switched again while this request was in flight.
+        if (!isCurrent()) {
+          return { refreshed: false, superseded: true, error: null };
+        }
+
+        const balanceErrors: string[] = [];
+        let nextRoleError: string | null = null;
+
+        if (xlmResult.status === "fulfilled") {
+          setXlmBalance(xlmResult.value);
+          shouldAutoFund =
+            Boolean(options?.autoFundIfUnfunded) &&
+            STELLAR_CONFIG.network === "TESTNET" &&
+            !hasPositiveXlmBalance(xlmResult.value);
+        } else {
+          balanceErrors.push(
+            xlmResult.reason instanceof Error
+              ? xlmResult.reason.message
+              : "Failed to fetch Horizon XLM balance.",
+          );
+        }
+
+        if (assetsResult.status === "fulfilled") {
+          setAssetBalances(assetsResult.value);
+        } else {
+          balanceErrors.push(
+            assetsResult.reason instanceof Error
+              ? assetsResult.reason.message
+              : "Failed to fetch Horizon asset balances.",
+          );
+        }
+
+        let resolvedRole: string | null = null;
+        if (roleResult.status === "fulfilled") {
+          resolvedRole = roleResult.value;
+          setUserRole(resolvedRole);
+        } else {
+          nextRoleError =
+            roleResult.reason instanceof Error
+              ? roleResult.reason.message
+              : "Failed to fetch on-chain role.";
+        }
+
+        const nextBalanceError = balanceErrors.length > 0 ? balanceErrors.join(" · ") : null;
+        setBalanceDataError(nextBalanceError);
+        setRoleDataError(nextRoleError);
+        combinedError =
+          [nextBalanceError, nextRoleError].filter(Boolean).join(" · ") || null;
+
+        if (resolvedRole) {
+          savePersistedWalletSession({
+            connectorType: "passkey",
+            userAddress: stellarAddress,
+            network: STELLAR_CONFIG.network,
+            userRole: resolvedRole,
+            persistedAt: Date.now(),
+          });
+        }
+      } finally {
+        if (isCurrent()) {
+          setIsAccountDataLoading(false);
+        }
+      }
+
+      if (!isCurrent()) {
+        return { refreshed: false, superseded: true, error: null };
+      }
+
+      if (shouldAutoFund) {
+        void runFriendbotFunding(stellarAddress, "passkey", requestId);
+      }
+
+      const auxiliaryErrors: string[] = [];
+      try {
+        await multiSigState.refreshMultiSigInfo(stellarAddress, isCurrent, {
+          throwOnError: true,
+        });
+      } catch (auxErr) {
+        auxiliaryErrors.push(
+          auxErr instanceof Error ? auxErr.message : "Failed to inspect multi-sig account info.",
+        );
+      }
+      if (!isCurrent()) {
+        return { refreshed: false, superseded: true, error: null };
+      }
+
+      try {
+        await refreshTokenAllowance(undefined, "XLM", stellarAddress, requestId, {
+          throwOnError: true,
+        });
+      } catch (auxErr) {
+        auxiliaryErrors.push(
+          auxErr instanceof Error ? auxErr.message : "Failed to query token allowance.",
+        );
+      }
+      if (!isCurrent()) {
+        return { refreshed: false, superseded: true, error: null };
+      }
+
+      if (auxiliaryErrors.length > 0) {
+        const mergedError = [combinedError, ...auxiliaryErrors].filter(Boolean).join(" · ");
+        combinedError = mergedError;
+        setBalanceDataError((prev) =>
+          [prev, ...auxiliaryErrors].filter(Boolean).join(" · ") || null,
+        );
+      }
+
+      return {
+        refreshed: combinedError === null,
+        error: combinedError,
+      };
+    },
+    [multiSigState, refreshTokenAllowance, runFriendbotFunding],
+  );
+
   const disconnectWallet = () => {
     walletSessionRef.current += 1;
     activeWalletAddressRef.current = null;
@@ -794,6 +1022,7 @@ export function Web3Provider({
     setUserRole(null);
     setIsConnected(false);
     setConnectorType(null);
+    setActivePasskeyAccount(null);
     setIsFundingTestnet(false);
     setFundingError(null);
     setHorizonAccountState(null);
@@ -855,8 +1084,12 @@ export function Web3Provider({
 
   const registerPasskeyAccount = async (userName?: string) => {
     const { registerPasskey } = await import("../lib/passkeySigner");
+    const { savePassphraseToVault } = await import("../lib/passphraseVault");
     const record = await registerPasskey(userName || "Affiliate User");
-    await connectWallet("passkey");
+    if (record.recoveryPassphrase) {
+      await savePassphraseToVault(record.recoveryPassphrase, record.stellarAddress, false);
+    }
+    await switchPasskeyAccount(record.stellarAddress, { autoFundIfUnfunded: true });
     return record;
   };
 
@@ -864,6 +1097,13 @@ export function Web3Provider({
     setNetwork("TESTNET");
     return true;
   };
+
+  useEffect(() => {
+    setActivePasskeyAccount(connectorType === "passkey" ? userAddress : null);
+    return () => {
+      setActivePasskeyAccount(null);
+    };
+  }, [connectorType, userAddress]);
 
   useEffect(() => {
     setWeb3SentryContext({
@@ -884,6 +1124,7 @@ export function Web3Provider({
     setTokenAllowance,
     refreshBalance,
     refreshTokenAllowance,
+    getAccountGeneration,
     executeWithOptimismAndQueue: txQueueState.executeWithOptimismAndQueue,
   });
 
@@ -917,6 +1158,9 @@ export function Web3Provider({
         refreshBalances,
         approveAllowance,
         registerPasskeyAccount,
+        switchPasskeyAccount,
+        isAccountDataLoading,
+        accountDataError,
         ...sorobanOps,
         tokenAllowance,
         refreshTokenAllowance,

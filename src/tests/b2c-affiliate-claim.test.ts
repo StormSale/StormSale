@@ -203,4 +203,62 @@ describe("ClaimPayouts instant claim & micro-payout UI", () => {
     expect(pending()).toContain("0.00 XLM");
     expect(screen.getByTestId("toast-confetti-animation")).toBeTruthy();
   });
+
+  it("passes affiliateAddress explicitly to signWalletTransaction in executeBatchCommissionClaim", async () => {
+    const { Account, SorobanDataBuilder, StrKey, TransactionBuilder } =
+      await import("@stellar/stellar-sdk");
+    const { STELLAR_CONFIG } = await import("../config/stellar");
+    const stellarMod = await import("../lib/stellar");
+    const { executeBatchCommissionClaim } = await import("../lib/batchClaim");
+    const kp = Keypair.random();
+    const origContract = STELLAR_CONFIG.contractId;
+    (STELLAR_CONFIG as { contractId: string }).contractId = StrKey.encodeContract(
+      Buffer.alloc(32, 6),
+    );
+    const fakeServer = {
+      getAccount: vi.fn(async (addr: string) => new Account(addr, "1")),
+      simulateTransaction: vi.fn(async () => ({
+        id: "1",
+        latestLedger: 1,
+        transactionData: new SorobanDataBuilder().build().toXDR("base64"),
+        minResourceFee: "100",
+        results: [{ auth: [] }],
+      })),
+      sendTransaction: vi.fn(async () => ({ status: "PENDING", hash: "0x" + "c".repeat(64) })),
+    };
+    const rpcSpy = vi
+      .spyOn(stellarMod, "getSorobanRpcServer")
+      .mockReturnValue(fakeServer as never);
+    const signSpy = vi
+      .spyOn(stellarMod, "signWalletTransaction")
+      .mockImplementation(async (xdrStr: string) => {
+        const tx = TransactionBuilder.fromXDR(xdrStr, STELLAR_CONFIG.networkPassphrase);
+        tx.sign(kp);
+        return tx.toXDR();
+      });
+    try {
+      const res = await executeBatchCommissionClaim(
+        kp.publicKey(),
+        [
+          {
+            campaignId: 101,
+            campaignName: "Campaign 101",
+            status: "matured",
+            advertiserAddress: Keypair.random().publicKey(),
+            maturedSalesCount: 1,
+            claimableXlm: 10,
+            clearingPeriodDays: 7,
+            lastSaleDate: new Date(Date.now() - 1000).toISOString(),
+          },
+        ],
+        "passkey",
+      );
+      expect(res.success).toBe(true);
+      expect(signSpy).toHaveBeenCalledWith(expect.any(String), "passkey", kp.publicKey());
+    } finally {
+      rpcSpy.mockRestore();
+      signSpy.mockRestore();
+      (STELLAR_CONFIG as { contractId: string }).contractId = origContract;
+    }
+  });
 });

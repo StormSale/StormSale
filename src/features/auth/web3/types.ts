@@ -39,6 +39,16 @@ export function extractTransactionError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export interface SwitchPasskeyAccountOptions {
+  autoFundIfUnfunded?: boolean;
+}
+
+export interface SwitchPasskeyAccountResult {
+  refreshed: boolean;
+  superseded?: boolean;
+  error: string | null;
+}
+
 export type TransactionAnnouncementAmount<T> = string | ((result?: T) => string | undefined);
 
 export interface Web3ContextType {
@@ -135,6 +145,12 @@ export interface Web3ContextType {
   ) => Promise<ExecuteSplitResult>;
 
   registerPasskeyAccount: (userName?: string) => Promise<PasskeyCredentialRecord>;
+  switchPasskeyAccount: (
+    stellarAddress: string,
+    options?: SwitchPasskeyAccountOptions,
+  ) => Promise<SwitchPasskeyAccountResult>;
+  isAccountDataLoading: boolean;
+  accountDataError: string | null;
 
   // Token Allowance & Escrow Operations
   tokenAllowance: number;

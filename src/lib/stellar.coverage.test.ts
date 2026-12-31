@@ -44,6 +44,8 @@ const mocks = vi.hoisted(() => ({
     authenticateWithPasskey: vi.fn(),
     signXdrWithPasskey: vi.fn(async (xdr: string) => xdr),
     verifyTransactionSignature: vi.fn(),
+    getActivePasskeyAccount: vi.fn(() => null),
+    setActivePasskeyAccount: vi.fn(),
   },
 }));
 

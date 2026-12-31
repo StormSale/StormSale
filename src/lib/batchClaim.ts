@@ -403,7 +403,7 @@ export async function executeBatchCommissionClaim(
     throw new Error(`Batch claim simulation failed: ${simResponse.error}`);
   }
   const preparedTx = rpc.assembleTransaction(preliminaryTx, simResponse).build();
-  const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType);
+  const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType, affiliateAddress);
   if (!signedXdr || typeof signedXdr !== "string") {
     throw new Error("Batch claim failed: wallet did not return a signed transaction.");
   }

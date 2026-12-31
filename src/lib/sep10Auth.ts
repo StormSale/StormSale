@@ -274,6 +274,12 @@ export interface Sep10AuthOptions {
   connectorType?: WalletType;
   fetchFn?: typeof fetch;
   apiBaseUrl?: string;
+  /**
+   * Optional ownership guard checked immediately before persisting the session.
+   * When it returns false, the stale authentication result is discarded without
+   * writing to or clearing storage.
+   */
+  shouldCommit?: () => boolean;
 }
 
 export interface LiveSep10ChallengeResponse {
@@ -350,9 +356,10 @@ export async function signSep10ChallengeWithConnector(
   challengeXdr: string,
   connectorType: WalletType = "passkey",
   networkPassphrase: string = STELLAR_CONFIG.networkPassphrase || Networks.TESTNET,
+  clientAddress?: string,
 ): Promise<string> {
   if (connectorType === "passkey" || connectorType === "passphrase") {
-    return signWalletTransaction(challengeXdr, connectorType);
+    return signWalletTransaction(challengeXdr, connectorType, clientAddress);
   }
 
   if (connectorType === "freighter") {
@@ -553,6 +560,12 @@ export async function authenticateWithSep10(
         homeDomain,
       };
 
+      if (options?.shouldCommit && !options.shouldCommit()) {
+        return {
+          success: false,
+          error: "Active account changed before SEP-10 authentication completed.",
+        };
+      }
       saveSep10Session(session);
       return { success: true, token, session };
     }
@@ -568,6 +581,7 @@ export async function authenticateWithSep10(
       challenge.transactionXdr,
       connectorType,
       challenge.networkPassphrase,
+      clientAddress,
     );
 
     const tokenRes = await submitSep10SignedChallenge(signedXdr, {
@@ -585,6 +599,13 @@ export async function authenticateWithSep10(
       expiresAt: tokenRes.expiresAt,
       homeDomain,
     };
+
+    if (options?.shouldCommit && !options.shouldCommit()) {
+      return {
+        success: false,
+        error: "Active account changed before SEP-10 authentication completed.",
+      };
+    }
 
     saveSep10Session(session);
     return { success: true, token: tokenRes.token, session };
