@@ -1,4 +1,9 @@
-import type { ExecuteSplitResult, SplitRecipientInput, WalletType } from "../../../lib/stellar";
+import type {
+  ExecuteSplitResult,
+  HorizonAccountState,
+  SplitRecipientInput,
+  WalletType,
+} from "../../../lib/stellar";
 import type { SupportedEscrowAssetCode } from "../../../config/stellar";
 import type { ClaimableCampaignItem, BatchClaimReceipt } from "../../../lib/batchClaim";
 import type { SplitPlan } from "../../../lib/commissionSplit";
@@ -52,7 +57,11 @@ export interface Web3ContextType {
   isConnected: boolean;
   isStellarNetwork: boolean;
   network: string;
+  /** Set while the connected wallet is on a different network than STELLAR_CONFIG.network. */
+  networkMismatch: WalletNetworkMismatch | null;
   xlmBalance: string;
+  horizonAccountState?: HorizonAccountState | null;
+  isRefreshingBalance?: boolean;
   assetBalances: Record<SupportedEscrowAssetCode, string>;
   connectorType: WalletType | null;
   connectWallet: (
@@ -149,7 +158,7 @@ export interface Web3ContextType {
     spender?: string,
     assetCode?: SupportedEscrowAssetCode,
     ownerAddress?: string,
-    requestId?: number,
+    sessionToken?: number,
   ) => Promise<number>;
   approveTokenAllowance: (
     amount: number,

@@ -21,20 +21,14 @@ import { calculateTwoTierCommission, getRecruiterForAffiliate } from "./referral
 import { isAffiliatePaused } from "./fraudRiskEngine";
 import type { TwoTierCommissionSplit } from "../types/referral";
 
-export type AuthMode = "passkey" | "passphrase" | "demo";
+export type AuthMode = "passkey" | "passphrase" | "ledger" | "demo";
 /**
  * Legacy connector identifiers still passed by older components/tests.
  * They are accepted at API boundaries for compatibility, but only
- * passkey/passphrase can actually sign; see signWalletTransaction.
+ * passkey/passphrase/ledger can actually sign; see signWalletTransaction.
  */
 export type LegacyWalletType =
-  | "freighter"
-  | "albedo"
-  | "xbull"
-  | "ledger"
-  | "mock"
-  | "readonly"
-  | "walletconnect";
+  "freighter" | "albedo" | "xbull" | "mock" | "readonly" | "walletconnect";
 export type WalletType = AuthMode | LegacyWalletType;
 
 export interface StellarAccountInfo {
@@ -49,6 +43,98 @@ export interface SorobanInvokeResult {
   resultValue?: any;
 }
 
+export type StellarNetworkName = "TESTNET" | "PUBLIC";
+
+/**
+ * Normalises the many ways wallets name a network (Freighter returns
+ * "TESTNET"/"PUBLIC", others return passphrases or "mainnet") to a canonical
+ * name. Unknown values are returned upper-cased so they still count as a mismatch.
+ */
+export function normalizeWalletNetwork(raw: string): string {
+  const value = raw.trim().toUpperCase();
+  if (value === "PUBLIC" || value === "MAINNET" || value.startsWith("PUBLIC GLOBAL STELLAR NETWORK")) {
+    return "PUBLIC";
+  }
+  if (value === "TESTNET" || value.startsWith("TEST SDF NETWORK")) return "TESTNET";
+  return value;
+}
+
+export function describeNetwork(network: string): string {
+  const normalized = normalizeWalletNetwork(network);
+  if (normalized === "PUBLIC") return "Mainnet (Public)";
+  if (normalized === "TESTNET") return "Testnet";
+  return network;
+}
+
+export interface WalletNetworkMismatch {
+  walletNetwork: string;
+  expectedNetwork: string;
+  message: string;
+}
+
+/** Returns mismatch details, or null when the wallet is on the configured network. */
+export function getWalletNetworkMismatch(
+  walletNetwork: string,
+  expectedNetwork: string = STELLAR_CONFIG.network,
+): WalletNetworkMismatch | null {
+  if (normalizeWalletNetwork(walletNetwork) === normalizeWalletNetwork(expectedNetwork)) {
+    return null;
+  }
+  const expected = describeNetwork(expectedNetwork);
+  return {
+    walletNetwork,
+    expectedNetwork,
+    message: `Your wallet is set to ${describeNetwork(walletNetwork)}, but StormSale is running on ${expected}. Open your wallet's network settings and switch to ${expected} to continue.`,
+  };
+}
+
+export class WalletNetworkMismatchError extends Error {
+  readonly mismatch: WalletNetworkMismatch;
+  constructor(mismatch: WalletNetworkMismatch) {
+    super(mismatch.message);
+    this.name = "WalletNetworkMismatchError";
+    this.mismatch = mismatch;
+  }
+}
+
+/**
+ * Reads the network currently selected in the Freighter extension.
+ * Returns the wallet's reported network (e.g. "TESTNET" / "PUBLIC").
+ */
+export async function getCurrentNetwork(): Promise<string> {
+  const { getNetwork } = await import("@stellar/freighter-api");
+  const res = await Promise.race([
+    getNetwork(),
+    new Promise<never>((_, reject) =>
+      setTimeout(
+        () => reject(new Error("Freighter did not respond. Unlock the extension and retry.")),
+        5000,
+      ),
+    ),
+  ]);
+  if (res.error) {
+    throw new Error(
+      typeof res.error === "string" ? res.error : res.error.message || "Unable to read wallet network.",
+    );
+  }
+  return res.network;
+}
+
+/**
+ * Throws WalletNetworkMismatchError when an extension wallet is on a different
+ * network than STELLAR_CONFIG.network. Wallets that sign locally (passkey,
+ * passphrase, demo) or expose no network query are never blocked.
+ */
+export async function assertWalletNetworkMatches(
+  walletType: WalletType,
+  readNetwork: () => Promise<string> = getCurrentNetwork,
+): Promise<void> {
+  // xBull exposes no network query, so only Freighter can be verified.
+  if (walletType !== "freighter") return;
+  const mismatch = getWalletNetworkMismatch(await readNetwork());
+  if (mismatch) throw new WalletNetworkMismatchError(mismatch);
+}
+
 /**
  * Unified cryptographic transaction signing dispatcher (Passkey / Passphrase / Demo).
  */
@@ -57,6 +143,7 @@ export async function signWalletTransaction(
   walletType: WalletType,
   signerAddress?: string,
 ): Promise<string> {
+  await assertWalletNetworkMatches(walletType);
   if (walletType === "passkey") {
     const { signXdrWithPasskey, getActivePasskeyAccount } = await import("./passkeySigner");
     const targetAddress = signerAddress ?? getActivePasskeyAccount() ?? undefined;
@@ -86,6 +173,37 @@ export async function signWalletTransaction(
     tx.sign(keypair);
     return tx.toXDR();
   }
+  if (walletType === "ledger") {
+    const ledgerBridge = await import("./ledgerBridge");
+    const { getActiveLedgerAddress, getActiveLedgerBipPath } = await import("./ledgerSigningPrompt");
+    const { loadPersistedWalletSession } = await import("../features/auth/web3/sessionPersistence");
+    const persisted = loadPersistedWalletSession();
+    const persistedLedger = persisted?.connectorType === "ledger" ? persisted : null;
+    const bipPath = persistedLedger?.ledgerBipPath || getActiveLedgerBipPath();
+    const expectedSignerPublicKey =
+      persistedLedger?.userAddress || (getActiveLedgerAddress() ?? undefined);
+    const signedXdr = await ledgerBridge.signLedgerTransaction(
+      preparedXdr,
+      bipPath,
+      STELLAR_CONFIG.networkPassphrase,
+      60000,
+      expectedSignerPublicKey ? { expectedSignerPublicKey } : undefined,
+    );
+    if (typeof ledgerBridge.verifySignedLedgerEnvelope === "function") {
+      const verification = ledgerBridge.verifySignedLedgerEnvelope(
+        signedXdr,
+        STELLAR_CONFIG.networkPassphrase,
+        expectedSignerPublicKey,
+      );
+      if (!verification.valid) {
+        throw new Error(
+          verification.error ||
+            "Ledger signed XDR envelope failed verification before Soroban RPC submission.",
+        );
+      }
+    }
+    return signedXdr;
+  }
   if (walletType === "demo" || walletType === "mock") {
     // Demo sandbox fallback: never submitted as a real signature.
     return preparedXdr;
@@ -95,46 +213,82 @@ export async function signWalletTransaction(
   );
 }
 
-/**
- * Queries the Stellar Horizon API for the account's XLM balance with silent multi-endpoint failover.
- * Valid 404 unfunded accounts return `"0.0000000 (Unfunded)"`.
- * When `options.throwOnError` is true, non-404 HTTP errors and network failures throw instead of
- * returning a `"0.00"` fallback.
- */
-export async function fetchXlmBalance(
+export type HorizonAccountState = "active" | "unfunded" | "offline";
+
+export interface XlmBalanceResult {
+  state: HorizonAccountState;
+  balance: string;
+}
+
+export interface AssetBalancesResult {
+  state: HorizonAccountState;
+  balances: Record<SupportedEscrowAssetCode, string>;
+}
+
+interface HorizonAccountData {
+  balances: HorizonAccountBalance[];
+}
+
+export function parseHorizonAccountState(status?: number): HorizonAccountState {
+  if (status === 404) return "unfunded";
+  if (typeof status === "number" && status >= 200 && status < 300) return "active";
+  return "offline";
+}
+
+async function fetchHorizonAccountData(
   address: string,
-  options?: { throwOnError?: boolean },
-): Promise<string> {
+): Promise<{ state: HorizonAccountState; data: HorizonAccountData | null }> {
   try {
     const response = await rpcFallbackManager.executeHorizonFetchWithFallback(
       (horizonBaseUrl) => `${horizonBaseUrl}/accounts/${address}`,
     );
-    if (!response.ok) {
-      if (response.status === 404) {
-        return "0.0000000 (Unfunded)";
-      }
-      if (options?.throwOnError) {
-        throw new Error(`Horizon XLM balance query failed (HTTP ${response.status}).`);
-      }
-      return "0.00";
+    const state = parseHorizonAccountState(response.status);
+    if (state !== "active") {
+      return { state, data: null };
     }
-    const data = await response.json();
-    const nativeBalance = data.balances?.find((b: any) => b.asset_type === "native");
-    return nativeBalance ? parseFloat(nativeBalance.balance).toFixed(4) : "0.0000";
+    const payload = (await response.json()) as HorizonAccountData | null;
+    if (
+      !payload ||
+      typeof payload !== "object" ||
+      !Array.isArray(payload.balances) ||
+      payload.balances.some(
+        (entry) =>
+          !entry ||
+          typeof entry !== "object" ||
+          (entry.balance !== undefined && typeof entry.balance !== "string"),
+      )
+    ) {
+      return { state: "offline", data: null };
+    }
+    return { state: "active", data: payload };
   } catch (error) {
-    if (options?.throwOnError) {
-      throw error instanceof Error
-        ? error
-        : new Error("Failed to fetch Horizon XLM balance.");
-    }
-    console.warn("Error fetching Horizon account balance:", error);
-    return "0.00";
+    console.warn("Error fetching Horizon account:", error);
+    return { state: "offline", data: null };
   }
 }
 
+export async function fetchXlmBalanceWithState(address: string): Promise<XlmBalanceResult> {
+  const { state, data } = await fetchHorizonAccountData(address);
+  if (state === "unfunded") {
+    return { state, balance: "0.0000000 (Unfunded)" };
+  }
+  if (state === "offline") {
+    return { state, balance: "0.00" };
+  }
+  const nativeBalance = data?.balances.find((b) => b.asset_type === "native");
+  return {
+    state,
+    balance: nativeBalance?.balance ? parseFloat(nativeBalance.balance).toFixed(4) : "0.0000",
+  };
+}
+
 /**
- * Queries the Stellar Horizon API for all supported escrow assets (XLM, USDC, EURC).
+ * Queries the Stellar Horizon API for the account's XLM balance with silent multi-endpoint failover.
  */
+export async function fetchXlmBalance(address: string): Promise<string> {
+  return (await fetchXlmBalanceWithState(address)).balance;
+}
+
 /**
  * Helper to convert decimal amount string/number to BigInt stroops/units at given decimal precision
  * without floating-point inaccuracies.
@@ -153,53 +307,51 @@ export function parseUnitsToBigInt(amount: number | string, decimals: number = 7
   return BigInt(combined);
 }
 
+export async function fetchAssetBalancesWithState(
+  address: string,
+): Promise<AssetBalancesResult> {
+  const { state, data } = await fetchHorizonAccountData(address);
+  if (state !== "active") {
+    return {
+      state,
+      balances: { XLM: "0.00", USDC: "0.00", EURC: "0.00" },
+    };
+  }
+
+  const balances = data?.balances ?? [];
+
+  const native = balances.find((b) => b.asset_type === "native");
+  const usdc = balances.find(
+    (b) =>
+      b.asset_code === "USDC" &&
+      (!SUPPORTED_ESCROW_ASSETS.USDC.issuer ||
+        b.asset_issuer === SUPPORTED_ESCROW_ASSETS.USDC.issuer),
+  );
+
+  const eurc = balances.find(
+    (b) =>
+      b.asset_code === "EURC" &&
+      (!SUPPORTED_ESCROW_ASSETS.EURC.issuer ||
+        b.asset_issuer === SUPPORTED_ESCROW_ASSETS.EURC.issuer),
+  );
+
+  return {
+    state,
+    balances: {
+      XLM: native?.balance ? parseFloat(native.balance).toFixed(4) : "0.00",
+      USDC: usdc?.balance ? parseFloat(usdc.balance).toFixed(2) : "0.00",
+      EURC: eurc?.balance ? parseFloat(eurc.balance).toFixed(2) : "0.00",
+    },
+  };
+}
+
+/**
+ * Queries the Stellar Horizon API for all supported escrow assets (XLM, USDC, EURC).
+ */
 export async function fetchAssetBalances(
   address: string,
-  options?: { throwOnError?: boolean },
 ): Promise<Record<SupportedEscrowAssetCode, string>> {
-  try {
-    const response = await fetch(`${STELLAR_CONFIG.horizonUrl}/accounts/${address}`);
-    if (!response.ok) {
-      if (response.status === 404) {
-        return { XLM: "0.00", USDC: "0.00", EURC: "0.00" };
-      }
-      if (options?.throwOnError) {
-        throw new Error(`Horizon asset balance query failed (HTTP ${response.status}).`);
-      }
-      return { XLM: "0.00", USDC: "0.00", EURC: "0.00" };
-    }
-    const data = await response.json();
-    const balances = data.balances || [];
-
-    const native = balances.find((b: any) => b.asset_type === "native");
-    const usdc = balances.find(
-      (b: any) =>
-        b.asset_code === "USDC" &&
-        (!SUPPORTED_ESCROW_ASSETS.USDC.issuer ||
-          b.asset_issuer === SUPPORTED_ESCROW_ASSETS.USDC.issuer),
-    );
-
-    const eurc = balances.find(
-      (b: any) =>
-        b.asset_code === "EURC" &&
-        (!SUPPORTED_ESCROW_ASSETS.EURC.issuer ||
-          b.asset_issuer === SUPPORTED_ESCROW_ASSETS.EURC.issuer),
-    );
-
-    return {
-      XLM: native ? parseFloat(native.balance).toFixed(4) : "0.00",
-      USDC: usdc ? parseFloat(usdc.balance).toFixed(2) : "0.00",
-      EURC: eurc ? parseFloat(eurc.balance).toFixed(2) : "0.00",
-    };
-  } catch (error) {
-    if (options?.throwOnError) {
-      throw error instanceof Error
-        ? error
-        : new Error("Failed to fetch Horizon asset balances.");
-    }
-    console.warn("Error fetching multi-asset Horizon balances:", error);
-    return { XLM: "0.00", USDC: "0.00", EURC: "0.00" };
-  }
+  return (await fetchAssetBalancesWithState(address)).balances;
 }
 
 export const stellarOperations = {
@@ -390,6 +542,7 @@ export function calculateSpendableBalance(
 interface HorizonAccountBalance {
   asset_type?: string;
   asset_code?: string;
+  asset_issuer?: string;
   balance?: string;
   selling_liabilities?: string;
 }
@@ -718,15 +871,36 @@ export async function resolveRecipient(
   }
 }
 
+export const FRIENDBOT_REQUEST_TIMEOUT_MS = 15_000;
+
 /**
  * Helper to request friendbot testnet XLM funding for new testnet accounts.
  */
-export async function fundTestnetAccount(address: string): Promise<boolean> {
+export async function fundTestnetAccount(
+  address: string,
+  options?: { onTimeout?: () => void },
+): Promise<boolean> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const response = await fetch(`https://friendbot.stellar.org?addr=${address}`);
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        options?.onTimeout?.();
+        reject(new Error("Friendbot request timed out"));
+      }, FRIENDBOT_REQUEST_TIMEOUT_MS);
+    });
+    const response = await Promise.race([
+      fetch(`https://friendbot.stellar.org?addr=${address}`, {
+        signal: controller.signal,
+      }),
+      timeoutPromise,
+    ]);
     return response.ok;
   } catch {
     return false;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -800,6 +974,9 @@ export async function invokeSorobanMethod(
       resultValue: 1,
     };
   }
+
+  // Fail fast with a clear message instead of a confusing simulation error.
+  await assertWalletNetworkMatches(walletType);
 
   const targetContractId = contractIdOverride || STELLAR_CONFIG.contractId;
 
@@ -2270,7 +2447,6 @@ export async function isOperatorContractQuery(
     return false;
   }
 }
-
 
 /**
  * Queries an address's on-chain role (`get_role`).

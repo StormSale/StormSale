@@ -18,11 +18,7 @@ export function useMultiSigState(userAddress: string | null) {
   }, []);
 
   const refreshMultiSigInfo = useCallback(
-    async (
-      targetAddress?: string,
-      shouldCommit?: () => boolean,
-      options?: { throwOnError?: boolean },
-    ) => {
+    async (targetAddress?: string, shouldCommit?: () => boolean) => {
       const addr = targetAddress || userAddress;
       if (!addr) {
         if (!shouldCommit || shouldCommit()) {
@@ -31,7 +27,7 @@ export function useMultiSigState(userAddress: string | null) {
         return null;
       }
       try {
-        const info = await inspectMultiSigAccount(addr, undefined, options);
+        const info = await inspectMultiSigAccount(addr);
         if (!shouldCommit || shouldCommit()) {
           setMultiSigInfo(info);
         }

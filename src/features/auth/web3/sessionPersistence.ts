@@ -21,6 +21,7 @@ export interface PersistedWalletSession {
   userAddress: string;
   network: string;
   userRole?: string | null;
+  ledgerBipPath?: string;
   persistedAt: number;
 }
 
@@ -50,13 +51,17 @@ function parseSession(raw: string | null): PersistedWalletSession | null {
     if (!isValidPersistedAddress(parsed.userAddress, connectorType)) {
       return null;
     }
-    return {
+    const session: PersistedWalletSession = {
       connectorType,
       userAddress: parsed.userAddress,
       network: parsed.network,
       userRole: typeof parsed.userRole === "string" ? parsed.userRole : null,
       persistedAt: typeof parsed.persistedAt === "number" ? parsed.persistedAt : Date.now(),
     };
+    if (typeof parsed.ledgerBipPath === "string" && parsed.ledgerBipPath.trim().length > 0) {
+      session.ledgerBipPath = parsed.ledgerBipPath.trim();
+    }
+    return session;
   } catch {
     return null;
   }
@@ -80,7 +85,9 @@ export function savePersistedWalletSession(session: PersistedWalletSession): voi
 export function loadPersistedWalletSession(): PersistedWalletSession | null {
   if (typeof window === "undefined") return null;
   try {
-    const fromSession = parseSession(window.sessionStorage?.getItem(ACTIVE_SESSION_STORAGE_KEY) ?? null);
+    const fromSession = parseSession(
+      window.sessionStorage?.getItem(ACTIVE_SESSION_STORAGE_KEY) ?? null,
+    );
     if (fromSession) return fromSession;
   } catch {
     // Ignore sessionStorage read errors

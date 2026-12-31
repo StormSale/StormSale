@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { useWeb3 } from "./Web3Context";
+import { NotificationContext } from "./NotificationContext";
+import type { Notification } from "./NotificationContext";
 
 const WALLETCONNECT_SESSION_KEY = "stormsale_walletconnect_session";
 
@@ -18,6 +20,31 @@ export function assertAllowedWalletConnectOrigin(origin: string): void {
       "WalletConnect is unavailable on this domain. Open the official StormSale application.",
     );
   }
+}
+
+export const USER_CANCELLED_MESSAGE = "User Cancelled";
+
+/**
+ * Detects wallet user-rejection errors across providers:
+ * EIP-1193 code 4001, ethers ACTION_REJECTED, and common rejection messages.
+ */
+export function isUserRejection(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { code?: unknown; message?: unknown; reason?: unknown };
+  if (e.code === 4001 || e.code === "4001" || e.code === "ACTION_REJECTED") return true;
+  const text = [e.message, e.reason].filter((v): v is string => typeof v === "string").join(" ");
+  return /user (rejected|declined|cancelled|canceled|denied)|rejected by user|user rejected the request/i.test(
+    text,
+  );
+}
+
+/** Standardized toast shown whenever the user cancels a wallet prompt. */
+export function buildUserCancelledNotification(): Omit<Notification, "id"> {
+  return {
+    type: "warning",
+    title: USER_CANCELLED_MESSAGE,
+    message: "You cancelled the wallet request. No changes were made.",
+  };
 }
 
 export interface WalletConnectSession {
@@ -48,6 +75,7 @@ class WalletConnectSingleton {
   private isInitialized = false;
   private initPromise: Promise<WalletConnectCoreProvider> | null = null;
   private session: WalletConnectSession | null = null;
+  private provider: WalletConnectCoreProvider | null = null;
 
   private constructor() {
     this.restoreSession();
@@ -68,6 +96,7 @@ class WalletConnectSingleton {
       WalletConnectSingleton.instance.isInitialized = false;
       WalletConnectSingleton.instance.initPromise = null;
       WalletConnectSingleton.instance.session = null;
+      WalletConnectSingleton.instance.provider = null;
       WalletConnectSingleton.instance = null;
     }
   }
@@ -128,6 +157,7 @@ class WalletConnectSingleton {
           getSession: () => this.session,
         };
 
+        this.provider = coreProvider;
         this.isInitialized = true;
         return coreProvider;
       } catch (err) {
@@ -137,6 +167,11 @@ class WalletConnectSingleton {
     })();
 
     return this.initPromise;
+  }
+
+  /** The single EthereumProvider instance, or null before initialize(). */
+  public getProvider(): WalletConnectCoreProvider | null {
+    return this.provider;
   }
 
   public getSession(): WalletConnectSession | null {
@@ -185,6 +220,11 @@ export const WalletConnectProvider: React.FC<WalletConnectProviderProps> = ({ ch
   // Use a ref to track initialization state across component lifecycles & StrictMode double mounts
   const hasInitializedRef = useRef<boolean>(false);
   const isMountedRef = useRef<boolean>(true);
+  // Explicit ref to the singleton EthereumProvider so connect/disconnect
+  // never depend on (possibly stale) React state.
+  const ethereumProviderRef = useRef<WalletConnectCoreProvider | null>(null);
+  // Optional: tests may render without a NotificationProvider.
+  const notification = useContext(NotificationContext);
 
   const { connectWallet, disconnectWallet, switchToStellarNetwork, isConnected, isStellarNetwork } =
     useWeb3();
@@ -203,6 +243,7 @@ export const WalletConnectProvider: React.FC<WalletConnectProviderProps> = ({ ch
         const singleton = WalletConnectSingleton.getInstance();
         const provider = await singleton.initialize();
 
+        ethereumProviderRef.current = provider;
         if (isMountedRef.current) {
           setProviderInstance(provider);
           setState((prev) => ({ ...prev, isProviderReady: true }));
@@ -237,6 +278,7 @@ export const WalletConnectProvider: React.FC<WalletConnectProviderProps> = ({ ch
       if (typeof window !== "undefined") assertAllowedWalletConnectOrigin(window.location.origin);
       const singleton = WalletConnectSingleton.getInstance();
       const provider = await singleton.initialize();
+      ethereumProviderRef.current = provider;
       await provider.connect();
 
       await connectWallet();
@@ -247,6 +289,11 @@ export const WalletConnectProvider: React.FC<WalletConnectProviderProps> = ({ ch
       }
     } catch (error: unknown) {
       console.error("Wallet connection error:", error);
+      if (isUserRejection(error)) {
+        notification?.showNotification(buildUserCancelledNotification());
+        setState((prev) => ({ ...prev, error: USER_CANCELLED_MESSAGE }));
+        return;
+      }
       const errorMessage =
         error instanceof Error && error.message.trim() ? error.message : "Failed to connect wallet";
       setState((prev) => ({
@@ -260,8 +307,9 @@ export const WalletConnectProvider: React.FC<WalletConnectProviderProps> = ({ ch
 
   const disconnect = (): void => {
     const singleton = WalletConnectSingleton.getInstance();
-    if (providerInstance) {
-      providerInstance.disconnect().catch(console.warn);
+    const provider = ethereumProviderRef.current ?? singleton.getProvider() ?? providerInstance;
+    if (provider) {
+      provider.disconnect().catch(console.warn);
     }
     disconnectWallet();
     setState({
@@ -293,6 +341,11 @@ export const WalletConnectProvider: React.FC<WalletConnectProviderProps> = ({ ch
       }
     } catch (error: any) {
       console.error("Network switch error:", error);
+      if (isUserRejection(error)) {
+        notification?.showNotification(buildUserCancelledNotification());
+        setState((prev) => ({ ...prev, error: USER_CANCELLED_MESSAGE }));
+        return false;
+      }
       setState((prev) => ({
         ...prev,
         error: error.message || "Failed to switch network",

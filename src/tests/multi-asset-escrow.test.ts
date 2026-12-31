@@ -359,6 +359,7 @@ describe("Multi-Asset Escrow Support for Stellar USDC & EURC Suite", () => {
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
+        status: 200,
         json: async () => mockHorizonResponse,
       }),
     );
