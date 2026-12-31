@@ -51,6 +51,11 @@ vi.mock("../lib/stellar", async (importOriginal) => {
       .mockResolvedValue("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
     fetchXlmBalance: vi.fn().mockResolvedValue("1500.5"),
     fetchAssetBalances: vi.fn().mockResolvedValue({ XLM: "1500.5", USDC: "250.0", EURC: "0.0" }),
+    fetchXlmBalanceWithState: vi.fn().mockResolvedValue({ state: "active", balance: "1500.5" }),
+    fetchAssetBalancesWithState: vi.fn().mockResolvedValue({
+      state: "active",
+      balances: { XLM: "1500.5", USDC: "250.0", EURC: "0.0" },
+    }),
     getTokenAllowanceQuery: vi.fn().mockResolvedValue(5000),
     approveTokenContractCall: vi
       .fn()
