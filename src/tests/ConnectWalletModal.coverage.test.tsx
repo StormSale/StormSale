@@ -117,7 +117,6 @@ describe("ConnectWalletModal coverage", () => {
 
     expect(web3.current.connectWallet).toHaveBeenCalledWith(
       "ledger",
-      undefined,
       "m/44'/148'/1'",
     );
   });
@@ -134,7 +133,6 @@ describe("ConnectWalletModal coverage", () => {
 
     expect(web3.current.connectWallet).toHaveBeenCalledWith(
       "ledger",
-      undefined,
       "m/44'/148'/9'",
     );
   });

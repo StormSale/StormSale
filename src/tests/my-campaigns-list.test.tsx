@@ -17,7 +17,12 @@ vi.mock("../config/stellar", () => ({
     nativeDecimals: 7,
   },
   SUPPORTED_ESCROW_ASSETS: {
-    XLM: { code: "XLM", name: "Stellar Lumens", decimals: 7, contractAddress: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC" },
+    XLM: {
+      code: "XLM",
+      name: "Stellar Lumens",
+      decimals: 7,
+      contractAddress: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    },
     USDC: { code: "USDC", name: "USD Coin", decimals: 7, contractAddress: "CUSDC" },
     EURC: { code: "EURC", name: "Euro Coin", decimals: 7, contractAddress: "CEURC" },
   },
@@ -61,9 +66,13 @@ vi.mock("../context/NotificationContext", () => ({
   }),
 }));
 
-vi.mock("../lib/stellar", () => ({
-  formatStellarAddress: (addr: string) => `${addr.slice(0, 4)}...${addr.slice(-4)}`,
-}));
+vi.mock("../lib/stellar", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/stellar")>();
+  return {
+    ...actual,
+    formatStellarAddress: (addr: string) => `${addr.slice(0, 4)}...${addr.slice(-4)}`,
+  };
+});
 
 const contractTTL = vi.hoisted(() => ({
   extendContractInstanceTTL: vi.fn().mockResolvedValue({

@@ -10,6 +10,7 @@ import { CustomLinksManager } from "../components/affiliate/CustomLinksManager";
 import { CampaignApplication } from "../components/affiliate/CampaignApplication";
 import { AffiliateLeaderboard } from "../components/affiliate/AffiliateLeaderboard";
 import { MilestoneBadges } from "../components/affiliate/MilestoneBadges";
+import { TierCommissionCalculator } from "../components/affiliate/TierCommissionCalculator";
 import { AffiliateEarningsCharts } from "../components/affiliate/AffiliateEarningsCharts";
 import { ReferralNetworkTree } from "../components/affiliate/ReferralNetworkTree";
 import {
@@ -27,17 +28,26 @@ import {
   Award,
   GitBranch,
   ShieldCheck,
+  Star,
+  LineChart,
 } from "lucide-react";
 import { NotificationProvider } from "../context/NotificationContext";
 import { ReferralTreeProvider } from "../context/ReferralTreeContext";
 import { ZKProofProvider } from "../context/ZKProofContext";
 import { usePreference } from "../hooks/usePreference";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import { isTelegramMiniApp } from "../lib/telegram";
 import { AffiliateSettings } from "../components/affiliate/AffiliateSettings";
 import { TelegramAlertsCard } from "../components/affiliate/TelegramAlertsCard";
+import { AffiliateIssueReports } from "../components/affiliate/AffiliateIssueReports";
 import { ZKProofGenerator } from "../components/affiliate/ZKProofGenerator";
+import { DisputesManager } from "../components/affiliate/DisputesManager";
+import { CampaignWatchlist } from "../components/affiliate/CampaignWatchlist";
+import { PortfolioPerformance } from "../components/affiliate/PortfolioPerformance";
 import { Button } from "../components/ui/button";
+import { EmptyState } from "../components/shared/EmptyState";
+import { useSafeWeb3 } from "../hooks/useWeb3";
+import { useSaleLoggedToasts } from "../hooks/useSaleLoggedToasts";
 
 interface AffiliateProps {
   onBack: () => void;
@@ -56,10 +66,15 @@ const AFFILIATE_TABS = [
   "milestones",
   "join-campaign",
   "my-sales",
+  "tier-calculator",
+  "issue-reports",
   "claim-payouts",
+  "disputes",
   "settings",
   "security",
   "apply-links",
+  "watchlist",
+  "portfolio",
 ] as const;
 type AffiliateTab = (typeof AFFILIATE_TABS)[number];
 
@@ -73,9 +88,16 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
         : "overview",
     (v) => AFFILIATE_TABS.includes(v as AffiliateTab),
   );
+  // #718: celebrate each log_sale credited to this wallet as it settles.
+  const web3 = useSafeWeb3();
+  useSaleLoggedToasts(web3?.userAddress, () => setActiveTab("my-sales"));
 
   const tabs = [
-    { id: "overview", label: "Dashboard Overview", icon: LayoutDashboard },
+    { id: "overview", label: "Dashboard Overview", icon: LayoutDashboard, core: true },
+    { id: "join-campaign", label: "Join Campaign", icon: Users, core: true },
+    { id: "apply-links", label: "Apply & Tracking Links", icon: Link2, core: true },
+    { id: "my-sales", label: "My Sales & Commissions", icon: DollarSign, core: true },
+    { id: "claim-payouts", label: "Claim Payouts", icon: TrendingUp, core: true },
     { id: "earnings-history", label: "Earnings & Performance", icon: BarChart3 },
     { id: "heatmap", label: "Click Heatmap", icon: Globe2 },
     { id: "referral-tree", label: "Referral Network (2% Override)", icon: GitBranch },
@@ -84,12 +106,13 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
     { id: "custom-links", label: "Custom Short Links", icon: Link2 },
     { id: "leaderboard", label: "Leaderboards", icon: Trophy },
     { id: "milestones", label: "Milestone Badges", icon: Award },
-    { id: "join-campaign", label: "Join Campaign", icon: Users },
-    { id: "apply-links", label: "Apply & Tracking Links", icon: Link2 },
-    { id: "my-sales", label: "My Sales & Commissions", icon: DollarSign },
-    { id: "claim-payouts", label: "Claim Payouts", icon: TrendingUp },
+    { id: "tier-calculator", label: "Tier & Commission Calculator", icon: TrendingUp },
+    { id: "issue-reports", label: "Report an Issue", icon: Shield },
+    { id: "disputes", label: "Disputes & Mediation", icon: Shield },
     { id: "settings", label: "Personalized Settings", icon: Sliders },
     { id: "security", label: "Security & Keys", icon: Shield },
+    { id: "watchlist", label: "My Watchlist", icon: Star },
+    { id: "portfolio", label: "Portfolio Performance", icon: LineChart },
   ];
 
   const renderContent = () => {
@@ -116,8 +139,18 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
         return <CampaignApplication />;
       case "my-sales":
         return <SalesList />;
+      case "tier-calculator":
+        return <TierCommissionCalculator />;
+      case "issue-reports":
+        return <AffiliateIssueReports />;
       case "claim-payouts":
         return <ClaimPayouts />;
+      case "watchlist":
+        return <CampaignWatchlist onBrowseCampaigns={() => setActiveTab("telegram-browser")} />;
+      case "portfolio":
+        return <PortfolioPerformance />;
+      case "disputes":
+        return <DisputesManager />;
       case "settings":
         return (
           <div className="space-y-6">
@@ -128,11 +161,17 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
       case "overview":
       default:
         return (
-          <AffiliateOverview
-            onNavigate={setActiveTab}
-            onNavigateToLeaderboard={() => setActiveTab("leaderboard")}
-            onNavigateToMilestones={() => setActiveTab("milestones")}
-          />
+          <div className="space-y-6">
+            <EmptyState
+              role="affiliate"
+              onAction={(destination) => setActiveTab(destination as AffiliateTab)}
+            />
+            <AffiliateOverview
+              onNavigate={setActiveTab}
+              onNavigateToLeaderboard={() => setActiveTab("leaderboard")}
+              onNavigateToMilestones={() => setActiveTab("milestones")}
+            />
+          </div>
         );
     }
   };
@@ -175,17 +214,14 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
             </div>
           </div>
 
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.3 }}
-            >
-              {renderContent()}
-            </motion.div>
-          </AnimatePresence>
+          <motion.div
+            key={activeTab}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2 }}
+          >
+            {renderContent()}
+          </motion.div>
         </div>
       </div>
     </div>

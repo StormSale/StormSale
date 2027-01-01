@@ -1,11 +1,7 @@
 import { useEffect, useState, useMemo, useRef } from "react";
 import {
-  buildDestinationRedirectUrl,
-  buildTrackingHeaders,
+  CustomLinksApiError,
   dispatchTrackingBeacon,
-  getCustomLinkBySlug,
-  isHttpDestination,
-  recordShortLinkClick,
   resolveShortLinkRedirectAsync,
 } from "../../lib/customLinks";
 import type { ShortLinkRedirectResult } from "../../types/affiliateLink";
@@ -48,48 +44,62 @@ export const ShortLinkRedirect: React.FC<ShortLinkRedirectProps> = ({
 
   const inboundQuery = typeof window !== "undefined" ? window.location.search : "";
 
-  // Check synchronous session cache first
-  const syncRedirectData = useMemo<ShortLinkRedirectResult | null>(() => {
-    if (!slug) return null;
-    const link = getCustomLinkBySlug(slug);
-    if (!link || !isHttpDestination(link.destinationUrl)) return null;
-
-    return {
-      slug: link.slug,
-      targetUrl: buildDestinationRedirectUrl(link, inboundQuery),
-      affiliateWallet: link.affiliateWallet,
-      walletFingerprint: link.walletFingerprint,
-      campaignId: link.campaignId,
-      trackingHeaders: buildTrackingHeaders(link),
-      trackingParams: link.trackingParams,
-      clickCount: link.clickCount,
-    };
-  }, [slug, inboundQuery]);
-
-  const [asyncData, setAsyncData] = useState<ShortLinkRedirectResult | null>(null);
+  // Always resolve against the live store — even if this slug is already in
+  // the session cache — because the server increments the click counter on
+  // every resolve. A cache hit here would silently lose the click.
+  const [resolution, setResolution] = useState<{
+    slug: string;
+    status: "resolved" | "not-found" | "error";
+    data: ShortLinkRedirectResult | null;
+    errorMessage: string | null;
+  } | null>(null);
   const [showHeaders, setShowHeaders] = useState(false);
   const clickTracked = useRef(false);
 
-  // If not found in session cache, resolve asynchronously from shared store
   useEffect(() => {
-    if (!slug || syncRedirectData) return;
+    if (!slug) return;
+    let isCurrent = true;
     resolveShortLinkRedirectAsync(slug, inboundQuery)
       .then((result) => {
-        if (result) setAsyncData(result);
+        if (!isCurrent) return;
+        setResolution({
+          slug,
+          status: result ? "resolved" : "not-found",
+          data: result,
+          errorMessage: null,
+        });
       })
-      .catch(() => {});
-  }, [slug, inboundQuery, syncRedirectData]);
+      .catch((err: unknown) => {
+        if (!isCurrent) return;
+        // Distinct from not-found: the live store could not be reached or is
+        // not configured (503 REDIS_NOT_CONFIGURED carries setup guidance).
+        setResolution({
+          slug,
+          status: "error",
+          data: null,
+          errorMessage:
+            err instanceof CustomLinksApiError || err instanceof Error
+              ? err.message
+              : "Could not resolve this short link. Please try again.",
+        });
+      });
+    return () => {
+      isCurrent = false;
+    };
+  }, [slug, inboundQuery]);
 
-  const redirectData = syncRedirectData || asyncData;
-  const notFound = !slug || !redirectData;
+  const current = resolution?.slug === slug ? resolution : null;
+  const status = !slug ? "not-found" : (current?.status ?? "loading");
+  const redirectData = current?.data ?? null;
+  const errorMessage = current?.errorMessage ?? null;
 
-  // Side-effect: dispatch tracking beacon and execute redirect once data arrives
+  // Side-effect: dispatch tracking beacon and execute redirect once the live
+  // resolve lands (the click itself is counted server-side by the resolve).
   useEffect(() => {
     if (!redirectData || !autoRedirect) return;
 
     if (!clickTracked.current) {
       clickTracked.current = true;
-      recordShortLinkClick(redirectData.slug);
       dispatchTrackingBeacon(redirectData);
     }
 
@@ -102,7 +112,52 @@ export const ShortLinkRedirect: React.FC<ShortLinkRedirectProps> = ({
     return () => clearTimeout(timer);
   }, [redirectData, autoRedirect]);
 
-  if (notFound) {
+  if (status === "loading") {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-zinc-950 flex items-center justify-center p-4">
+        <div className="flex items-center gap-2 text-sm text-zinc-500 dark:text-zinc-400">
+          <RefreshCw className="w-4 h-4 motion-safe:animate-spin text-indigo-500" />
+          Resolving short link…
+        </div>
+      </div>
+    );
+  }
+
+  if (status === "error") {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-zinc-950 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl p-8 text-center shadow-xl space-y-6">
+          <div className="w-16 h-16 rounded-2xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
+            <AlertTriangle className="w-8 h-8" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-extrabold text-zinc-900 dark:text-white">
+              Short Link Unavailable
+            </h1>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-2">
+              The custom referral link{" "}
+              <code className="font-mono text-indigo-500 font-bold">/c/{slug || "unknown"}</code>{" "}
+              could not be resolved right now.
+            </p>
+            {errorMessage && (
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-3 break-words">
+                {errorMessage}
+              </p>
+            )}
+          </div>
+          <div className="pt-2">
+            <a href="/">
+              <Button className="w-full h-12 rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-bold">
+                Return to StormSale Home
+              </Button>
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (status === "not-found" || !redirectData) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-zinc-950 flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl p-8 text-center shadow-xl space-y-6">

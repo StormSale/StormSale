@@ -210,7 +210,7 @@ export const MultiSigApprovalModal: React.FC = () => {
     setErrorMessage(null);
 
     try {
-      const activeWalletType = connectorType || "mock";
+      const activeWalletType = connectorType || "demo";
       const result = await coSignTransaction(targetXdr, activeWalletType, accountInfo);
 
       // Update both current and import views with the newly signed XDR

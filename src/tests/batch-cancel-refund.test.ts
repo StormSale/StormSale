@@ -133,10 +133,15 @@ describe("Batch Cancellation and Escrow Refund Rollback Tests (#468)", () => {
     });
 
     it("handles simulated / mock wallet execution", async () => {
-      const res = await cancelBatchSaleContractCall(TEST_ADVERTISER, "batch_mock_999", 101, "mock");
+      const invokeSpy = vi.spyOn(stellarLib, "invokeSorobanMethod").mockResolvedValueOnce({
+        success: true,
+        txHash: "0x" + "b".repeat(64),
+      });
+      const res = await cancelBatchSaleContractCall(TEST_ADVERTISER, "batch_mock_999", 101, "passkey");
 
       expect(res.success).toBe(true);
       expect(res.txHash).toMatch(/^0x[0-9a-f]{64}$/);
+      invokeSpy.mockRestore();
     });
 
     it("validates input parameters before invoking contract", async () => {
@@ -166,6 +171,10 @@ describe("Batch Cancellation and Escrow Refund Rollback Tests (#468)", () => {
     });
 
     it("executes full cancellation flow and updates advertiser balance immediately", async () => {
+      const invokeSpy = vi.spyOn(stellarLib, "invokeSorobanMethod").mockResolvedValueOnce({
+        success: true,
+        txHash: "0x" + "c".repeat(64),
+      });
       const batchCopy: BatchSaleState = { ...activeBatch };
       const startingAdvertiserBalanceXlm = 500.0;
       let recordedBalance: number | null = null;
@@ -174,11 +183,12 @@ describe("Batch Cancellation and Escrow Refund Rollback Tests (#468)", () => {
         batch: batchCopy,
         confirmationNameInput: "Apex Quantum Launch Batch",
         currentAdvertiserBalanceXlm: startingAdvertiserBalanceXlm,
-        walletType: "mock",
+        walletType: "passkey",
         onBalanceUpdate: (newBalance) => {
           recordedBalance = newBalance;
         },
       });
+      invokeSpy.mockRestore();
 
       expect(result.success).toBe(true);
       expect(result.batchId).toBe(batchCopy.batchId);

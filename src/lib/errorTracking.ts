@@ -45,8 +45,14 @@ export const REDACTION_PATTERNS: RedactionPattern[] = [
     name: "stellar-secret-seed",
     // Stellar secret seeds are 56 characters: "S" followed by 55 base32
     // characters. Same shape the repository's secret scan workflow greps for.
-    regex: /\bS[ABCD][A-Z2-7]{54}\b/g,
+    regex: /\bS[A-Z2-7]{55}\b/g,
     replacement: "[REDACTED_STELLAR_SECRET]",
+  },
+  {
+    name: "jwt-token",
+    // JSON Web Tokens: three dot-separated base64url segments starting with eyJ.
+    regex: /\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b/g,
+    replacement: "[REDACTED_JWT]",
   },
   {
     name: "hex-private-key",
@@ -198,5 +204,40 @@ export function addErrorBreadcrumb(
     });
   } catch {
     // Breadcrumbs must never break the application.
+  }
+}
+
+export interface Web3SentryContext {
+  stellarNetwork: string;
+  connectorType: string | null | undefined;
+  contractId: string;
+}
+
+/**
+ * Attaches live Stellar network, wallet connector type, and Soroban contract ID
+ * tags to the active Sentry scope and logs a sanitized breadcrumb (zero PII/secrets).
+ */
+export function setWeb3SentryContext(context: Web3SentryContext): void {
+  const stellarNetwork = scrubString((context.stellarNetwork || "unknown").trim());
+  const connectorType = scrubString((context.connectorType || "disconnected").trim());
+  const contractId = scrubString((context.contractId || "unset").trim());
+
+  try {
+    Sentry.setTag("stellar_network", stellarNetwork);
+    Sentry.setTag("connector_type", connectorType);
+    Sentry.setTag("contract_id", contractId);
+
+    Sentry.addBreadcrumb({
+      category: "web3.context",
+      message: `Web3 context updated (${connectorType} on ${stellarNetwork})`,
+      level: "info",
+      data: {
+        stellar_network: stellarNetwork,
+        connector_type: connectorType,
+        contract_id: contractId,
+      },
+    });
+  } catch {
+    // Telemetry tagging must never break wallet or UI flows.
   }
 }

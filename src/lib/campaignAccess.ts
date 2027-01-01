@@ -239,12 +239,25 @@ export function getApplication(
  * otherwise rejection would only cost them a click; the advertiser can still
  * reverse the decision from the queue.
  */
-export function submitApplication(input: {
+export function submitApplication(input: ApplicationInput): AffiliateApplication {
+  const application = prepareApplication(input);
+  write(APPLICATION_KEY, [...read<AffiliateApplication>(APPLICATION_KEY), application]);
+  return application;
+}
+
+export interface ApplicationInput {
   campaignId: string | number;
   affiliate: string;
   channels: string[];
   message?: string;
-}): AffiliateApplication {
+}
+
+/**
+ * Validates an application against the known policy and existing
+ * applications and builds it, without saving. {@link submitApplication}
+ * stores it locally; live wallets send it to the backend instead (#716).
+ */
+export function prepareApplication(input: ApplicationInput): AffiliateApplication {
   const campaignId = normalizeCampaignId(input.campaignId);
   const affiliate = input.affiliate.trim();
   if (!isStellarAccount(affiliate)) throw new Error("Connect a valid Stellar wallet to apply.");
@@ -288,7 +301,6 @@ export function submitApplication(input: {
     status: "pending",
     submittedAt: Date.now(),
   };
-  write(APPLICATION_KEY, [...read<AffiliateApplication>(APPLICATION_KEY), application]);
   return application;
 }
 
@@ -301,8 +313,23 @@ export function reviewApplication(
   reviewer: string,
   decision: "approved" | "rejected",
 ): AffiliateApplication {
-  const all = read<AffiliateApplication>(APPLICATION_KEY);
-  const application = all.find((a) => a.id === applicationId);
+  const updated = prepareReview(applicationId, reviewer, decision);
+  write(
+    APPLICATION_KEY,
+    read<AffiliateApplication>(APPLICATION_KEY).map((a) => (a.id === applicationId ? updated : a)),
+  );
+  return updated;
+}
+
+/** Checks the reviewer owns the campaign and builds the decision, without saving. */
+export function prepareReview(
+  applicationId: string,
+  reviewer: string,
+  decision: "approved" | "rejected",
+): AffiliateApplication {
+  const application = read<AffiliateApplication>(APPLICATION_KEY).find(
+    (a) => a.id === applicationId,
+  );
   if (!application) throw new Error("Application not found.");
   const policy = getCampaignPolicy(application.campaignId);
   if (!policy || !sameAccount(policy.advertiser, reviewer)) {
@@ -314,11 +341,38 @@ export function reviewApplication(
     reviewedAt: Date.now(),
     reviewedBy: reviewer,
   };
-  write(
-    APPLICATION_KEY,
-    all.map((a) => (a.id === applicationId ? updated : a)),
-  );
   return updated;
+}
+
+// ─── Remote state (#716) ────────────────────────────────────────────────────
+
+/**
+ * Applies policies and applications read from the backend over this
+ * browser's copy: records with the same campaign id / application id are
+ * replaced by the server's version. Sends the change event so open views
+ * (the advertiser queue, the affiliate status card) update — this is how a
+ * decision made on another device reaches this one.
+ */
+export function mergeRemoteAccessState(remote: {
+  policies?: CampaignAccessPolicy[];
+  applications?: AffiliateApplication[];
+}): void {
+  const policies = remote.policies ?? [];
+  const applications = remote.applications ?? [];
+  if (policies.length > 0) {
+    const ids = new Set(policies.map((p) => p.campaignId));
+    write(POLICY_KEY, [
+      ...read<CampaignAccessPolicy>(POLICY_KEY).filter((p) => !ids.has(p.campaignId)),
+      ...policies,
+    ]);
+  }
+  if (applications.length > 0) {
+    const ids = new Set(applications.map((a) => a.id));
+    write(APPLICATION_KEY, [
+      ...read<AffiliateApplication>(APPLICATION_KEY).filter((a) => !ids.has(a.id)),
+      ...applications,
+    ]);
+  }
 }
 
 // ─── Gates ──────────────────────────────────────────────────────────────────

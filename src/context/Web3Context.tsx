@@ -1,190 +1,76 @@
-import { createContext, useContext, useState, useCallback, useEffect } from "react";
+import { createContext, useContext, useState, useCallback, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import {
-  connectFreighterWallet,
-  connectAlbedoWallet,
-  connectXbullWallet,
-  checkFreighterInstalled,
-  getCurrentNetwork,
-  fetchXlmBalance,
-  fetchAssetBalances,
+  fetchXlmBalanceWithState,
+  fetchAssetBalancesWithState,
   approveTokenAllowance as approveTokenAllowanceCall,
   fundTestnetAccount,
-  createCampaignContractCall,
-  logSaleContractCall,
-  claimPayoutContractCall,
   getTokenAllowanceQuery,
   approveTokenContractCall,
-  refundCampaignEscrowContractCall,
+  isPausedContractQuery,
+  type HorizonAccountState,
+  type WalletType,
 } from "../lib/stellar";
-import { topUpCampaignEscrowContractCall } from "../lib/escrowTopUp";
-import type { WalletType } from "../lib/stellar";
 import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
 import type { SupportedEscrowAssetCode } from "../config/stellar";
 import { registerUser } from "../utils/api";
-import { dispatchWebhookEvent } from "../lib/webhookEngine";
+import { pingBackendHealth, type BackendStatus } from "../lib/api";
 import { assertNotSanctioned } from "../lib/sanctions";
-import type { ClaimableCampaignItem, BatchClaimReceipt } from "../lib/batchClaim";
-import type { SplitPlan } from "../lib/commissionSplit";
-import type { AutoSwapConfig } from "../lib/sorobanDex";
-import { isAffiliatePaused } from "../lib/fraudRiskEngine";
-import type { PasskeyCredentialRecord } from "../lib/passkeySigner";
 import { purgeOnLogout } from "../lib/storage";
-import type { MultiSigAccountInfo } from "../lib/multisig";
-import { inspectMultiSigAccount } from "../lib/multisig";
 import {
-  rpcFallbackManager,
-  type RpcEndpointStatus,
-  type RpcFailoverEvent,
-} from "../lib/rpcFallback";
-import { recordReferralSale } from "../lib/referralTree";
-import type { TwoTierCommissionSplit } from "../types/referral";
-import { txQueueManager, type TxQueueStatusSummary } from "../lib/txQueue";
+  authenticateWithSep10,
+  getActiveSep10Session,
+  clearSep10Session,
+  isSep10SessionExpired,
+  SEP10_EXPIRED_EVENT,
+  type Sep10AuthSession,
+  type Sep10AuthResult,
+} from "../lib/sep10Auth";
+import {
+  clearPersistedWalletSession,
+  loadPersistedWalletSession,
+  savePersistedWalletSession,
+} from "../features/auth/web3/sessionPersistence";
+import type {
+  OptimisticAction,
+  SwitchPasskeyAccountOptions,
+  SwitchPasskeyAccountResult,
+  Web3ContextType,
+} from "../features/auth/web3/types";
+import { useRpcFallbackState } from "../features/auth/web3/useRpcFallbackState";
+import { useMultiSigState } from "../features/auth/web3/useMultiSigState";
+import { useOptimisticTxQueue } from "../features/auth/web3/useOptimisticTxQueue";
+import { useTransactionAnnouncer } from "./TransactionAnnouncementContext";
+import { TransactionStatusDrawer } from "../components/shared/TransactionStatusAnnouncer";
+import { useEvmProvider } from "../features/auth/web3/useEvmProvider";
+import { useSorobanOperations } from "../features/auth/web3/useSorobanOperations";
+import { setWeb3SentryContext } from "../lib/sentry";
+import { NetworkMismatchBanner } from "../components/shared/NetworkMismatchBanner";
 
-export interface OptimisticAction {
-  id: string;
-  type: string;
-  description: string;
-  timestamp: number;
-  status: "pending" | "confirmed" | "reverted";
-  rollbackSnapshot: {
-    xlmBalance: string;
-    assetBalances: Record<SupportedEscrowAssetCode, string>;
-    tokenAllowance: number;
-  };
-}
-
-export interface Web3ContextType {
-  userAddress: string | null;
-  userRole: string | null;
-  isConnected: boolean;
-  isStellarNetwork: boolean;
-  network: string;
-  xlmBalance: string;
-  assetBalances: Record<SupportedEscrowAssetCode, string>;
-  connectorType: WalletType | null;
-  isWalletModalOpen: boolean;
-  ledgerBipPath: string;
-  setLedgerBipPath: (path: string) => void;
-  openWalletModal: () => void;
-  closeWalletModal: () => void;
-  connectWallet: (
-    connectorType?: WalletType,
-    customAddress?: string,
-    derivationPath?: string,
-  ) => Promise<void>;
-  disconnectWallet: () => void;
-  updateUserRole: (role: string) => Promise<void>;
-  requestFriendbotFunding: () => Promise<boolean>;
-  refreshBalances: () => Promise<void>;
-  approveAllowance: (
-    tokenAddress: string,
-    spenderAddress: string,
-    amount: number,
-  ) => Promise<{ success: boolean; txHash?: string }>;
-
-  // Soroban Smart Contract Operations
-  createCampaignOnChain: (
-    name: string,
-    budgetAmount: number,
-    commissionRatePercent: number,
-    clearingPeriodSecs: number,
-    assetCode?: SupportedEscrowAssetCode,
-  ) => Promise<{
-    success: boolean;
-    campaignId: number;
-    txHash?: string;
-    asset?: SupportedEscrowAssetCode;
-  }>;
-
-  logSaleOnChain: (
-    campaignId: number,
-    affiliateAddress: string,
-    amountXlm: number,
-    recruiterAddress?: string,
-    commissionRatePercent?: number,
-  ) => Promise<{ success: boolean; txHash?: string; split?: TwoTierCommissionSplit }>;
-
-  claimPayoutOnChain: (
-    campaignId: number,
-    assetCode?: SupportedEscrowAssetCode,
-  ) => Promise<{
-    success: boolean;
-    txHash?: string;
-    asset?: SupportedEscrowAssetCode;
-  }>;
-  refundCampaignEscrow: (campaignId: number) => Promise<{ success: boolean; txHash?: string }>;
-  topUpCampaignEscrow: (
-    campaignId: number,
-    amount: number,
-    assetCode?: SupportedEscrowAssetCode,
-  ) => Promise<{ success: boolean; txHash?: string; toppedUpAmount?: number }>;
-
-  batchClaimPayoutsOnChain: (
-    campaigns: ClaimableCampaignItem[],
-    splitPlan?: SplitPlan | null,
-    autoSwap?: AutoSwapConfig | null,
-  ) => Promise<BatchClaimReceipt>;
-
-  registerPasskeyAccount: (userName?: string) => Promise<PasskeyCredentialRecord>;
-
-  // Token Allowance & Escrow Operations
-  tokenAllowance: number;
-  refreshTokenAllowance: (
-    spender?: string,
-    assetCode?: SupportedEscrowAssetCode,
-    ownerAddress?: string,
-  ) => Promise<number>;
-  approveTokenAllowance: (
-    amount: number,
-    spender?: string,
-    assetCode?: SupportedEscrowAssetCode,
-  ) => Promise<{ success: boolean; txHash?: string }>;
-
-  // Optimistic UI & Revert Logic (#68)
-  optimisticActions: OptimisticAction[];
-  isOptimisticActive: boolean;
-
-  // Account Sequence Desynchronization Recovery & In-Flight Tx Queue (#130)
-  txQueueStatus: TxQueueStatusSummary;
-  isTxQueueBusy: boolean;
-
-  // Stellar SEP-0030 Multi-Signature Campaign Escrow
-  multiSigInfo: MultiSigAccountInfo | null;
-  isMultiSigAccount: boolean;
-  isMultiSigModalOpen: boolean;
-  activeMultiSigXdr: string | null;
-  activeMultiSigDescription: string | null;
-  openMultiSigModal: (initialXdr?: string, actionDescription?: string) => void;
-  closeMultiSigModal: () => void;
-  refreshMultiSigInfo: (address?: string) => Promise<MultiSigAccountInfo | null>;
-
-  // RPC Fallback & Multi-Endpoint Status (#109)
-  activeRpcEndpoint: RpcEndpointStatus;
-  rpcEndpoints: RpcEndpointStatus[];
-  rpcFailoverHistory: RpcFailoverEvent[];
-  rpcTimeoutMs: number;
-  isRpcModalOpen: boolean;
-  openRpcModal: () => void;
-  closeRpcModal: () => void;
-  switchRpcEndpoint: (idOrUrl: string) => void;
-  simulateRpcFailover: (reason?: string) => void;
-  checkRpcHealth: () => Promise<void>;
-  addCustomRpcEndpoint: (name: string, url: string, isLocal?: boolean) => void;
-
-  // Compatibility helpers for legacy form callers
-  factoryContract: any;
-  getCampaignContract: (address: string) => any;
-  provider: any;
-  signer: any;
-  switchToStellarNetwork: () => Promise<boolean>;
-}
+export type { OptimisticAction, Web3ContextType };
 
 export const Web3Context = createContext<Web3ContextType | undefined>(undefined);
 
 export function useSafeWeb3(): Web3ContextType | undefined {
   return useContext(Web3Context);
 }
+
+declare global {
+  interface Window {
+    __SIMULATE_LOW_GAS__?: boolean;
+  }
+}
+
+function hasPositiveXlmBalance(balance?: string | null): boolean {
+  if (!balance || balance.includes("Unfunded")) return false;
+  const parsed = Number.parseFloat(balance);
+  return Number.isFinite(parsed) && parsed > 0;
+}
+
+const FRIENDBOT_POLL_MAX_ATTEMPTS = 6;
+const FRIENDBOT_POLL_INTERVAL_MS = 1500;
+export const FRIENDBOT_RECONCILE_MAX_ATTEMPTS = 3;
+export const FRIENDBOT_RECONCILE_INTERVAL_MS = 500;
 
 export function Web3Provider({
   children,
@@ -195,231 +81,240 @@ export function Web3Provider({
   overrideAddress?: string | null;
   initialUserAddress?: string | null;
 }) {
-  const [userAddress, setUserAddress] = useState<string | null>(
-    overrideAddress ?? initialUserAddress ?? null,
+  const [initialPersisted] = useState(() =>
+    overrideAddress || initialUserAddress ? null : loadPersistedWalletSession(),
   );
-  const [userRole, setUserRole] = useState<string | null>(null);
-  const [isConnected, setIsConnected] = useState(Boolean(overrideAddress ?? initialUserAddress));
-  const [network, setNetwork] = useState<string>(STELLAR_CONFIG.network);
-  const [xlmBalance, setXlmBalance] = useState<string>("0.00");
+
+  const [userAddress, setUserAddress] = useState<string | null>(
+    overrideAddress ?? initialUserAddress ?? initialPersisted?.userAddress ?? null,
+  );
+  const [userRole, setUserRole] = useState<string | null>(initialPersisted?.userRole ?? null);
+  const [isConnected, setIsConnected] = useState(
+    Boolean(overrideAddress ?? initialUserAddress ?? initialPersisted?.userAddress),
+  );
+  const [network, setNetwork] = useState<string>(
+    initialPersisted?.network ?? STELLAR_CONFIG.network,
+  );
+  const [xlmBalance, setXlmBalance] = useState<string>(
+    initialPersisted?.connectorType === "demo" || initialPersisted?.connectorType === "mock"
+      ? "10000.00"
+      : "0.00",
+  );
   const [assetBalances, setAssetBalances] = useState<Record<SupportedEscrowAssetCode, string>>({
     XLM: "0.00",
     USDC: "0.00",
     EURC: "0.00",
   });
   const [tokenAllowance, setTokenAllowance] = useState<number>(0);
-  const [connectorType, setConnectorType] = useState<WalletType | null>(null);
-  const [ledgerBipPath, setLedgerBipPath] = useState<string>("44'/148'/0'");
-  const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
-
-  // Stellar SEP-0030 Multi-Sig State
-  const [multiSigInfo, setMultiSigInfo] = useState<MultiSigAccountInfo | null>(null);
-  const [isMultiSigModalOpen, setIsMultiSigModalOpen] = useState(false);
-  const [activeMultiSigXdr, setActiveMultiSigXdr] = useState<string | null>(null);
-  const [activeMultiSigDescription, setActiveMultiSigDescription] = useState<string | null>(null);
-
-  // In-flight optimistic operations state (#68)
-  const [optimisticActions, setOptimisticActions] = useState<OptimisticAction[]>([]);
-  const isOptimisticActive = optimisticActions.some((a) => a.status === "pending");
-
-  // In-flight sequential transaction queue state (#130)
-  const [txQueueStatus, setTxQueueStatus] = useState<TxQueueStatusSummary>(() =>
-    txQueueManager.getStatus(),
+  const [connectorType, setConnectorType] = useState<WalletType | null>(
+    initialPersisted?.connectorType ?? null,
   );
-  const isTxQueueBusy = txQueueStatus.isProcessing || txQueueStatus.pendingCount > 0;
+  const [networkMismatch, setNetworkMismatch] = useState<WalletNetworkMismatch | null>(null);
 
-  useEffect(() => {
-    txQueueManager.setAccount(userAddress);
-    const unsubscribe = txQueueManager.subscribe((status) => {
-      setTxQueueStatus(status);
-    });
-    return unsubscribe;
-  }, [userAddress]);
-
-  useEffect(() => {
-    txQueueManager.sequenceFetcher = async (addr: string) => {
-      try {
-        const server = rpcFallbackManager.getActiveRpcServer();
-        const acc = await server.getAccount(addr);
-        return acc.sequenceNumber();
-      } catch {
-        return (BigInt(Date.now()) * 1000n).toString();
-      }
-    };
-  }, []);
-
-  const executeWithOptimismAndQueue = <T,>(
-    actionType: string,
-    description: string,
-    optimisticMutator: () => {
-      previousSnapshot: {
-        xlmBalance: string;
-        assetBalances: Record<SupportedEscrowAssetCode, string>;
-        tokenAllowance: number;
-      };
-    },
-    operation: (sequence: string) => Promise<T>,
-  ): Promise<T> => {
-    const actionId = `opt_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
-    const snapshotStartTime = performance.now();
-
-    // 1. Instant optimistic state update (<50ms latency guarantee)
-    const { previousSnapshot } = optimisticMutator();
-    const action: OptimisticAction = {
-      id: actionId,
-      type: actionType,
-      description,
-      timestamp: Date.now(),
-      status: "pending",
-      rollbackSnapshot: previousSnapshot,
-    };
-    setOptimisticActions((prev) => [action, ...prev.slice(0, 19)]);
-    console.log(
-      `[Optimistic UI] Applied optimistic update for "${description}" in ${(
-        performance.now() - snapshotStartTime
-      ).toFixed(2)}ms`,
-    );
-
-    // 2. Sequential Queue Execution with Sequence Desync Auto-Recovery (#130)
-    return (async () => {
-      try {
-        const result = await txQueueManager.enqueue(actionType, description, async (seq) => {
-          return await operation(seq);
-        });
-
-        // Mark confirmed on success
-        setOptimisticActions((prev) =>
-          prev.map((a) => (a.id === actionId ? { ...a, status: "confirmed" } : a)),
-        );
-        return result;
-      } catch (err: unknown) {
-        // 3. Reliable State Revert on Txn Failure (#68)
-        console.warn(
-          `[Optimistic UI] Operation failed, reverting state for "${description}":`,
-          err,
-        );
-        setXlmBalance(previousSnapshot.xlmBalance);
-        setAssetBalances(previousSnapshot.assetBalances);
-        setTokenAllowance(previousSnapshot.tokenAllowance);
-        setOptimisticActions((prev) =>
-          prev.map((a) => (a.id === actionId ? { ...a, status: "reverted" } : a)),
-        );
-        throw err;
-      }
-    })();
-  };
-
-  const openWalletModal = () => setIsWalletModalOpen(true);
-  const closeWalletModal = () => setIsWalletModalOpen(false);
-
-  const openMultiSigModal = useCallback((initialXdr?: string, actionDescription?: string) => {
-    if (initialXdr !== undefined) setActiveMultiSigXdr(initialXdr);
-    if (actionDescription !== undefined) setActiveMultiSigDescription(actionDescription);
-    setIsMultiSigModalOpen(true);
-  }, []);
-
-  const closeMultiSigModal = useCallback(() => {
-    setIsMultiSigModalOpen(false);
-  }, []);
-
-  const refreshMultiSigInfo = useCallback(
-    async (targetAddress?: string) => {
-      const addr = targetAddress || userAddress;
-      if (!addr) {
-        setMultiSigInfo(null);
-        return null;
-      }
-      try {
-        const info = await inspectMultiSigAccount(addr);
-        setMultiSigInfo(info);
-        return info;
-      } catch (err) {
-        console.warn("Could not inspect multi-sig account info:", err);
-        return null;
-      }
-    },
-    [userAddress],
-  );
-
-  const isMultiSigAccount = !!(multiSigInfo && multiSigInfo.isMultiSig);
-
-  // RPC Fallback Management State (#109)
-  const [activeRpcEndpoint, setActiveRpcEndpoint] = useState<RpcEndpointStatus>(() =>
-    rpcFallbackManager.getActiveEndpoint(),
-  );
-  const [rpcEndpoints, setRpcEndpoints] = useState<RpcEndpointStatus[]>(() =>
-    rpcFallbackManager.getAllEndpoints(),
-  );
-  const [rpcFailoverHistory, setRpcFailoverHistory] = useState<RpcFailoverEvent[]>(() =>
-    rpcFallbackManager.getFailoverHistory(),
-  );
-  const [isRpcModalOpen, setIsRpcModalOpen] = useState(false);
-
-  const openRpcModal = useCallback(() => setIsRpcModalOpen(true), []);
-  const closeRpcModal = useCallback(() => setIsRpcModalOpen(false), []);
-
-  const switchRpcEndpoint = useCallback((idOrUrl: string) => {
-    const target = rpcFallbackManager.setActiveEndpoint(idOrUrl);
-    setActiveRpcEndpoint({ ...target });
-    setRpcEndpoints(rpcFallbackManager.getAllEndpoints());
-  }, []);
-
-  const simulateRpcFailover = useCallback((reason?: string) => {
-    const next = rpcFallbackManager.failoverToNext(reason || "Manual simulated failover");
-    setActiveRpcEndpoint({ ...next });
-    setRpcEndpoints(rpcFallbackManager.getAllEndpoints());
-    setRpcFailoverHistory(rpcFallbackManager.getFailoverHistory());
-  }, []);
-
-  const checkRpcHealth = useCallback(async () => {
-    const updated = await rpcFallbackManager.checkAllHealth();
-    setRpcEndpoints([...updated]);
-    setActiveRpcEndpoint({ ...rpcFallbackManager.getActiveEndpoint() });
-  }, []);
-
-  const addCustomRpcEndpoint = useCallback(
-    (name: string, url: string, isLocal: boolean = false) => {
-      const id = `custom-${Date.now()}`;
-      rpcFallbackManager.addEndpoint({
-        id,
-        name,
-        url,
-        type: isLocal ? "local" : "backup",
-        isLocal,
-      });
-      setRpcEndpoints(rpcFallbackManager.getAllEndpoints());
-    },
-    [],
-  );
-
-  // Subscribe to RPC Fallback Manager events for live reactive UI updates
-  useEffect(() => {
-    const unsubscribe = rpcFallbackManager.subscribe((event) => {
-      setActiveRpcEndpoint({ ...event.active });
-      setRpcEndpoints([...event.endpoints]);
-      setRpcFailoverHistory(rpcFallbackManager.getFailoverHistory());
-    });
-    void rpcFallbackManager.checkAllHealth().catch(() => {});
-    return () => {
-      unsubscribe();
-    };
-  }, []);
-
-  // Refresh balance whenever userAddress changes
-  const refreshBalance = useCallback(async (address: string) => {
-    try {
-      const bal = await fetchXlmBalance(address);
-      setXlmBalance(bal);
-      const multi = await fetchAssetBalances(address);
-      setAssetBalances(multi);
-    } catch (err) {
-      console.warn("Could not fetch balance:", err);
+  const checkWalletNetwork = useCallback(async () => {
+    if (connectorType !== "freighter") {
+      setNetworkMismatch(null);
+      return;
     }
+    try {
+      const walletNetwork = await getCurrentNetwork();
+      setNetwork(walletNetwork);
+      setNetworkMismatch(getWalletNetworkMismatch(walletNetwork));
+    } catch {
+      // Wallet unreachable: keep the last known state.
+    }
+  }, [connectorType]);
+
+  // Re-check while an extension wallet is connected so the banner
+  // auto-dismisses as soon as the user switches network.
+  useEffect(() => {
+    if (connectorType !== "freighter") return;
+    const initialCheck = window.setTimeout(() => void checkWalletNetwork(), 0);
+    const interval = window.setInterval(() => void checkWalletNetwork(), 3000);
+    window.addEventListener("focus", checkWalletNetwork);
+    return () => {
+      window.clearTimeout(initialCheck);
+      window.clearInterval(interval);
+      window.removeEventListener("focus", checkWalletNetwork);
+    };
+  }, [connectorType, checkWalletNetwork]);
+  const [isContractPaused, setIsContractPaused] = useState<boolean>(false);
+  const [isFundingTestnet, setIsFundingTestnet] = useState<boolean>(false);
+  const [fundingError, setFundingError] = useState<string | null>(null);
+  const [horizonAccountState, setHorizonAccountState] = useState<HorizonAccountState | null>(null);
+  const horizonAccountStateRef = useRef<HorizonAccountState | null>(null);
+  const [isRefreshingBalance, setIsRefreshingBalance] = useState<boolean>(false);
+  const [sep10AuthRequired, setSep10AuthRequired] = useState<boolean>(false);
+  const activeFundingRunRef = useRef<number>(0);
+  const activeWalletAddressRef = useRef<string | null>(userAddress);
+  const walletSessionRef = useRef<number>(0);
+  const refreshSeqRef = useRef<number>(0);
+
+  const refreshContractPaused = useCallback(async () => {
+    if (connectorType === "demo") return;
+    try {
+      const paused = await isPausedContractQuery();
+      setIsContractPaused(Boolean(paused));
+    } catch {
+      // Keep current paused state if RPC is unreachable
+    }
+  }, [connectorType]);
+
+  useEffect(() => {
+    void refreshContractPaused();
+  }, [refreshContractPaused]);
+
+  const [ledgerBipPath, setLedgerBipPath] = useState<string>(
+    initialPersisted?.ledgerBipPath ?? "44'/148'/0'",
+  );
+  const [isWalletModalOpen, setIsWalletModalOpen] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<BackendStatus>("unconfigured");
+
+  useEffect(() => {
+    let cancelled = false;
+    pingBackendHealth()
+      .then((status) => {
+        if (!cancelled) setBackendStatus(status);
+      })
+      .catch(() => {
+        if (!cancelled) setBackendStatus("offline");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  const [sep10Session, setSep10Session] = useState<Sep10AuthSession | null>(() =>
+    getActiveSep10Session(),
+  );
+
+  const rpcState = useRpcFallbackState();
+  const multiSigState = useMultiSigState(userAddress);
+  const evmState = useEvmProvider(userAddress);
+  const txQueueState = useOptimisticTxQueue({
+    userAddress,
+    setXlmBalance,
+    setAssetBalances,
+    setTokenAllowance,
+    getAccountGeneration,
+  });
+  const { announcement, clearAnnouncement } = useTransactionAnnouncer();
+
+  const authenticateSep10 = useCallback(
+    async (roleOverride?: string): Promise<Sep10AuthResult> => {
+      if (!userAddress) throw new Error("Wallet not connected");
+      const requestId = activeAccountRequestIdRef.current;
+      const isCurrent = () => requestId === activeAccountRequestIdRef.current;
+      const targetRole = roleOverride || userRole || "affiliate";
+      const isMock = connectorType === "demo" || connectorType === "mock";
+      const result = await authenticateWithSep10(userAddress, targetRole, isMock, undefined, {
+        connectorType: connectorType ?? "passkey",
+        shouldCommit: isCurrent,
+      });
+      if (!isCurrent()) {
+        return {
+          success: false,
+          error: "Active account changed before SEP-10 authentication completed.",
+        };
+      }
+      if (result.success && result.session) {
+        setSep10Session(result.session);
+        setSep10AuthRequired(false);
+        if (result.session.role) {
+          setUserRole(result.session.role);
+        }
+      }
+      return result;
+    },
+    [userAddress, userRole, connectorType],
+  );
+
+  // React to expired SEP-10 tokens (401 event or elapsed expiry): attempt silent
+  // re-authentication where possible or surface a clean sign-in prompt state.
+  useEffect(() => {
+    const handleExpired = () => {
+      setSep10Session(null);
+      if (!userAddress) return;
+      if (connectorType === "demo" || connectorType === "mock" || connectorType === "passphrase") {
+        void authenticateSep10().then((res) => {
+          if (!res.success) {
+            setSep10AuthRequired(true);
+          }
+        });
+      } else {
+        setSep10AuthRequired(true);
+      }
+    };
+
+    if (sep10Session && isSep10SessionExpired(sep10Session)) {
+      clearSep10Session();
+      handleExpired();
+    }
+
+    if (typeof window !== "undefined") {
+      window.addEventListener(SEP10_EXPIRED_EVENT, handleExpired);
+      return () => window.removeEventListener(SEP10_EXPIRED_EVENT, handleExpired);
+    }
+    return undefined;
+  }, [sep10Session, userAddress, connectorType, authenticateSep10]);
+
+  const refreshBalance = useCallback(
+    async (address: string, overrideConnector?: WalletType, sessionToken?: number) => {
+      const activeConnector = overrideConnector ?? connectorType;
+      if (
+        activeConnector === "demo" ||
+        activeConnector === "mock" ||
+        address === "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777"
+      ) {
+        return;
+      }
+      if (activeWalletAddressRef.current !== address) {
+        return;
+      }
+      const session = walletSessionRef.current;
+      const seq = ++refreshSeqRef.current;
+      const isCurrent = () =>
+        walletSessionRef.current === session &&
+        activeWalletAddressRef.current === address &&
+        refreshSeqRef.current === seq;
+
+      setIsRefreshingBalance(true);
+      try {
+        const xlmResult = await fetchXlmBalanceWithState(address);
+        const assetResult = await fetchAssetBalancesWithState(address);
+        if (!isCurrent()) return undefined;
+        const state: HorizonAccountState =
+          xlmResult.state === "offline" || assetResult.state === "offline"
+            ? "offline"
+            : xlmResult.state === "unfunded" || assetResult.state === "unfunded"
+              ? "unfunded"
+              : "active";
+        horizonAccountStateRef.current = state;
+        setHorizonAccountState(state);
+        setXlmBalance(xlmResult.balance);
+        setAssetBalances(assetResult.balances);
+        if (state === "active" && hasPositiveXlmBalance(xlmResult.balance)) {
+          setFundingError(null);
+        }
+        return xlmResult.balance;
+      } catch (err) {
+        if (!isCurrent()) return undefined;
+        console.warn("Could not fetch balance:", err);
+        horizonAccountStateRef.current = "offline";
+        setHorizonAccountState("offline");
+        return undefined;
+      } finally {
+        if (isCurrent()) {
+          setIsRefreshingBalance(false);
+        }
+      }
+    },
+    [connectorType],
+  );
 
   const refreshBalances = useCallback(async () => {
     if (userAddress) {
-      await refreshBalance(userAddress);
+      await refreshBalance(userAddress, undefined, activeSessionTokenRef.current);
     }
   }, [userAddress, refreshBalance]);
 
@@ -431,24 +326,29 @@ export function Web3Provider({
         tokenAddress,
         spenderAddress,
         amount,
-        connectorType || "freighter",
+        connectorType || "passkey",
       );
     },
     [userAddress, connectorType],
   );
 
-  // Refresh token allowance on-chain
   const refreshTokenAllowance = useCallback(
     async (
       spender?: string,
       assetCode: SupportedEscrowAssetCode = "XLM",
       ownerAddress?: string,
+      sessionToken?: number,
     ) => {
+      const token = sessionToken ?? activeSessionTokenRef.current;
+      if (token !== activeSessionTokenRef.current) return 0;
       const activeOwner = ownerAddress || userAddress;
       if (!activeOwner) {
-        setTokenAllowance(0);
+        if (committedAddressRef.current === null) {
+          setTokenAllowance(0);
+        }
         return 0;
       }
+      if (committedAddressRef.current !== activeOwner) return 0;
       try {
         const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
         const allowance = await getTokenAllowanceQuery(
@@ -456,29 +356,42 @@ export function Web3Provider({
           spender,
           assetConfig.contractAddress,
           assetConfig.decimals,
+          options,
         );
+        if (
+          token !== activeSessionTokenRef.current ||
+          committedAddressRef.current !== activeOwner
+        ) {
+          return 0;
+        }
         setTokenAllowance(allowance);
         return allowance;
       } catch (err) {
         console.warn("Could not fetch token allowance:", err);
+        if (options?.throwOnError) {
+          throw err instanceof Error ? err : new Error("Could not fetch token allowance.");
+        }
         return 0;
       }
     },
     [userAddress],
   );
 
-  // Approve token allowance on-chain (gated to supported connectors Freighter, Albedo, xBull)
   const approveTokenAllowance = useCallback(
     async (amount: number, spender?: string, assetCode: SupportedEscrowAssetCode = "XLM") => {
       if (!userAddress) throw new Error("Wallet not connected");
-      const isSupportedConnector =
-        connectorType === "freighter" || connectorType === "albedo" || connectorType === "xbull";
-      if (!isSupportedConnector) {
-        if (connectorType !== "mock") {
-          throw new Error(`Allowance approval is not supported for ${connectorType} wallets.`);
-        }
+      if (connectorType === "demo" || connectorType === "mock") {
         setTokenAllowance(amount);
         return { success: true, txHash: "sim_allowance", allowance: amount };
+      }
+      if (!connectorType || connectorType === "readonly") {
+        throw new Error(`Allowance approval is not supported for ${connectorType} mode.`);
+      }
+      // Passkey/passphrase sign for real; legacy connectors reach the signing
+      // dispatcher, which throws honestly if they cannot sign in this build.
+      if (isContractPaused) {
+        await refreshContractPaused();
+        throw new Error("Contract is paused. Allowance approval is temporarily unavailable.");
       }
       const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
       const res = await approveTokenContractCall(
@@ -492,100 +405,630 @@ export function Web3Provider({
       setTokenAllowance(res.allowance);
       return res;
     },
-    [userAddress, connectorType],
+    [userAddress, connectorType, isContractPaused, refreshContractPaused],
   );
 
-  // Sync with backend database & persistent role
-  const syncUserWithBackend = useCallback(async (address: string) => {
+  const syncUserWithBackend = useCallback(async (address: string, sessionToken?: number) => {
+    const token = sessionToken ?? activeSessionTokenRef.current;
+    if (token !== activeSessionTokenRef.current || committedAddressRef.current !== address) return;
     try {
       const savedUser = await registerUser(address);
+      if (token !== activeSessionTokenRef.current || committedAddressRef.current !== address) return;
       if (savedUser && savedUser.role) {
         setUserRole(savedUser.role);
+        const existing = loadPersistedWalletSession();
+        if (existing && existing.userAddress === address) {
+          savePersistedWalletSession({
+            ...existing,
+            userRole: savedUser.role,
+            persistedAt: Date.now(),
+          });
+        }
       }
     } catch (err) {
       console.error("Error registering user with backend:", err);
     }
   }, []);
 
-  // Multi-Wallet Stellar Connection: Freighter, Albedo, xBull, Ledger, Passkey, Mock
+  const pollHorizonUntilFunded = useCallback(
+    async (
+      address: string,
+      overrideConnector?: WalletType,
+      runId?: number,
+      options?: { maxAttempts?: number; intervalMs?: number; stopOnOffline?: boolean },
+    ): Promise<boolean> => {
+      const maxAttempts = options?.maxAttempts ?? FRIENDBOT_POLL_MAX_ATTEMPTS;
+      const intervalMs = options?.intervalMs ?? FRIENDBOT_POLL_INTERVAL_MS;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        if (runId !== undefined && activeFundingRunRef.current !== runId) {
+          return false;
+        }
+        const bal = await refreshBalance(address, overrideConnector);
+        if (runId !== undefined && activeFundingRunRef.current !== runId) {
+          return false;
+        }
+        if (hasPositiveXlmBalance(bal)) {
+          return true;
+        }
+        if (options?.stopOnOffline && horizonAccountStateRef.current === "offline") {
+          return false;
+        }
+        if (attempt < maxAttempts - 1) {
+          await new Promise((resolve) => setTimeout(resolve, intervalMs));
+        }
+      }
+      return false;
+    },
+    [refreshBalance],
+  );
+
+  const runFriendbotFunding = useCallback(
+    async (
+      address: string,
+      overrideConnector?: WalletType,
+      sessionToken?: number,
+    ): Promise<boolean> => {
+      const token = sessionToken ?? activeSessionTokenRef.current;
+      const runId = ++activeFundingRunRef.current;
+      setIsFundingTestnet(true);
+      setFundingError(null);
+      try {
+        let timedOut = false;
+        const funded = await fundTestnetAccount(address, {
+          onTimeout: () => {
+            timedOut = true;
+          },
+        });
+        if (activeFundingRunRef.current !== runId) return false;
+        if (!funded) {
+          const reconciled = await pollHorizonUntilFunded(address, overrideConnector, runId, {
+            maxAttempts: timedOut ? FRIENDBOT_RECONCILE_MAX_ATTEMPTS : 1,
+            intervalMs: FRIENDBOT_RECONCILE_INTERVAL_MS,
+            stopOnOffline: true,
+          });
+          if (activeFundingRunRef.current !== runId) return false;
+          if (reconciled) {
+            setFundingError(null);
+            return true;
+          }
+          setFundingError("Friendbot funding failed or was rate-limited. Click Retry to try again.");
+          return false;
+        }
+        const confirmed = await pollHorizonUntilFunded(address, overrideConnector, runId, token);
+        if (activeFundingRunRef.current !== runId || token !== activeSessionTokenRef.current) {
+          return false;
+        }
+        if (!confirmed) {
+          setFundingError(
+            "Timed out waiting for Horizon to confirm XLM balance. Click Retry to fund or check again.",
+          );
+          return false;
+        }
+        setFundingError(null);
+        return true;
+      } catch (err) {
+        if (activeFundingRunRef.current === runId && token === activeSessionTokenRef.current) {
+          setFundingError(
+            err instanceof Error
+              ? err.message
+              : "Friendbot funding failed. Click Retry to try again.",
+          );
+        }
+        return false;
+      } finally {
+        if (activeFundingRunRef.current === runId) {
+          setIsFundingTestnet(false);
+        }
+      }
+    },
+    [pollHorizonUntilFunded],
+  );
+
+  // Hydrate live Horizon balances, allowance, multisig, and backend role when
+  // restoring a persisted Passkey / wallet session across page reloads (#650).
+  useEffect(() => {
+    const persisted = initialPersisted;
+    if (!persisted) return;
+    let cancelled = false;
+    const hydrateSession = walletSessionRef.current;
+    const isHydrationCurrent = () =>
+      !cancelled &&
+      walletSessionRef.current === hydrateSession &&
+      activeWalletAddressRef.current === persisted.userAddress;
+
+    const hydratePersistedSession = async () => {
+      if (persisted.connectorType === "passkey") {
+        try {
+          const { loadPassphraseFromVault, unlockPassphraseSession } =
+            await import("../lib/passphraseVault");
+          const entry = await loadPassphraseFromVault(persisted.userAddress);
+          if (isHydrationCurrent() && entry) {
+            await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
+          }
+        } catch {
+          // Non-blocking: passkey encrypted-seed signing remains available
+        }
+      }
+
+      if (!isHydrationCurrent()) return;
+      await multiSigState.refreshMultiSigInfo(persisted.userAddress);
+      if (!isHydrationCurrent()) return;
+      if (persisted.connectorType !== "demo" && persisted.connectorType !== "mock") {
+        await refreshBalance(persisted.userAddress, persisted.connectorType, hydrationToken);
+      }
+      if (!isHydrationCurrent()) return;
+      await refreshTokenAllowance(undefined, "XLM", persisted.userAddress);
+      if (!isHydrationCurrent()) return;
+      await syncUserWithBackend(persisted.userAddress);
+    };
+
+    void hydratePersistedSession();
+    return () => {
+      cancelled = true;
+    };
+    // Run once on mount for the persisted session snapshot
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const connectWallet = async (
-    type: WalletType = "freighter",
-    customAddress?: string,
-    derivationPath?: string,
+    type: WalletType = "passkey",
+    customAddressOrPassphrase?: string,
   ) => {
+    const attemptToken = ++connectAttemptTokenRef.current;
+    const isAttemptCurrent = () => attemptToken === connectAttemptTokenRef.current;
     try {
       let address = "";
       if (type === "freighter") {
-        const isInstalled = await checkFreighterInstalled();
-        if (!isInstalled) {
+        if (!(await checkFreighterInstalled())) {
           throw new Error(
             "Freighter extension is not installed. If you are on a mobile device, please select Albedo (Web Wallet) or Demo Account.",
           );
         }
         address = await connectFreighterWallet();
-        const currentNet = await getCurrentNetwork();
-        setNetwork(currentNet);
-      } else if (type === "albedo") {
-        address = await connectAlbedoWallet();
+        const walletNetwork = await getCurrentNetwork().catch(() => STELLAR_CONFIG.network);
+        setNetwork(walletNetwork);
+        setNetworkMismatch(getWalletNetworkMismatch(walletNetwork));
+      } else if (type === "albedo" || type === "xbull") {
+        // Legacy web-wallet connectors are only used when a build provides them.
+        const stellar = (await import("../lib/stellar")) as unknown as {
+          connectAlbedoWallet?: () => Promise<string>;
+          connectXbullWallet?: () => Promise<string>;
+        };
+        const connectLegacy =
+          type === "albedo" ? stellar.connectAlbedoWallet : stellar.connectXbullWallet;
+        if (!connectLegacy) {
+          throw new Error(
+            `${type === "albedo" ? "Albedo" : "xBull"} connect is not available in this build. Please sign in with Passkey or your Recovery Passphrase.`,
+          );
+        }
+        address = await connectLegacy();
         setNetwork(STELLAR_CONFIG.network);
-      } else if (type === "xbull") {
-        address = await connectXbullWallet();
-        setNetwork(STELLAR_CONFIG.network);
+        setNetworkMismatch(null);
       } else if (type === "ledger") {
         const { connectLedgerDevice, DEFAULT_STELLAR_BIP_PATH } =
           await import("../lib/ledgerBridge");
-        const path = derivationPath || ledgerBipPath || DEFAULT_STELLAR_BIP_PATH;
+        const path = customAddressOrPassphrase || ledgerBipPath || DEFAULT_STELLAR_BIP_PATH;
         const info = await connectLedgerDevice(path);
         address = info.address;
+        resolvedLedgerBipPath = info.bipPath || path;
         setNetwork(STELLAR_CONFIG.network);
       } else if (type === "passkey") {
-        const { authenticateWithPasskey, loadEncryptedPasskeyVault, registerPasskey } =
-          await import("../lib/passkeySigner");
-        const vault = await loadEncryptedPasskeyVault();
-        if (vault.length === 0) {
-          const newRecord = await registerPasskey(customAddress || "Affiliate User");
-          address = newRecord.stellarAddress;
+        const {
+          authenticateWithPasskey,
+          bindPasskeyToAddress,
+          loadEncryptedPasskeyVault,
+        } = await import("../lib/passkeySigner");
+        const {
+          deriveKeypairFromPassphrase,
+          generatePassphrase,
+          loadPassphraseFromVault,
+          savePassphraseToVault,
+          unlockPassphraseSession,
+        } = await import("../lib/passphraseVault");
+        const { StrKey } = await import("@stellar/stellar-sdk");
+
+        if (
+          customAddressOrPassphrase &&
+          StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)
+        ) {
+          // Passphrase recovery or explicit restored G... address
+          address = customAddressOrPassphrase;
         } else {
-          const authResult = await authenticateWithPasskey();
-          address = authResult.record.stellarAddress;
+          const vault = await loadEncryptedPasskeyVault();
+          if (!isAttemptCurrent()) return;
+          if (vault.length === 0) {
+            const passphrase = generatePassphrase();
+            const keypair = await deriveKeypairFromPassphrase(passphrase);
+            address = keypair.publicKey();
+            const userName = customAddressOrPassphrase || "StormSale User";
+            await bindPasskeyToAddress(address, userName, "Primary Device Passkey", {
+              recoveryPassphrase: passphrase,
+            });
+            await savePassphraseToVault(passphrase, address, false, {
+              isCurrent: isAdmissionCurrent,
+            });
+          } else {
+            const authResult = await authenticateWithPasskey();
+            address = authResult.record.stellarAddress;
+          }
         }
-        setNetwork(STELLAR_CONFIG.network);
+        if (!isAttemptCurrent()) return;
+        // Unlock the passphrase signing session when a matching vault entry
+        // exists so passkey-bound accounts can actually sign.
+        try {
+          const entry = await loadPassphraseFromVault(address);
+          if (isAttemptCurrent() && entry) {
+            await unlockPassphraseSession(entry.passphrase, entry.backupVerified);
+          }
+        } catch {
+          // Non-blocking: passkey encrypted-seed signing may still work.
+        }
+        resolvedNetwork = STELLAR_CONFIG.network;
+      } else if (type === "passphrase") {
+        const { loadPassphraseFromVault, unlockPassphraseSession, loadPassphraseVaultRecord } =
+          await import("../lib/passphraseVault");
+        if (customAddressOrPassphrase && customAddressOrPassphrase.trim().length > 0) {
+          const unlocked = await unlockPassphraseSession(customAddressOrPassphrase, true, {
+            isCurrent: isAdmissionCurrent,
+          });
+          address = unlocked.stellarAddress;
+        } else {
+          const existing = loadPassphraseVaultRecord();
+          const entry = existing ? await loadPassphraseFromVault(existing.stellarAddress) : null;
+          if (!existing || !entry) {
+            throw new Error("Please enter your 12-word recovery passphrase to unlock.");
+          }
+          const unlocked = await unlockPassphraseSession(entry.passphrase, entry.backupVerified, {
+            isCurrent: isAdmissionCurrent,
+          });
+          address = unlocked.stellarAddress;
+        }
+        resolvedNetwork = STELLAR_CONFIG.network;
       } else if (type === "readonly") {
-        if (!customAddress) throw new Error("Please provide a valid Stellar address.");
-        address = customAddress;
-        setNetwork(STELLAR_CONFIG.network);
+        const { StrKey } = await import("@stellar/stellar-sdk");
+        if (!customAddressOrPassphrase || !StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)) {
+          throw new Error("A valid Stellar G... address is required for read-only mode.");
+        }
+        address = customAddressOrPassphrase;
+        resolvedNetwork = STELLAR_CONFIG.network;
+      } else if (type === "demo" || type === "mock") {
+        const { StrKey } = await import("@stellar/stellar-sdk");
+        address =
+          customAddressOrPassphrase && StrKey.isValidEd25519PublicKey(customAddressOrPassphrase)
+            ? customAddressOrPassphrase
+            : "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777";
+        resolvedNetwork = "TESTNET";
       } else {
-        // Mock fallback demo account with 10,000 XLM
-        address = "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777";
-        setNetwork("TESTNET");
-        setXlmBalance("10000.00");
+        throw new Error(
+          `Wallet type "${type}" cannot connect in this build. Connect with Passkey or Passphrase and retry.`,
+        );
       }
 
-      await assertNotSanctioned(address, `wallet-connect:${type}`);
+      try {
+        await assertNotSanctioned(address, `wallet-connect:${type}`);
+      } catch (sanctionsError) {
+        if (type === "ledger") {
+          const { setActiveLedgerSession } = await import("../lib/ledgerSigningPrompt");
+          setActiveLedgerSession(userAddress, ledgerBipPath);
+        }
+        throw sanctionsError;
+      }
 
+      if (type === "ledger" && resolvedLedgerBipPath) {
+        setLedgerBipPath(resolvedLedgerBipPath);
+        const { setActiveLedgerSession } = await import("../lib/ledgerSigningPrompt");
+        setActiveLedgerSession(address, resolvedLedgerBipPath);
+      }
+
+      walletSessionRef.current += 1;
+      const connectSession = walletSessionRef.current;
+      activeWalletAddressRef.current = address;
+      activeFundingRunRef.current += 1;
+
+      setIsFundingTestnet(false);
       setUserAddress(address);
       setIsConnected(true);
       setConnectorType(type);
+      setNetwork(resolvedNetwork);
+      setIsFundingTestnet(false);
+      setFundingError(null);
+      setHorizonAccountState(null);
+      horizonAccountStateRef.current = null;
+      setIsRefreshingBalance(false);
+      setSep10AuthRequired(false);
 
-      await refreshMultiSigInfo(address);
+      if (isIdentityChange) {
+        setUserRole(null);
+        setTokenAllowance(0);
+        multiSigState.resetMultiSig();
+        setSep10Session(null);
+        clearSep10Session();
+      }
 
-      if (type !== "mock") {
-        await refreshBalance(address);
+      if (isSandboxType) {
+        setXlmBalance("10000.00");
+        setAssetBalances({
+          XLM: "10000.00",
+          USDC: "0.00",
+          EURC: "0.00",
+        });
+      } else {
+        setXlmBalance(LOADING_BALANCE_PLACEHOLDER);
+        setAssetBalances({
+          XLM: LOADING_BALANCE_PLACEHOLDER,
+          USDC: LOADING_BALANCE_PLACEHOLDER,
+          EURC: LOADING_BALANCE_PLACEHOLDER,
+        });
+      }
+
+      savePersistedWalletSession({
+        connectorType: type,
+        userAddress: address,
+        network: resolvedNetwork,
+        userRole,
+        ...(type === "ledger" && resolvedLedgerBipPath
+          ? { ledgerBipPath: resolvedLedgerBipPath }
+          : {}),
+        persistedAt: Date.now(),
+      });
+
+      await multiSigState.refreshMultiSigInfo(address);
+      if (
+        walletSessionRef.current !== connectSession ||
+        activeWalletAddressRef.current !== address
+      ) {
+        return;
+      }
+
+      if (!isSandboxType) {
+        const balance = await refreshBalance(address, type, committedSessionToken);
+        if (!isCommittedSessionCurrent()) return;
+        if (
+          walletSessionRef.current !== connectSession ||
+          activeWalletAddressRef.current !== address
+        ) {
+          return;
+        }
+        if (
+          (type === "passkey" || type === "passphrase") &&
+          STELLAR_CONFIG.network === "TESTNET" &&
+          horizonAccountStateRef.current !== "offline" &&
+          !hasPositiveXlmBalance(balance)
+        ) {
+          void runFriendbotFunding(address, type, committedSessionToken);
+        }
       }
       await refreshTokenAllowance(undefined, "XLM", address);
+      if (
+        walletSessionRef.current !== connectSession ||
+        activeWalletAddressRef.current !== address
+      ) {
+        return;
+      }
       await syncUserWithBackend(address);
-      setIsWalletModalOpen(false);
     } catch (error) {
       console.error("Wallet connection failed:", error);
       throw error;
     }
   };
 
+  const switchPasskeyAccount = useCallback(
+    async (
+      stellarAddress: string,
+      options?: SwitchPasskeyAccountOptions,
+    ): Promise<SwitchPasskeyAccountResult> => {
+      const { StrKey } = await import("@stellar/stellar-sdk");
+      if (!StrKey.isValidEd25519PublicKey(stellarAddress)) {
+        throw new Error("A valid Stellar G... address is required to switch Passkey accounts.");
+      }
+
+      // Allocate an admission token before async checks so ordering is preserved without
+      // invalidating in-flight loads for the currently displayed account if admission rejects.
+      const admissionToken = ++admissionAttemptTokenRef.current;
+      const isAdmissionCurrent = () => admissionToken === admissionAttemptTokenRef.current;
+
+      await assertNotSanctioned(stellarAddress, "wallet-switch:passkey");
+
+      if (!isAdmissionCurrent()) {
+        return { refreshed: false, superseded: true, error: null };
+      }
+
+      const requestId = ++activeAccountRequestIdRef.current;
+      committedAddressRef.current = stellarAddress;
+      activeFundingRunRef.current += 1;
+      const isCurrent = () => requestId === activeAccountRequestIdRef.current;
+
+      // Immediately clear previous account state to a loading state so stale balances/roles
+      // are never displayed under the newly selected address.
+      setUserAddress(stellarAddress);
+      setIsConnected(true);
+      setConnectorType("passkey");
+      setActivePasskeyAccount(stellarAddress);
+      setNetwork(STELLAR_CONFIG.network);
+      setXlmBalance(LOADING_BALANCE_PLACEHOLDER);
+      setAssetBalances({
+        XLM: LOADING_BALANCE_PLACEHOLDER,
+        USDC: LOADING_BALANCE_PLACEHOLDER,
+        EURC: LOADING_BALANCE_PLACEHOLDER,
+      });
+      setUserRole(null);
+      setTokenAllowance(0);
+      setIsFundingTestnet(false);
+      setFundingError(null);
+      setSep10Session(null);
+      clearSep10Session();
+      setSep10AuthRequired(false);
+      setBalanceDataError(null);
+      setRoleDataError(null);
+      setIsAccountDataLoading(true);
+
+      savePersistedWalletSession({
+        connectorType: "passkey",
+        userAddress: stellarAddress,
+        network: STELLAR_CONFIG.network,
+        userRole: null,
+        persistedAt: Date.now(),
+      });
+
+      let combinedError: string | null;
+      let shouldAutoFund = false;
+
+      try {
+        try {
+          const { loadPassphraseFromVault, unlockPassphraseSession } =
+            await import("../lib/passphraseVault");
+          const entry = await loadPassphraseFromVault(stellarAddress);
+          if (isCurrent() && entry) {
+            await unlockPassphraseSession(entry.passphrase, entry.backupVerified, {
+              isCurrent,
+              persist: false,
+            });
+          }
+        } catch {
+          // Non-blocking: encrypted-seed passkey signing remains available.
+        }
+
+        if (!isCurrent()) {
+          return { refreshed: false, superseded: true, error: null };
+        }
+
+        const [xlmResult, assetsResult, roleResult] = await Promise.allSettled([
+          fetchXlmBalance(stellarAddress, { throwOnError: true }),
+          fetchAssetBalances(stellarAddress, { throwOnError: true }),
+          getRoleContractQuery(stellarAddress, { throwOnError: true }),
+        ]);
+
+        // Discard stale responses if the user switched again while this request was in flight.
+        if (!isCurrent()) {
+          return { refreshed: false, superseded: true, error: null };
+        }
+
+        const balanceErrors: string[] = [];
+        let nextRoleError: string | null = null;
+
+        if (xlmResult.status === "fulfilled") {
+          setXlmBalance(xlmResult.value);
+          shouldAutoFund =
+            Boolean(options?.autoFundIfUnfunded) &&
+            STELLAR_CONFIG.network === "TESTNET" &&
+            !hasPositiveXlmBalance(xlmResult.value);
+        } else {
+          balanceErrors.push(
+            xlmResult.reason instanceof Error
+              ? xlmResult.reason.message
+              : "Failed to fetch Horizon XLM balance.",
+          );
+        }
+
+        if (assetsResult.status === "fulfilled") {
+          setAssetBalances(assetsResult.value);
+        } else {
+          balanceErrors.push(
+            assetsResult.reason instanceof Error
+              ? assetsResult.reason.message
+              : "Failed to fetch Horizon asset balances.",
+          );
+        }
+
+        let resolvedRole: string | null = null;
+        if (roleResult.status === "fulfilled") {
+          resolvedRole = roleResult.value;
+          setUserRole(resolvedRole);
+        } else {
+          nextRoleError =
+            roleResult.reason instanceof Error
+              ? roleResult.reason.message
+              : "Failed to fetch on-chain role.";
+        }
+
+        const nextBalanceError = balanceErrors.length > 0 ? balanceErrors.join(" · ") : null;
+        setBalanceDataError(nextBalanceError);
+        setRoleDataError(nextRoleError);
+        combinedError =
+          [nextBalanceError, nextRoleError].filter(Boolean).join(" · ") || null;
+
+        if (resolvedRole) {
+          savePersistedWalletSession({
+            connectorType: "passkey",
+            userAddress: stellarAddress,
+            network: STELLAR_CONFIG.network,
+            userRole: resolvedRole,
+            persistedAt: Date.now(),
+          });
+        }
+      } finally {
+        if (isCurrent()) {
+          setIsAccountDataLoading(false);
+        }
+      }
+
+      if (!isCurrent()) {
+        return { refreshed: false, superseded: true, error: null };
+      }
+
+      if (shouldAutoFund) {
+        void runFriendbotFunding(stellarAddress, "passkey", requestId);
+      }
+
+      const auxiliaryErrors: string[] = [];
+      try {
+        await multiSigState.refreshMultiSigInfo(stellarAddress, isCurrent, {
+          throwOnError: true,
+        });
+      } catch (auxErr) {
+        auxiliaryErrors.push(
+          auxErr instanceof Error ? auxErr.message : "Failed to inspect multi-sig account info.",
+        );
+      }
+      if (!isCurrent()) {
+        return { refreshed: false, superseded: true, error: null };
+      }
+
+      try {
+        await refreshTokenAllowance(undefined, "XLM", stellarAddress, requestId, {
+          throwOnError: true,
+        });
+      } catch (auxErr) {
+        auxiliaryErrors.push(
+          auxErr instanceof Error ? auxErr.message : "Failed to query token allowance.",
+        );
+      }
+      if (!isCurrent()) {
+        return { refreshed: false, superseded: true, error: null };
+      }
+
+      if (auxiliaryErrors.length > 0) {
+        const mergedError = [combinedError, ...auxiliaryErrors].filter(Boolean).join(" · ");
+        combinedError = mergedError;
+        setBalanceDataError((prev) =>
+          [prev, ...auxiliaryErrors].filter(Boolean).join(" · ") || null,
+        );
+      }
+
+      return {
+        refreshed: combinedError === null,
+        error: combinedError,
+      };
+    },
+    [multiSigState, refreshTokenAllowance, runFriendbotFunding],
+  );
+
   const disconnectWallet = () => {
+    walletSessionRef.current += 1;
+    activeWalletAddressRef.current = null;
+    refreshSeqRef.current += 1;
+    activeFundingRunRef.current += 1;
     setUserAddress(null);
     setUserRole(null);
     setIsConnected(false);
     setConnectorType(null);
+    setActivePasskeyAccount(null);
+    setIsFundingTestnet(false);
+    setFundingError(null);
+    setHorizonAccountState(null);
+    horizonAccountStateRef.current = null;
+    setIsRefreshingBalance(false);
+    setSep10AuthRequired(false);
     setXlmBalance("0.00");
     setAssetBalances({
       XLM: "0.00",
@@ -593,538 +1036,97 @@ export function Web3Provider({
       EURC: "0.00",
     });
     setTokenAllowance(0);
-    setMultiSigInfo(null);
-    setIsMultiSigModalOpen(false);
-    setActiveMultiSigXdr(null);
-    setActiveMultiSigDescription(null);
-    setOptimisticActions([]);
-    txQueueManager.clear();
+    multiSigState.resetMultiSig();
+    txQueueState.clearQueueState();
+    setSep10Session(null);
+    clearSep10Session();
+    clearPersistedWalletSession();
+    void import("../lib/passphraseVault").then((m) => m.clearActivePassphraseSession());
+    void import("../lib/ledgerSigningPrompt").then((m) => m.setActiveLedgerSession(null));
     void purgeOnLogout();
   };
 
   const updateUserRole = async (role: string) => {
     if (!userAddress) return;
+    const sessionToken = activeSessionTokenRef.current;
+    const targetAddress = userAddress;
+    const targetConnector = connectorType;
+    const targetNetwork = network;
+    let resolvedRole = role;
     try {
-      const updated = await registerUser(userAddress, role);
+      const updated = await registerUser(targetAddress, role);
       if (updated && updated.role) {
-        setUserRole(updated.role);
-        return;
+        resolvedRole = updated.role;
       }
     } catch (error) {
       console.error("Failed to update role:", error);
     }
-    // Web3 / offline fallback: maintain local role state if backend registration is unreachable
-    setUserRole(role);
+    if (sessionToken !== activeSessionTokenRef.current) return;
+    setUserRole(resolvedRole);
+    if (targetConnector) {
+      savePersistedWalletSession({
+        connectorType: targetConnector,
+        userAddress: targetAddress,
+        network: targetNetwork,
+        userRole: resolvedRole,
+        ...(connectorType === "ledger" ? { ledgerBipPath } : {}),
+        persistedAt: Date.now(),
+      });
+    }
   };
 
   const requestFriendbotFunding = async (): Promise<boolean> => {
     if (!userAddress) return false;
-    const ok = await fundTestnetAccount(userAddress);
-    if (ok) {
-      setTimeout(() => refreshBalance(userAddress), 2000);
-    }
-    return ok;
+    if (connectorType === "demo" || connectorType === "mock") return false;
+    if (network.toUpperCase() !== "TESTNET") return false;
+    return runFriendbotFunding(userAddress, connectorType ?? undefined);
   };
 
-  // Soroban: Create Campaign Escrow
-  const createCampaignOnChain = (
-    name: string,
-    budgetAmount: number,
-    commissionRatePercent: number,
-    clearingPeriodSecs: number,
-    assetCode: SupportedEscrowAssetCode = "XLM",
-  ) => {
-    if (!userAddress) throw new Error("Wallet not connected");
-
-    return executeWithOptimismAndQueue(
-      "create_campaign",
-      `Create campaign "${name}" (${budgetAmount} ${assetCode})`,
-      () => {
-        const snapshot = {
-          xlmBalance,
-          assetBalances: { ...assetBalances },
-          tokenAllowance,
-        };
-        if (assetCode === "XLM") {
-          const current = parseFloat(xlmBalance) || 0;
-          setXlmBalance(Math.max(0, current - budgetAmount).toFixed(2));
-        } else {
-          const current = parseFloat(assetBalances[assetCode]) || 0;
-          setAssetBalances((prev) => ({
-            ...prev,
-            [assetCode]: Math.max(0, current - budgetAmount).toFixed(2),
-          }));
-        }
-        setTokenAllowance((prev) => Math.max(0, prev - budgetAmount));
-        return { previousSnapshot: snapshot };
-      },
-      async () => {
-        await assertNotSanctioned(userAddress, "create-campaign");
-        console.log(
-          `[Soroban] Creating campaign "${name}": Budget=${budgetAmount} ${assetCode}, Rate=${commissionRatePercent}%, Clearing=${clearingPeriodSecs}s`,
-        );
-
-        // Escrow locking interacts with corresponding Stellar Asset Contract:
-        if (assetCode !== "XLM") {
-          const isSupportedConnector =
-            connectorType === "freighter" ||
-            connectorType === "albedo" ||
-            connectorType === "xbull";
-          if (isSupportedConnector) {
-            const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode];
-            if (assetConfig) {
-              console.log(
-                `[Soroban SAC] Authorizing ${budgetAmount} ${assetCode} allowance on SAC contract ${assetConfig.contractAddress} for escrow ${STELLAR_CONFIG.contractId}`,
-              );
-              await approveTokenAllowanceCall(
-                userAddress,
-                assetConfig.contractAddress,
-                STELLAR_CONFIG.contractId,
-                budgetAmount,
-                connectorType,
-                assetConfig.decimals,
-              );
-            }
-          }
-        }
-
-        if (
-          connectorType === "freighter" ||
-          connectorType === "albedo" ||
-          connectorType === "xbull"
-        ) {
-          const res = await createCampaignContractCall(
-            userAddress,
-            commissionRatePercent,
-            clearingPeriodSecs,
-            budgetAmount,
-            connectorType,
-            assetCode,
-          );
-          if (res.success) {
-            void dispatchWebhookEvent("campaign.created", {
-              id: `campaign_${res.campaignId}`,
-              event: "campaign.created",
-              created_at: new Date().toISOString(),
-              campaign_id: res.campaignId,
-              campaign_name: name,
-              advertiser_address: userAddress,
-              budget: budgetAmount,
-              currency: assetCode || "XLM",
-              commission_rate_percent: commissionRatePercent,
-              clearing_period_seconds: clearingPeriodSecs,
-              tx_hash: res.txHash,
-              status: "created",
-            });
-          }
-          setTimeout(() => {
-            refreshBalance(userAddress);
-            refreshTokenAllowance(undefined, assetCode);
-          }, 1000);
-          return res;
-        } else {
-          // Mock fallback for UI preview without extension
-          const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
-          const newCampaignId = Math.floor(Math.random() * 9000) + 1000;
-          if (typeof window !== "undefined" && window.localStorage) {
-            const stored = window.localStorage.getItem(
-              `mock_allowance_${userAddress}_${STELLAR_CONFIG.contractId}`,
-            );
-            if (stored) {
-              const updated = Math.max(0, parseFloat(stored) - budgetAmount);
-              window.localStorage.setItem(
-                `mock_allowance_${userAddress}_${STELLAR_CONFIG.contractId}`,
-                updated.toString(),
-              );
-            }
-          }
-          return {
-            success: true,
-            campaignId: newCampaignId,
-            txHash: mockTxHash,
-            asset: assetCode,
-          };
-        }
-      },
-    );
-  };
-
-  // Soroban: Log Verified Sale
-  const logSaleOnChain = async (
-    campaignId: number,
-    affiliateAddress: string,
-    amountXlm: number,
-    recruiterAddress?: string,
-    commissionRatePercent?: number,
-  ) => {
-    if (!userAddress) throw new Error("Wallet not connected");
-
-    return executeWithOptimismAndQueue(
-      "log_sale",
-      `Log sale for Campaign #${campaignId}: Affiliate=${affiliateAddress}, Amount=${amountXlm} XLM`,
-      () => {
-        const snapshot = {
-          xlmBalance,
-          assetBalances: { ...assetBalances },
-          tokenAllowance,
-        };
-        return { previousSnapshot: snapshot };
-      },
-      async () => {
-        console.log(
-          `[Soroban] Logging sale for Campaign #${campaignId}: Affiliate=${affiliateAddress}, Amount=${amountXlm} XLM`,
-        );
-
-        if (
-          connectorType === "freighter" ||
-          connectorType === "albedo" ||
-          connectorType === "xbull"
-        ) {
-          const res = await logSaleContractCall(
-            userAddress,
-            campaignId,
-            affiliateAddress,
-            amountXlm,
-            connectorType,
-            recruiterAddress,
-            commissionRatePercent,
-          );
-          if (!res.success) {
-            return res;
-          }
-
-          // Record two-tier referral commission split only after successful transaction
-          const split = recordReferralSale({
-            campaignId,
-            saleAmountXlm: amountXlm,
-            sellingAffiliateAddress: affiliateAddress,
-            totalCommissionRatePercent: commissionRatePercent ?? 10.0,
-            txHash: res.txHash,
-          });
-
-          void dispatchWebhookEvent("conversion.confirmed", {
-            id: `sale_${res.txHash}`,
-            event: "conversion.confirmed",
-            created_at: new Date().toISOString(),
-            campaign_id: campaignId,
-            affiliate_address: affiliateAddress,
-            sale_amount_xlm: amountXlm,
-            commission_earned_xlm: split.sellingAffiliateCommissionXlm,
-            recruiter_address: split.recruiterAddress,
-            recruiter_override_xlm: split.recruiterOverrideCommissionXlm,
-            tx_hash: res.txHash,
-          });
-
-          return { ...res, split };
-        } else {
-          const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
-          const split = recordReferralSale({
-            campaignId,
-            saleAmountXlm: amountXlm,
-            sellingAffiliateAddress: affiliateAddress,
-            totalCommissionRatePercent: commissionRatePercent ?? 10.0,
-            txHash: mockTxHash,
-          });
-          void dispatchWebhookEvent("conversion.confirmed", {
-            id: `sale_${mockTxHash}`,
-            event: "conversion.confirmed",
-            created_at: new Date().toISOString(),
-            campaign_id: campaignId,
-            affiliate_address: affiliateAddress,
-            sale_amount_xlm: amountXlm,
-            commission_earned_xlm: split.sellingAffiliateCommissionXlm,
-            recruiter_address: split.recruiterAddress,
-            recruiter_override_xlm: split.recruiterOverrideCommissionXlm,
-            tx_hash: mockTxHash,
-          });
-          return {
-            success: true,
-            txHash: mockTxHash,
-            split,
-          };
-        }
-      },
-    );
-  };
-
-  // Soroban: Claim Affiliate Commission
-  const claimPayoutOnChain = async (campaignId: number, assetCode?: SupportedEscrowAssetCode) => {
-    if (!userAddress) throw new Error("Wallet not connected");
-    if (isAffiliatePaused(userAddress)) {
-      throw new Error(
-        `Payout claim rejected: Affiliate address ${userAddress} is paused due to fraud risk review.`,
-      );
-    }
-    await assertNotSanctioned(userAddress, "claim-payout");
-
-    return executeWithOptimismAndQueue(
-      "claim_payout",
-      `Claim payout for Campaign #${campaignId}${assetCode ? ` in ${assetCode}` : ""}`,
-      () => {
-        const snapshot = {
-          xlmBalance,
-          assetBalances: { ...assetBalances },
-          tokenAllowance,
-        };
-        return { previousSnapshot: snapshot };
-      },
-      async () => {
-        console.log(
-          `[Soroban] Claiming payout for Campaign #${campaignId}${assetCode ? ` in ${assetCode}` : ""} by ${userAddress}`,
-        );
-
-        if (
-          connectorType === "freighter" ||
-          connectorType === "albedo" ||
-          connectorType === "xbull"
-        ) {
-          const res = await claimPayoutContractCall(
-            userAddress,
-            campaignId,
-            connectorType,
-            assetCode,
-          );
-          if (res.success) {
-            void dispatchWebhookEvent("payout.created", {
-              id: `payout_${res.txHash}`,
-              event: "payout.created",
-              created_at: new Date().toISOString(),
-              payout_id: res.txHash,
-              campaign_id: campaignId,
-              affiliate_address: userAddress,
-              currency: (res.asset as string) || (assetCode as string) || "XLM",
-              tx_hash: res.txHash,
-              status: "claimed",
-            });
-          }
-          setTimeout(() => refreshBalance(userAddress), 1000);
-          return res;
-        } else {
-          const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
-          return {
-            success: true,
-            txHash: mockTxHash,
-            ...(assetCode ? { asset: assetCode } : {}),
-          };
-        }
-      },
-    );
-  };
-
-  // Soroban: Refund Unused Campaign Escrow
-  const refundCampaignEscrow = async (campaignId: number) => {
-    if (!userAddress) throw new Error("Wallet not connected");
-
-    return executeWithOptimismAndQueue(
-      "refund_escrow",
-      `Refund unused escrow for Campaign #${campaignId}`,
-      () => {
-        const snapshot = {
-          xlmBalance,
-          assetBalances: { ...assetBalances },
-          tokenAllowance,
-        };
-        return { previousSnapshot: snapshot };
-      },
-      async () => {
-        console.log(
-          `[Soroban] Refunding unused escrow for Campaign #${campaignId} by ${userAddress}`,
-        );
-
-        if (
-          connectorType === "freighter" ||
-          connectorType === "albedo" ||
-          connectorType === "xbull"
-        ) {
-          const res = await refundCampaignEscrowContractCall(
-            userAddress,
-            campaignId,
-            connectorType,
-          );
-          setTimeout(() => refreshBalance(userAddress), 1000);
-          return res;
-        } else {
-          const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
-          return {
-            success: true,
-            txHash: mockTxHash,
-          };
-        }
-      },
-    );
-  };
-
-  /**
-   * Tops up a campaign's escrow balance on Soroban or mock sandbox, deducting token allowance.
-   */
-  const topUpCampaignEscrow = async (
-    campaignId: number,
-    amount: number,
-    assetCode: SupportedEscrowAssetCode = "XLM",
-  ) => {
-    if (!userAddress) throw new Error("Wallet not connected");
-
-    return executeWithOptimismAndQueue(
-      "topup_escrow",
-      `Top up escrow for Campaign #${campaignId} with ${amount} ${assetCode}`,
-      () => {
-        const snapshot = {
-          xlmBalance,
-          assetBalances: { ...assetBalances },
-          tokenAllowance,
-        };
-        if (assetCode === "XLM") {
-          const current = parseFloat(xlmBalance) || 0;
-          setXlmBalance(Math.max(0, current - amount).toFixed(2));
-        } else {
-          const current = parseFloat(assetBalances[assetCode]) || 0;
-          setAssetBalances((prev) => ({
-            ...prev,
-            [assetCode]: Math.max(0, current - amount).toFixed(2),
-          }));
-        }
-        setTokenAllowance((prev) => Math.max(0, prev - amount));
-        return { previousSnapshot: snapshot };
-      },
-      async () => {
-        console.log(
-          `[Soroban] Topping up escrow for Campaign #${campaignId} by ${userAddress} with ${amount} ${assetCode}`,
-        );
-
-        if (
-          connectorType === "freighter" ||
-          connectorType === "albedo" ||
-          connectorType === "xbull"
-        ) {
-          const res = await topUpCampaignEscrowContractCall(
-            userAddress,
-            campaignId,
-            amount,
-            connectorType,
-            assetCode,
-          );
-          setTimeout(() => {
-            refreshBalance(userAddress);
-            refreshTokenAllowance(undefined, assetCode);
-          }, 1000);
-          return res;
-        } else {
-          if (connectorType !== "mock") {
-            throw new Error(`Escrow top-up is not supported for ${connectorType} wallets.`);
-          }
-          const mockTxHash = `tx_${Date.now().toString(16)}_${Math.random().toString(16).slice(2, 8)}`;
-          if (typeof window !== "undefined" && window.localStorage) {
-            const stored = window.localStorage.getItem(
-              `mock_allowance_${userAddress}_${STELLAR_CONFIG.contractId}`,
-            );
-            if (stored) {
-              const updated = Math.max(0, parseFloat(stored) - amount);
-              window.localStorage.setItem(
-                `mock_allowance_${userAddress}_${STELLAR_CONFIG.contractId}`,
-                updated.toString(),
-              );
-            }
-          }
-          return {
-            success: true,
-            txHash: mockTxHash,
-            toppedUpAmount: amount,
-          };
-        }
-      },
-    );
-  };
-
-  // Soroban: Automated Batch Commission Claim Dispatcher across Multiple Campaigns
-  // (optionally routes the withdrawn total to auto-split vault destinations in the same envelope)
-  const batchClaimPayoutsOnChain = async (
-    campaigns: ClaimableCampaignItem[],
-    splitPlan?: SplitPlan | null,
-    autoSwap?: AutoSwapConfig | null,
-  ) => {
-    if (!userAddress) throw new Error("Wallet not connected");
-    if (isAffiliatePaused(userAddress)) {
-      throw new Error(
-        `Payout claim rejected: Affiliate address ${userAddress} is paused due to fraud risk review.`,
-      );
-    }
-    await assertNotSanctioned(userAddress, "batch-claim-payout");
-    const { executeBatchCommissionClaim } = await import("../lib/batchClaim");
-    const res = await executeBatchCommissionClaim(
-      userAddress,
-      campaigns,
-      connectorType || "freighter",
-      splitPlan,
-      autoSwap,
-    );
-    setTimeout(() => refreshBalance(userAddress), 1000);
-    return res;
-  };
-
-  // Passkey Smart Account Registration
   const registerPasskeyAccount = async (userName?: string) => {
     const { registerPasskey } = await import("../lib/passkeySigner");
+    const { savePassphraseToVault } = await import("../lib/passphraseVault");
     const record = await registerPasskey(userName || "Affiliate User");
-    await connectWallet("passkey");
+    if (record.recoveryPassphrase) {
+      await savePassphraseToVault(record.recoveryPassphrase, record.stellarAddress, false);
+    }
+    await switchPasskeyAccount(record.stellarAddress, { autoFundIfUnfunded: true });
     return record;
   };
-
-  // Compatibility facade for existing form components
-  const factoryContract = {
-    createCampaign: async (rate: string, period: string) => {
-      const res = await createCampaignOnChain(
-        "Campaign",
-        1000,
-        parseFloat(rate) || 10,
-        parseInt(period) || 604800,
-        "XLM",
-      );
-      return {
-        wait: async () => res,
-      };
-    },
-    joinCampaign: async (campaignAddr: string) => {
-      console.log(`[Soroban] Joined campaign: ${campaignAddr}`);
-      return {
-        wait: async () => ({ success: true }),
-      };
-    },
-  };
-
-  const getCampaignContract = (address: string) => ({
-    logEncryptedSale: async (
-      affiliate: string,
-      amount: string,
-      _payload: any,
-      _advKey: any,
-      _affKey: any,
-      commissionRate?: number,
-    ) => {
-      const parsedId = parseInt(address, 10);
-      const campaignId = Number.isFinite(parsedId) && parsedId > 0 ? parsedId : 1;
-      const res = await logSaleOnChain(
-        campaignId,
-        affiliate,
-        parseFloat(amount) || 0,
-        undefined,
-        commissionRate,
-      );
-      return {
-        wait: async () => res,
-      };
-    },
-    grantAuditAccess: async (saleId: string, auditor: string, _key: any) => {
-      console.log(`[Soroban] Granted audit access for sale ${saleId} to ${auditor}`);
-      return {
-        wait: async () => ({ success: true }),
-      };
-    },
-  });
 
   const switchToStellarNetwork = async () => {
     setNetwork("TESTNET");
     return true;
   };
+
+  useEffect(() => {
+    setActivePasskeyAccount(connectorType === "passkey" ? userAddress : null);
+    return () => {
+      setActivePasskeyAccount(null);
+    };
+  }, [connectorType, userAddress]);
+
+  useEffect(() => {
+    setWeb3SentryContext({
+      stellarNetwork: network,
+      connectorType: connectorType ?? "disconnected",
+      contractId: STELLAR_CONFIG.contractId || "unset",
+    });
+  }, [network, connectorType]);
+
+  const sorobanOps = useSorobanOperations({
+    userAddress,
+    connectorType,
+    xlmBalance,
+    assetBalances,
+    tokenAllowance,
+    setXlmBalance,
+    setAssetBalances,
+    setTokenAllowance,
+    refreshBalance,
+    refreshTokenAllowance,
+    getAccountGeneration,
+    executeWithOptimismAndQueue: txQueueState.executeWithOptimismAndQueue,
+  });
 
   return (
     <Web3Context.Provider
@@ -1134,61 +1136,58 @@ export function Web3Provider({
         isConnected,
         isStellarNetwork: network.toUpperCase() === "TESTNET" || network.toUpperCase() === "PUBLIC",
         network,
+        networkMismatch,
         xlmBalance,
+        horizonAccountState,
+        isRefreshingBalance,
         assetBalances,
         connectorType,
-        isWalletModalOpen,
-        ledgerBipPath,
-        setLedgerBipPath,
-        openWalletModal,
-        closeWalletModal,
         connectWallet,
         disconnectWallet,
+        isWalletModalOpen,
+        openWalletModal: () => setIsWalletModalOpen(true),
+        closeWalletModal: () => setIsWalletModalOpen(false),
+        isContractPaused,
+        refreshContractPaused,
+        ledgerBipPath,
+        setLedgerBipPath,
         updateUserRole,
         requestFriendbotFunding,
+        isFundingTestnet,
+        fundingError,
         refreshBalances,
         approveAllowance,
-        createCampaignOnChain,
-        logSaleOnChain,
-        claimPayoutOnChain,
-        refundCampaignEscrow,
-        topUpCampaignEscrow,
-        batchClaimPayoutsOnChain,
         registerPasskeyAccount,
+        switchPasskeyAccount,
+        isAccountDataLoading,
+        accountDataError,
+        ...sorobanOps,
         tokenAllowance,
         refreshTokenAllowance,
         approveTokenAllowance,
-        factoryContract,
-        getCampaignContract,
-        multiSigInfo,
-        isMultiSigAccount,
-        isMultiSigModalOpen,
-        activeMultiSigXdr,
-        activeMultiSigDescription,
-        openMultiSigModal,
-        closeMultiSigModal,
-        refreshMultiSigInfo,
-        optimisticActions,
-        isOptimisticActive,
-        txQueueStatus,
-        isTxQueueBusy,
-        provider: null,
-        signer: null,
+        ...multiSigState,
+        optimisticActions: txQueueState.optimisticActions,
+        isOptimisticActive: txQueueState.isOptimisticActive,
+        txQueueStatus: txQueueState.txQueueStatus,
+        isTxQueueBusy: txQueueState.isTxQueueBusy,
+        ...evmState,
         switchToStellarNetwork,
-        activeRpcEndpoint,
-        rpcEndpoints,
-        rpcFailoverHistory,
-        rpcTimeoutMs: rpcFallbackManager.getTimeoutMs(),
-        isRpcModalOpen,
-        openRpcModal,
-        closeRpcModal,
-        switchRpcEndpoint,
-        simulateRpcFailover,
-        checkRpcHealth,
-        addCustomRpcEndpoint,
+        ...rpcState,
+        backendStatus,
+        sep10Session,
+        sep10AuthRequired,
+        authenticateSep10,
       }}
     >
+      <NetworkMismatchBanner mismatch={networkMismatch} />
       {children}
+      <TransactionStatusDrawer
+        announcement={announcement}
+        pendingCount={txQueueState.txQueueStatus.pendingCount}
+        isProcessing={txQueueState.txQueueStatus.isProcessing}
+        network={network}
+        onDismiss={clearAnnouncement}
+      />
     </Web3Context.Provider>
   );
 }

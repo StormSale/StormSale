@@ -14,6 +14,7 @@ interface InputFieldProps {
   description?: string;
   error?: string;
   required?: boolean;
+  htmlFor?: string;
   children: React.ReactNode;
   className?: string;
 }
@@ -23,12 +24,16 @@ export const InputField: React.FC<InputFieldProps> = ({
   description,
   error,
   required,
+  htmlFor,
   children,
   className,
 }) => {
   return (
     <div className={cn("space-y-2", className)}>
-      <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300">
+      <label
+        htmlFor={htmlFor}
+        className="block text-sm font-semibold text-gray-700 dark:text-gray-300"
+      >
         {label}
         {required && <span className="text-red-500 ml-1">*</span>}
       </label>

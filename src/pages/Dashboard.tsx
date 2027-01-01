@@ -1,11 +1,11 @@
 import { useState, useEffect } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { ThemeToggle } from "../components/shared/ThemeToggle";
+import { UserMenu } from "../components/shared/UserMenu";
+import logo from "../assets/logo2.png";
 import { Button } from "../components/ui/button";
 import { useWeb3 } from "../hooks/useWeb3";
 import { useDashboardCache } from "../hooks/useDashboardCache";
-import { useOnlineStatus } from "../hooks/useOnlineStatus";
-import { InstallPwaBanner } from "../components/shared/InstallPwaBanner";
 import {
   Megaphone,
   Users,
@@ -13,11 +13,9 @@ import {
   ArrowRight,
   Shield,
   CheckCircle2,
-  Wallet,
-  Activity,
-  Trophy,
   ShieldAlert,
-  WifiOff,
+  Loader2,
+  RefreshCw,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -34,10 +32,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
     disconnectWallet,
     network,
     xlmBalance,
+    assetBalances,
     connectorType,
+    isFundingTestnet,
+    fundingError,
+    requestFriendbotFunding,
   } = useWeb3();
-  const { metrics, hydrated, persistMetrics, invalidateCache } = useDashboardCache();
-  const isOnline = useOnlineStatus();
+  const { hydrated, persistMetrics, invalidateCache } = useDashboardCache();
   const [expandedRole, setExpandedRole] = useState<string | null>(null);
   const [hoveredRole, setHoveredRole] = useState<string | null>(null);
   const [isSigning, setIsSigning] = useState(false);
@@ -46,14 +47,26 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   useEffect(() => {
     if (!hydrated) return;
     const liveMetrics = {
+      userAddress,
       ...(userRole ? { userRole } : {}),
       xlmBalance,
+      assetBalances,
       network,
       isConnected,
       connectorType,
     };
     persistMetrics(liveMetrics);
-  }, [hydrated, isConnected, network, xlmBalance, connectorType, userRole, persistMetrics]);
+  }, [
+    hydrated,
+    isConnected,
+    network,
+    xlmBalance,
+    assetBalances,
+    connectorType,
+    userAddress,
+    userRole,
+    persistMetrics,
+  ]);
 
   // Invalidate cache on wallet disconnect
   useEffect(() => {
@@ -75,16 +88,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
     }
   };
 
-  const formatAddress = (address: string) => {
-    return `${address.slice(0, 6)}...${address.slice(-4)}`;
-  };
-
   const roles = [
     {
       id: "advertiser",
       title: "Advertiser",
-      description:
-        "Create campaigns, log sales, and manage your affiliate programs securely on-chain.",
+      description: "Launch campaigns, fund rewards, and track partner sales in one place.",
       icon: Megaphone,
       colorClasses: {
         border: "border-indigo-500/50",
@@ -96,18 +104,17 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       iconColor: "text-indigo-500",
       bgClass: "bg-indigo-50 dark:bg-indigo-900/20",
       features: [
-        "Deploy Soroban Smart Contracts",
-        "Log Encrypted Sales",
-        "Manage Affiliate Payouts",
+        "Create a campaign in minutes",
+        "Review partner sales & conversions",
+        "Manage reward payouts",
       ],
       consentText:
-        "By assuming this role, you agree to deploy smart contracts and authorize XLM transactions for affiliate payouts.",
+        "By continuing as an Advertiser, you can create campaigns and fund affiliate rewards.",
     },
     {
       id: "affiliate",
       title: "Affiliate",
-      description:
-        "Join campaigns, track sales, and claim your commissions securely with fast payouts.",
+      description: "Join campaigns, share your tracking link, and withdraw your earnings anytime.",
       icon: Users,
       colorClasses: {
         border: "border-emerald-500/50",
@@ -118,15 +125,14 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       gradient: "from-emerald-500/20 to-teal-500/5",
       iconColor: "text-emerald-500",
       bgClass: "bg-emerald-50 dark:bg-emerald-900/20",
-      features: ["Join Affiliate Programs", "Track Conversion Analytics", "Claim XLM Commissions"],
+      features: ["Browse active campaigns", "Share your tracking link", "Withdraw your earnings"],
       consentText:
-        "By assuming this role, you agree to receive encrypted tracking IDs and claim authorized XLM payouts.",
+        "By continuing as an Affiliate, you can join campaigns and claim your earned commissions.",
     },
     {
       id: "auditor",
       title: "Auditor",
-      description:
-        "Access encrypted sale data with proper authorization and compliance verification.",
+      description: "Verify transaction records and compliance reports.",
       icon: Eye,
       colorClasses: {
         border: "border-slate-500/50",
@@ -137,15 +143,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       gradient: "from-slate-500/20 to-zinc-500/5",
       iconColor: "text-slate-500",
       bgClass: "bg-slate-100 dark:bg-slate-800/40",
-      features: ["Verify On-Chain Data", "Compliance Verification", "Audit Trial Analysis"],
-      consentText:
-        "By assuming this role, you agree to verify encrypted transactions strictly for compliance purposes.",
+      features: ["Verify transaction records", "Compliance checks", "Audit trail review"],
+      consentText: "Compliance verification access for authorized auditors.",
     },
     {
       id: "admin",
       title: "Admin",
-      description:
-        "Access platform emergency kill-switch, smart contract circuit breakers, and audit controls.",
+      description: "Platform safety controls, emergency pause, and audit oversight.",
       icon: ShieldAlert,
       colorClasses: {
         border: "border-rose-500/50",
@@ -156,13 +160,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       gradient: "from-rose-500/20 to-red-500/5",
       iconColor: "text-rose-500",
       bgClass: "bg-rose-50 dark:bg-rose-900/20",
-      features: [
-        "Emergency Protocol Kill-Switch",
-        "Contract Circuit Breakers",
-        "Security Audit Trail",
-      ],
-      consentText:
-        "By assuming this role, you acknowledge administrative authorization to execute protocol-wide circuit breakers.",
+      features: ["Platform safety controls", "Emergency pause", "Security audit trail"],
+      consentText: "Administrative access for platform-wide safety controls.",
     },
   ];
 
@@ -179,103 +178,120 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
 
   return (
     <div
-      className={`min-h-screen font-sans selection:bg-indigo-500/30 pb-24 transition-colors duration-700 ${getBgClass()}`}
+      className={`min-h-screen font-sans selection:bg-indigo-500/30 pb-20 transition-colors duration-700 ${getBgClass()}`}
     >
-      {/* HUD Header */}
-      <div className="border-b border-slate-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/70 backdrop-blur-xl sticky top-0 z-50">
-        <div className="container mx-auto px-4 py-3 sm:py-4 flex justify-between items-center">
-          <div className="flex items-center space-x-2.5 sm:space-x-3">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-indigo-500/10 flex items-center justify-center shrink-0">
-              <Activity className="w-4 h-4 sm:w-5 sm:h-5 text-indigo-500" />
-            </div>
-            <div>
-              <div className="text-[10px] sm:text-xs font-bold text-zinc-500 uppercase tracking-wider">
-                Network
-              </div>
-              <div className="text-xs sm:text-sm font-black text-zinc-900 dark:text-white flex items-center">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 mr-1.5 animate-pulse"></span>
-                Stellar {network || "Testnet"}
-              </div>
-            </div>
+      {/* Minimal Role Page Top Bar (no nav links or developer HUD) */}
+      <div className="border-b border-slate-200/70 dark:border-zinc-800/70 bg-white/70 dark:bg-zinc-900/70 backdrop-blur-xl sticky top-0 z-50">
+        <div className="container mx-auto px-4 py-3 flex justify-between items-center max-w-5xl">
+          <div className="flex items-center gap-2.5">
+            <img src={logo} alt="StormSale Logo" className="h-9 sm:h-10 w-auto object-contain" />
+            <span className="text-lg font-black tracking-tight text-zinc-900 dark:text-white">
+              StormSale
+            </span>
           </div>
 
-          <div className="flex items-center space-x-2 sm:space-x-4">
-            {!isOnline && (
-              <div
-                role="status"
-                aria-label="Offline Mode Active"
-                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-xl bg-amber-500/20 text-amber-500 dark:text-amber-400 border border-amber-500/40 text-xs font-bold animate-pulse"
-              >
-                <WifiOff className="w-3.5 h-3.5 shrink-0" />
-                <span>Offline Mode</span>
-                <span className="hidden sm:inline text-[10px] text-amber-600 dark:text-amber-300 font-medium">
-                  (Cached Data)
-                </span>
-              </div>
-            )}
-
+          <div className="flex items-center space-x-2 sm:space-x-3">
             <ThemeToggle />
-
-            {/* Wallet Address & Balance (Responsive) */}
-            {isConnected && userAddress && (
-              <div className="flex items-center space-x-2 bg-slate-100 dark:bg-zinc-800 px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl border border-slate-200 dark:border-zinc-700">
-                <Wallet className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                <span className="text-xs sm:text-sm font-mono font-bold text-zinc-900 dark:text-white">
-                  {formatAddress(userAddress)}
-                </span>
-                <span className="hidden sm:inline-block text-[10px] font-bold px-1.5 py-0.5 bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 rounded uppercase">
-                  {connectorType || "Stellar"}
-                </span>
-                <span className="hidden sm:inline-block text-[10px] font-bold px-1.5 py-0.5 bg-slate-200 dark:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded">
-                  {metrics.xlmBalance} XLM
-                </span>
-              </div>
-            )}
-
+            {isConnected && <UserMenu onNavigate={onNavigate} />}
             {isConnected && (
               <Button
                 onClick={() => disconnectWallet()}
                 variant="outline"
                 size="sm"
-                className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl font-bold text-xs"
+                aria-label="Disconnect"
+                className="h-9 px-3 rounded-xl font-semibold text-xs"
               >
-                Disconnect
+                Sign Out
               </Button>
             )}
           </div>
         </div>
       </div>
 
-      <div className="container mx-auto px-4 pt-8 sm:pt-16">
-        {/* PWA Install Banner */}
-        <InstallPwaBanner className="mb-6 sm:mb-8" />
+      <div className="container mx-auto px-4 pt-10 sm:pt-14 max-w-5xl">
+        {(isFundingTestnet || fundingError) && (
+          <div
+            data-testid="friendbot-funding-banner"
+            role={fundingError ? "alert" : "status"}
+            className={`mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs sm:text-sm ${
+              fundingError
+                ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
+                : "border-indigo-200 bg-indigo-50 text-indigo-900 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-200"
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              {isFundingTestnet ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+              ) : (
+                <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+              )}
+              <span className="font-medium">
+                {isFundingTestnet
+                  ? "Funding your Testnet account via Friendbot and waiting for Horizon to confirm your XLM balance..."
+                  : fundingError}
+              </span>
+            </div>
+            {fundingError && !isFundingTestnet && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="dashboard-retry-friendbot"
+                onClick={() => void requestFriendbotFunding()}
+                className="h-8 rounded-lg border-amber-400/60 bg-white/80 px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-zinc-900 dark:text-amber-200 dark:hover:bg-amber-900/40"
+              >
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                Retry Friendbot
+              </Button>
+            )}
+          </div>
+        )}
 
         {/* Title */}
-        <div className="mb-8 sm:mb-12 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-3xl sm:text-4xl md:text-5xl font-black tracking-tighter mb-2 sm:mb-4 text-zinc-900 dark:text-white">
-              Select Your Role
-            </h1>
-            <p className="text-sm sm:text-lg text-zinc-500 dark:text-zinc-400 font-medium max-w-xl">
-              Choose your primary persona to interact with the protocol. This will configure your
-              dashboard and smart contract permissions.
-            </p>
-          </div>
-          <Button
-            onClick={() => onNavigate("leaderboard")}
-            variant="outline"
-            className="self-start sm:self-auto rounded-2xl border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 font-extrabold h-12 px-5 shadow-sm text-xs sm:text-sm flex items-center gap-2 shrink-0"
-          >
-            <Trophy className="w-4 h-4 text-amber-500" />
-            <span>Affiliate Leaderboard & Badges</span>
-          </Button>
+        <div className="mb-8 sm:mb-10">
+          <h1 className="text-3xl sm:text-4xl font-black tracking-tighter mb-2 text-zinc-900 dark:text-white">
+            Select Your Role
+          </h1>
+          <p className="text-sm sm:text-base text-zinc-500 dark:text-zinc-400 font-medium max-w-xl">
+            Pick how you want to use StormSale today — launch a campaign as an Advertiser or earn
+            commissions as an Affiliate.
+          </p>
         </div>
 
-        {/* Role Cards Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 max-w-7xl">
+        {/* Team & Hackathon Split Pay Quick-Launch */}
+        <div className="mb-8">
+          <Card className="border-indigo-500/30 bg-gradient-to-r from-indigo-500/10 via-violet-500/5 to-transparent">
+            <CardContent className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-5">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-indigo-500/15 text-indigo-500">
+                  <Users className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-zinc-900 dark:text-white">
+                    Team Split Pay
+                  </h2>
+                  <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
+                    Distribute XLM, USDC, or EURC hackathon prizes &amp; team payouts in 1 click.
+                  </p>
+                </div>
+              </div>
+              <Button
+                onClick={() => onNavigate("split")}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white gap-2 shrink-0"
+              >
+                Open Split Pay
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Role Cards Grid (2x2 balanced layout: primary roles top, compliance/admin bottom) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-5xl">
           {roles.map((role, index) => {
             const IconComponent = role.icon;
-            const isExpanded = expandedRole === role.id;
+            const isQuickEntry = role.id === "advertiser" || role.id === "affiliate";
+            const isExpanded = !isQuickEntry && expandedRole === role.id;
 
             return (
               <motion.div
@@ -287,7 +303,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               >
                 <Card
                   className={`group relative h-full flex flex-col overflow-hidden border transition-all duration-500 bg-white dark:bg-zinc-900/80 rounded-[2rem] shadow-sm hover:shadow-2xl cursor-pointer ${isExpanded ? `${role.colorClasses.border} ${role.colorClasses.shadow}` : "border-slate-200 dark:border-zinc-800"}`}
-                  onClick={() => !isExpanded && setExpandedRole(role.id)}
+                  onClick={() => {
+                    if (isQuickEntry) {
+                      void handleConfirmRole(role.id);
+                    } else if (!isExpanded) {
+                      setExpandedRole(role.id);
+                    }
+                  }}
                   onMouseEnter={() => setHoveredRole(role.id)}
                   onMouseLeave={() => setHoveredRole(null)}
                 >
@@ -336,49 +358,63 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                       ))}
                     </ul>
 
-                    {/* Inline Expansion Area */}
-                    <AnimatePresence>
-                      {isExpanded && (
-                        <motion.div
-                          initial={{ opacity: 0, height: 0 }}
-                          animate={{ opacity: 1, height: "auto" }}
-                          exit={{ opacity: 0, height: 0 }}
-                          className="overflow-hidden"
-                        >
-                          <div className="pt-6 border-t border-slate-100 dark:border-zinc-800">
-                            <div className="flex items-start space-x-3 p-4 bg-slate-50 dark:bg-zinc-950 rounded-2xl border border-slate-200 dark:border-zinc-800 mb-6">
-                              <Shield className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-                              <p className="text-xs font-medium text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                                {role.consentText}
-                              </p>
-                            </div>
+                    {/* Direct 1-click entry for core testing personas; confirmation box for privileged roles */}
+                    {isQuickEntry ? (
+                      <Button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleConfirmRole(role.id);
+                        }}
+                        disabled={isSigning}
+                        className={`w-full h-12 rounded-xl font-bold text-white shadow-lg ${role.colorClasses.bgHover} ${role.colorClasses.shadowBtn}`}
+                      >
+                        {isSigning ? "Opening..." : `Enter ${role.title}`}
+                        <ArrowRight className="w-4 h-4 ml-2" />
+                      </Button>
+                    ) : (
+                      <AnimatePresence>
+                        {isExpanded && (
+                          <motion.div
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: "auto" }}
+                            exit={{ opacity: 0, height: 0 }}
+                            className="overflow-hidden"
+                          >
+                            <div className="pt-6 border-t border-slate-100 dark:border-zinc-800">
+                              <div className="flex items-start space-x-3 p-4 bg-slate-50 dark:bg-zinc-950 rounded-2xl border border-slate-200 dark:border-zinc-800 mb-6">
+                                <Shield className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                                <p className="text-xs font-medium text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                                  {role.consentText}
+                                </p>
+                              </div>
 
-                            <div className="flex space-x-3">
-                              <Button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setExpandedRole(null);
-                                }}
-                                variant="outline"
-                                className="flex-1 h-12 rounded-xl font-bold"
-                              >
-                                Cancel
-                              </Button>
-                              <Button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleConfirmRole(role.id);
-                                }}
-                                disabled={isSigning}
-                                className={`flex-[2] h-12 rounded-xl font-bold text-white shadow-lg ${role.colorClasses.bgHover} ${role.colorClasses.shadowBtn}`}
-                              >
-                                {isSigning ? "Signing..." : "Sign & Assume Role"}
-                              </Button>
+                              <div className="flex space-x-3">
+                                <Button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setExpandedRole(null);
+                                  }}
+                                  variant="outline"
+                                  className="flex-1 h-12 rounded-xl font-bold"
+                                >
+                                  Cancel
+                                </Button>
+                                <Button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleConfirmRole(role.id);
+                                  }}
+                                  disabled={isSigning}
+                                  className={`flex-[2] h-12 rounded-xl font-bold text-white shadow-lg ${role.colorClasses.bgHover} ${role.colorClasses.shadowBtn}`}
+                                >
+                                  {isSigning ? "Opening..." : `Enter ${role.title}`}
+                                </Button>
+                              </div>
                             </div>
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    )}
                   </CardContent>
                 </Card>
               </motion.div>

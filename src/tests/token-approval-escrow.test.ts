@@ -3,6 +3,7 @@ import {
   getTokenAllowanceQuery,
   approveTokenContractCall,
   createCampaignContractCall,
+  stellarOperations,
 } from "../lib/stellar";
 import { CONTRACT_ADDRESSES } from "../config/contracts";
 
@@ -121,13 +122,17 @@ describe("[Advertiser] Token Approval & Escrow Flow (#33)", () => {
       expect(midAllowance >= budgetXlm).toBe(true);
 
       // 3. Sequential Step 2: Create Campaign Escrow and lock budget
+      const invoke = vi
+        .spyOn(stellarOperations, "invokeSorobanMethod")
+        .mockResolvedValue({ success: true, txHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", resultValue: 777 });
       const step2Result = await createCampaignContractCall(
-        testAdvertiser,
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
         commissionRate,
         clearingPeriod,
         budgetXlm,
-        "mock",
+        "freighter",
       );
+      invoke.mockRestore();
 
       expect(step2Result.success).toBe(true);
       expect(step2Result.campaignId).toBeGreaterThan(0);
@@ -143,13 +148,17 @@ describe("[Advertiser] Token Approval & Escrow Flow (#33)", () => {
       expect(currentAllowance >= budgetXlm).toBe(true);
 
       // Direct Step 2 execution succeeds without needing re-approval
+      const invoke = vi
+        .spyOn(stellarOperations, "invokeSorobanMethod")
+        .mockResolvedValue({ success: true, txHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", resultValue: 778 });
       const result = await createCampaignContractCall(
-        testAdvertiser,
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
         10,
         604800,
         budgetXlm,
-        "mock",
+        "freighter",
       );
+      invoke.mockRestore();
 
       expect(result.success).toBe(true);
       expect(result.campaignId).toBeDefined();

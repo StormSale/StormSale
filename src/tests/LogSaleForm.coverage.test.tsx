@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { Keypair, StrKey } from "@stellar/stellar-sdk";
+import { Keypair } from "@stellar/stellar-sdk";
 
 const web3 = vi.hoisted(() => ({ current: {} as any }));
 const notification = vi.hoisted(() => ({ showNotification: vi.fn() }));
@@ -20,6 +20,8 @@ const telegramMocks = vi.hoisted(() => ({ notifyTelegramConversion: vi.fn() }));
 const stellarMocks = vi.hoisted(() => ({
   resolveRecipient: vi.fn(),
   resolveFederatedAddress: vi.fn(),
+  listCampaignsForAdvertiser: vi.fn(),
+  getSaleContractQuery: vi.fn(),
 }));
 
 vi.mock("../hooks/useWeb3", () => ({ useWeb3: () => web3.current }));
@@ -35,8 +37,11 @@ vi.mock("../lib/stellar", async (importOriginal) => {
     ...actual,
     resolveRecipient: stellarMocks.resolveRecipient,
     resolveFederatedAddress: stellarMocks.resolveFederatedAddress,
+    listCampaignsForAdvertiser: stellarMocks.listCampaignsForAdvertiser,
+    getSaleContractQuery: stellarMocks.getSaleContractQuery,
   };
 });
+vi.mock("../utils/api", () => ({ fetchCampaign: vi.fn(async () => null) }));
 
 import { LogSaleForm } from "../components/advertiser/LogSaleForm";
 
@@ -44,7 +49,7 @@ import { LogSaleForm } from "../components/advertiser/LogSaleForm";
 
 const ADVERTISER = Keypair.random().publicKey();
 const AFFILIATE = Keypair.random().publicKey();
-const CAMPAIGN = StrKey.encodeContract(Buffer.alloc(32, 3));
+const CAMPAIGN_ID = 7;
 
 let container: HTMLDivElement;
 let root: Root;
@@ -77,10 +82,23 @@ async function render() {
   await act(async () => {
     root.render(<LogSaleForm />);
   });
+  // Flush the live campaign loading effect.
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
 }
 
 async function fill(affiliate = AFFILIATE, amount = "100.5") {
-  setInput(inputByPlaceholder("Campaign ID (e.g. 1) or CCAMPAIGN... contract address"), CAMPAIGN);
+  const select = container.querySelector<HTMLSelectElement>('[data-testid="select-campaign"]')!;
+  if (select.options.length > 0 && select.value !== String(CAMPAIGN_ID)) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(select, String(CAMPAIGN_ID));
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
   setInput(inputByPlaceholder("GAFFILIATE... or alice*stormsale.io"), affiliate);
   setInput(inputByPlaceholder("e.g., 100.50"), amount);
 }
@@ -101,11 +119,25 @@ beforeEach(() => {
     accountId: AFFILIATE,
     federatedAddress: "alice*stormsale.io",
   });
+  stellarMocks.listCampaignsForAdvertiser.mockResolvedValue([
+    {
+      id: CAMPAIGN_ID,
+      advertiser: ADVERTISER,
+      commission_rate: 1000,
+      commissionRatePercent: 10,
+      clearing_period: 604800,
+      remaining_budget: 50_000_000_000n,
+      remainingBudgetStroops: 50_000_000_000n,
+      active: true,
+      raw: {},
+      role: "advertiser",
+    },
+  ]);
+  stellarMocks.getSaleContractQuery.mockResolvedValue(null);
   web3.current = {
-    getCampaignContract: vi.fn(() => ({
-      logEncryptedSale: vi.fn().mockResolvedValue({ wait: vi.fn().mockResolvedValue({}) }),
-    })),
+    logSaleOnChain: vi.fn().mockResolvedValue({ success: true, txHash: "" }),
     userAddress: ADVERTISER,
+    connectorType: "freighter",
   };
 });
 
@@ -138,23 +170,19 @@ describe("LogSaleForm coverage", () => {
   });
 
   it("encrypts the sale, logs it on-chain, and dispatches webhooks", async () => {
-    const logEncryptedSale = vi.fn().mockResolvedValue({ wait: vi.fn().mockResolvedValue({}) });
-    web3.current.getCampaignContract.mockReturnValue({ logEncryptedSale });
+    const logSaleOnChain = vi.fn().mockResolvedValue({ success: true, txHash: "" });
+    web3.current.logSaleOnChain = logSaleOnChain;
 
     await render();
     await fill();
     await submit();
 
-    expect(logEncryptedSale).toHaveBeenCalledWith(
-      AFFILIATE,
-      "100.5",
-      "encrypted-payload",
-      "advertiser-wrapped",
-      "affiliate-wrapped",
-      10,
-    );
+    expect(logSaleOnChain).toHaveBeenCalledWith(CAMPAIGN_ID, AFFILIATE, 100.5, undefined, 10);
     expect(webhookMocks.triggerConversionPostback).toHaveBeenCalledWith(
-      expect.objectContaining({ affiliateAddress: AFFILIATE, campaignAddress: CAMPAIGN }),
+      expect.objectContaining({
+        affiliateAddress: AFFILIATE,
+        campaignAddress: String(CAMPAIGN_ID),
+      }),
     );
     expect(notification.showNotification).toHaveBeenCalledWith(
       expect.objectContaining({ title: "Webhooks Dispatched" }),
@@ -202,9 +230,7 @@ describe("LogSaleForm coverage", () => {
   });
 
   it("surfaces contract failures", async () => {
-    web3.current.getCampaignContract.mockReturnValue({
-      logEncryptedSale: vi.fn().mockRejectedValue(new Error("simulation failed")),
-    });
+    web3.current.logSaleOnChain = vi.fn().mockRejectedValue(new Error("simulation failed"));
 
     await render();
     await fill();
@@ -216,12 +242,9 @@ describe("LogSaleForm coverage", () => {
   });
   describe("Telegram conversion alerts", () => {
     const HASH = "ab".repeat(32);
-    const confirmWith = (txHash: string) =>
-      web3.current.getCampaignContract.mockReturnValue({
-        logEncryptedSale: vi.fn().mockResolvedValue({
-          wait: vi.fn().mockResolvedValue({ txHash }),
-        }),
-      });
+    const confirmWith = (txHash: string) => {
+      web3.current.logSaleOnChain = vi.fn().mockResolvedValue({ success: true, txHash });
+    };
 
     it("asks the server to alert the affiliate with the confirmed hash only", async () => {
       confirmWith(HASH);

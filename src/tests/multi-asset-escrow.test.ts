@@ -13,7 +13,6 @@ import {
 
 describe("Multi-Asset Escrow Support for Stellar USDC & EURC Suite", () => {
   const advertiserWallet = Keypair.random().publicKey();
-  const affiliateWallet = Keypair.random().publicKey();
 
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -124,12 +123,11 @@ describe("Multi-Asset Escrow Support for Stellar USDC & EURC Suite", () => {
     const [caller, method, args] = invokeSpy.mock.calls[0];
     expect(caller).toBe(advertiserWallet);
     expect(method).toBe("create_campaign");
-    expect(args).toHaveLength(5);
+    expect(args).toHaveLength(4);
     expect(scValToNative(args[0])).toBe(advertiserWallet);
     expect(scValToNative(args[1])).toBe(1000); // 10% = 1000 bps
     expect(scValToNative(args[2])).toBe(604800);
     expect(scValToNative(args[3])).toBe(5000000000n); // 500 scaled to 7 decimals
-    expect(scValToNative(args[4])).toBe(SUPPORTED_ESCROW_ASSETS.USDC.contractAddress);
 
     invokeSpy.mockRestore();
   });
@@ -157,33 +155,118 @@ describe("Multi-Asset Escrow Support for Stellar USDC & EURC Suite", () => {
     const [caller, method, args] = invokeSpy.mock.calls[0];
     expect(caller).toBe(advertiserWallet);
     expect(method).toBe("create_campaign");
-    expect(args).toHaveLength(5);
+    expect(args).toHaveLength(4);
     expect(scValToNative(args[0])).toBe(advertiserWallet);
     expect(scValToNative(args[1])).toBe(1500); // 15% = 1500 bps
     expect(scValToNative(args[2])).toBe(1209600);
     expect(scValToNative(args[3])).toBe(7500000000n); // 750 scaled to 7 decimals
-    expect(scValToNative(args[4])).toBe(SUPPORTED_ESCROW_ASSETS.EURC.contractAddress);
 
     invokeSpy.mockRestore();
   });
 
   it("disburses commission payouts in the exact specified asset", async () => {
-    const usdcPayout = await claimPayoutContractCall(affiliateWallet, 101, "mock", "USDC");
-    expect(usdcPayout.success).toBe(true);
-    expect(usdcPayout.asset).toBe("USDC");
-    expect(usdcPayout.assetAddress).toBe(SUPPORTED_ESCROW_ASSETS.USDC.contractAddress);
+    const { Account, SorobanDataBuilder, StrKey, TransactionBuilder } =
+      await import("@stellar/stellar-sdk");
+    const { rpcFallbackManager } = await import("../lib/rpcFallback");
+    const { STELLAR_CONFIG } = await import("../config/stellar");
+    const passkeySigner = await import("../lib/passkeySigner");
+    const affKp = Keypair.random();
+    const origContractId = STELLAR_CONFIG.contractId;
+    (STELLAR_CONFIG as { contractId: string }).contractId = StrKey.encodeContract(
+      Buffer.alloc(32, 5),
+    );
+    const mockServer = {
+      getAccount: vi.fn(async (addr: string) => new Account(addr, "1")),
+      simulateTransaction: vi.fn(async () => ({
+        id: "1",
+        latestLedger: 1,
+        transactionData: new SorobanDataBuilder().build().toXDR("base64"),
+        minResourceFee: "100",
+        results: [{ auth: [] }],
+      })),
+      sendTransaction: vi.fn(async () => ({ status: "PENDING", hash: "0x" + "a".repeat(64) })),
+      getTransaction: vi.fn(async () => ({ status: "SUCCESS" })),
+    };
+    const rpcSpy = vi
+      .spyOn(rpcFallbackManager, "executeWithFallback")
+      .mockImplementation(async (fn: any) => fn(mockServer));
+    const signSpy = vi
+      .spyOn(passkeySigner, "signXdrWithPasskey")
+      .mockImplementation(async (xdrStr: string, passphrase?: string) => {
+        const tx = TransactionBuilder.fromXDR(xdrStr, passphrase ?? STELLAR_CONFIG.networkPassphrase);
+        tx.sign(affKp);
+        return tx.toXDR();
+      });
+    vi.useFakeTimers();
+    try {
+      const p1 = claimPayoutContractCall(affKp.publicKey(), 101, "passkey", "USDC");
+      await vi.runAllTimersAsync();
+      const usdcPayout = await p1;
+      expect(usdcPayout.success).toBe(true);
+      expect(usdcPayout.asset).toBe("USDC");
+      expect(usdcPayout.assetAddress).toBe(SUPPORTED_ESCROW_ASSETS.USDC.contractAddress);
 
-    const eurcPayout = await claimPayoutContractCall(affiliateWallet, 102, "mock", "EURC");
-    expect(eurcPayout.success).toBe(true);
-    expect(eurcPayout.asset).toBe("EURC");
-    expect(eurcPayout.assetAddress).toBe(SUPPORTED_ESCROW_ASSETS.EURC.contractAddress);
+      const p2 = claimPayoutContractCall(affKp.publicKey(), 102, "passkey", "EURC");
+      await vi.runAllTimersAsync();
+      const eurcPayout = await p2;
+      expect(eurcPayout.success).toBe(true);
+      expect(eurcPayout.asset).toBe("EURC");
+      expect(eurcPayout.assetAddress).toBe(SUPPORTED_ESCROW_ASSETS.EURC.contractAddress);
+    } finally {
+      vi.useRealTimers();
+      rpcSpy.mockRestore();
+      signSpy.mockRestore();
+      (STELLAR_CONFIG as { contractId: string }).contractId = origContractId;
+    }
   });
 
   it("omits asset metadata in claimPayoutContractCall when settlement asset is unavailable", async () => {
-    const payout = await claimPayoutContractCall(affiliateWallet, 103, "mock");
-    expect(payout.success).toBe(true);
-    expect(payout.asset).toBeUndefined();
-    expect(payout.assetAddress).toBeUndefined();
+    const { Account, SorobanDataBuilder, StrKey, TransactionBuilder } =
+      await import("@stellar/stellar-sdk");
+    const { rpcFallbackManager } = await import("../lib/rpcFallback");
+    const { STELLAR_CONFIG } = await import("../config/stellar");
+    const passkeySigner = await import("../lib/passkeySigner");
+    const affKp = Keypair.random();
+    const origContractId = STELLAR_CONFIG.contractId;
+    (STELLAR_CONFIG as { contractId: string }).contractId = StrKey.encodeContract(
+      Buffer.alloc(32, 5),
+    );
+    const mockServer = {
+      getAccount: vi.fn(async (addr: string) => new Account(addr, "1")),
+      simulateTransaction: vi.fn(async () => ({
+        id: "1",
+        latestLedger: 1,
+        transactionData: new SorobanDataBuilder().build().toXDR("base64"),
+        minResourceFee: "100",
+        results: [{ auth: [] }],
+      })),
+      sendTransaction: vi.fn(async () => ({ status: "PENDING", hash: "0x" + "b".repeat(64) })),
+      getTransaction: vi.fn(async () => ({ status: "SUCCESS" })),
+    };
+    const rpcSpy = vi
+      .spyOn(rpcFallbackManager, "executeWithFallback")
+      .mockImplementation(async (fn: any) => fn(mockServer));
+    const signSpy = vi
+      .spyOn(passkeySigner, "signXdrWithPasskey")
+      .mockImplementation(async (xdrStr: string, passphrase?: string) => {
+        const tx = TransactionBuilder.fromXDR(xdrStr, passphrase ?? STELLAR_CONFIG.networkPassphrase);
+        tx.sign(affKp);
+        return tx.toXDR();
+      });
+    vi.useFakeTimers();
+    try {
+      const p = claimPayoutContractCall(affKp.publicKey(), 103, "passkey");
+      await vi.runAllTimersAsync();
+      const payout = await p;
+      expect(payout.success).toBe(true);
+      expect(payout.asset).toBeUndefined();
+      expect(payout.assetAddress).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+      rpcSpy.mockRestore();
+      signSpy.mockRestore();
+      (STELLAR_CONFIG as { contractId: string }).contractId = origContractId;
+    }
   });
 
   it("handles token allowance delegation for SAC stablecoins on non-mock path", async () => {
@@ -238,20 +321,13 @@ describe("Multi-Asset Escrow Support for Stellar USDC & EURC Suite", () => {
   });
 
   it("handles simulated mock wallet allowance approval", async () => {
-    const mockRpcServer = {
-      getLatestLedger: vi.fn().mockResolvedValue({ sequence: 500000 }),
-    };
-    vi.spyOn(stellarModule.stellarOperations, "getSorobanRpcServer").mockReturnValue(
-      mockRpcServer as any,
-    );
-
     const spenderEscrow = Keypair.random().publicKey();
     const approval = await approveTokenAllowance(
       advertiserWallet,
       SUPPORTED_ESCROW_ASSETS.USDC.contractAddress,
       spenderEscrow,
       1000,
-      "mock",
+      "demo",
     );
 
     expect(approval.success).toBe(true);
@@ -283,6 +359,7 @@ describe("Multi-Asset Escrow Support for Stellar USDC & EURC Suite", () => {
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
+        status: 200,
         json: async () => mockHorizonResponse,
       }),
     );

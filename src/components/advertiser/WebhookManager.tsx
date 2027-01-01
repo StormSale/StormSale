@@ -1,13 +1,13 @@
-import { useState, useEffect, useId } from "react";
+import { useState, useEffect, useId, useRef } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Card, CardContent } from "../ui/card";
 import { useNotification } from "../../context/NotificationContext";
 import {
   getRegisteredEndpoints,
-  saveWebhookEndpoint,
-  deleteWebhookEndpoint,
-  toggleWebhookEndpoint,
+  registerWebhookEndpoint,
+  deleteWebhookEndpointSynced,
+  toggleWebhookEndpointSynced,
   getWebhookDeliveries,
   dispatchTestDummyPayload,
   retryDeliveryNow,
@@ -16,12 +16,7 @@ import {
   isSafeWebhookUrl,
 } from "../../lib/webhookEngine";
 import { verifyWebhookSignature, generateWebhookSignature } from "../../lib/webhookSecurity";
-import type {
-  WebhookEndpoint,
-  WebhookDelivery,
-  WebhookEventType,
-  SimulationMode,
-} from "../../types/webhook";
+import type { WebhookEndpoint, WebhookDelivery, WebhookEventType } from "../../types/webhook";
 import {
   Radio,
   Plus,
@@ -57,11 +52,13 @@ export const WebhookManager = () => {
   const [endpointEvents, setEndpointEvents] = useState<WebhookEventType[]>([
     "conversion.confirmed",
   ]);
-  const [simulationMode, setSimulationMode] = useState<SimulationMode>("live");
   const [showSecretMap, setShowSecretMap] = useState<Record<string, boolean>>({});
 
   // In-flight state tracking to prevent duplicate actions
   const [testingEndpointId, setTestingEndpointId] = useState<string | null>(null);
+  const [isSavingEndpoint, setIsSavingEndpoint] = useState(false);
+  const savingEndpointRef = useRef(false);
+  const modalGenerationRef = useRef(0);
   const [isTesting, setIsTesting] = useState(false);
   const [testEventType, setTestEventType] = useState<WebhookEventType>("conversion.confirmed");
   const [retryingDeliveries, setRetryingDeliveries] = useState<Record<string, boolean>>({});
@@ -84,7 +81,6 @@ export const WebhookManager = () => {
   const endpointNameId = useId();
   const endpointUrlId = useId();
   const endpointSecretId = useId();
-  const simulationModeId = useId();
   const valSecretId = useId();
   const valSigId = useId();
   const valTolId = useId();
@@ -116,27 +112,28 @@ export const WebhookManager = () => {
   }, [isModalOpen, selectedDelivery]);
 
   const handleOpenCreateModal = () => {
+    modalGenerationRef.current += 1;
     setEditingEndpointId(null);
     setEndpointName("");
     setEndpointUrl("");
     setEndpointSecret(generateWebhookSecret());
     setEndpointEvents(["conversion.confirmed"]);
-    setSimulationMode("live");
     setIsModalOpen(true);
   };
 
   const handleOpenEditModal = (ep: WebhookEndpoint) => {
+    modalGenerationRef.current += 1;
     setEditingEndpointId(ep.id);
     setEndpointName(ep.name);
     setEndpointUrl(ep.url);
     setEndpointSecret(ep.secret);
     setEndpointEvents(ep.events);
-    setSimulationMode(ep.simulationMode || "live");
     setIsModalOpen(true);
   };
 
-  const handleSaveEndpoint = (e: React.FormEvent) => {
+  const handleSaveEndpoint = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingEndpointRef.current) return;
     if (!endpointName.trim() || !endpointUrl.trim() || !endpointSecret.trim()) {
       showNotification({
         type: "warning",
@@ -167,42 +164,104 @@ export const WebhookManager = () => {
       isActive: existing ? existing.isActive : true,
       createdAt: existing ? existing.createdAt : new Date().toISOString(),
       description: existing?.description,
-      simulationMode,
+      simulationMode: "live",
+      backendId: existing?.backendId,
+      secretHash: existing?.secretHash,
       failureCount: existing ? existing.failureCount : 0,
       totalDeliveries: existing ? existing.totalDeliveries : 0,
       lastDeliveryStatus: existing?.lastDeliveryStatus,
       lastDeliveryAt: existing?.lastDeliveryAt,
     };
 
-    const updated = saveWebhookEndpoint(endpoint);
-    setEndpoints(updated);
-    setIsModalOpen(false);
-
-    showNotification({
-      type: "success",
-      title: editingEndpointId ? "Endpoint Updated" : "Webhook Endpoint Registered",
-      message: `Endpoint '${endpoint.name}' is ${endpoint.isActive ? "active" : "paused"} and ready for conversion events.`,
-    });
+    const generation = modalGenerationRef.current;
+    savingEndpointRef.current = true;
+    setIsSavingEndpoint(true);
+    try {
+      // Register URL + secret hash with the live backend (#705); only save
+      // locally once the backend confirms.
+      const updated = await registerWebhookEndpoint(endpoint);
+      // Reconcile against current store: if another tab/action paused or
+      // deleted this endpoint while registration was pending, do not
+      // resurrect/undo it with the captured record.
+      const current = getRegisteredEndpoints();
+      const stillPresent = current.find((ep) => ep.id === endpoint.id);
+      if (editingEndpointId && !stillPresent) {
+        setEndpoints(current);
+        showNotification({
+          type: "warning",
+          title: "Endpoint Changed Elsewhere",
+          message: "This endpoint was removed while saving; the local copy was not restored.",
+        });
+        return;
+      }
+      setEndpoints(
+        stillPresent && stillPresent.isActive !== endpoint.isActive
+          ? updated.map((ep) =>
+              ep.id === endpoint.id ? { ...ep, isActive: stillPresent.isActive } : ep,
+            )
+          : updated,
+      );
+      if (modalGenerationRef.current === generation) setIsModalOpen(false);
+      showNotification({
+        type: "success",
+        title: editingEndpointId ? "Endpoint Updated" : "Webhook Endpoint Registered",
+        message: `Endpoint '${endpoint.name}' is ${endpoint.isActive ? "active" : "paused"} and ready for conversion events.`,
+      });
+    } catch (err: unknown) {
+      showNotification({
+        type: "error",
+        title: "Webhook Registration Failed",
+        message:
+          err instanceof Error
+            ? err.message
+            : "The backend could not register this webhook. Check VITE_API_URL and retry.",
+      });
+    } finally {
+      savingEndpointRef.current = false;
+      setIsSavingEndpoint(false);
+    }
   };
 
-  const handleDeleteEndpoint = (id: string, name: string) => {
-    const updated = deleteWebhookEndpoint(id);
-    setEndpoints(updated);
-    showNotification({
-      type: "info",
-      title: "Endpoint Removed",
-      message: `Deleted webhook destination '${name}'.`,
-    });
+  const handleDeleteEndpoint = async (id: string, name: string) => {
+    try {
+      const updated = await deleteWebhookEndpointSynced(id);
+      setEndpoints(updated);
+      showNotification({
+        type: "info",
+        title: "Endpoint Removed",
+        message: `Deleted webhook destination '${name}' locally and on the backend.`,
+      });
+    } catch (err: unknown) {
+      showNotification({
+        type: "error",
+        title: "Endpoint Delete Failed",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Backend registration could not be deleted; endpoint kept.",
+      });
+    }
   };
 
-  const handleToggleActive = (id: string, currentStatus: boolean) => {
-    const updated = toggleWebhookEndpoint(id, !currentStatus);
-    setEndpoints(updated);
-    showNotification({
-      type: "info",
-      title: !currentStatus ? "Endpoint Activated" : "Endpoint Paused",
-      message: `Webhook endpoint status updated.`,
-    });
+  const handleToggleActive = async (id: string, currentStatus: boolean) => {
+    try {
+      const updated = await toggleWebhookEndpointSynced(id, !currentStatus);
+      setEndpoints(updated);
+      showNotification({
+        type: "info",
+        title: !currentStatus ? "Endpoint Activated" : "Endpoint Paused",
+        message: `Webhook endpoint status updated locally and on the backend.`,
+      });
+    } catch (err: unknown) {
+      showNotification({
+        type: "error",
+        title: "Endpoint Update Failed",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Backend registration could not be updated; status unchanged.",
+      });
+    }
   };
 
   const handleCopy = async (text: string, label: string) => {
@@ -228,7 +287,7 @@ export const WebhookManager = () => {
     showNotification({
       type: "info",
       title: "Dispatching Sample Event",
-      message: "Signing payload with HMAC-SHA256 and posting to endpoint...",
+      message: "Backend is signing (HMAC-SHA256) and posting to the registered endpoint...",
     });
 
     try {
@@ -236,16 +295,17 @@ export const WebhookManager = () => {
       refreshData();
 
       if (delivery && delivery.status === "delivered") {
+        const code = delivery.logs[delivery.logs.length - 1]?.httpStatusCode;
         showNotification({
           type: "success",
-          title: "Sample Event Delivered (200 OK)",
-          message: "Endpoint successfully responded with status 200.",
+          title: `Sample Event Delivered (${code} OK)`,
+          message: `Endpoint successfully responded with status ${code} (reported by backend).`,
         });
       } else if (delivery && delivery.status === "retrying") {
         showNotification({
           type: "warning",
           title: "Endpoint Returned Non-200 (Queued for Retry)",
-          message: `HTTP ${delivery.logs[0]?.httpStatusCode || "Error"} received. Added to exponential retry queue.`,
+          message: `HTTP ${delivery.logs[delivery.logs.length - 1]?.httpStatusCode || "Error"} received from backend dispatch. Added to exponential retry queue.`,
         });
       } else {
         showNotification({
@@ -293,7 +353,7 @@ export const WebhookManager = () => {
         showNotification({
           type: "success",
           title: "Retry Succeeded!",
-          message: "Delivery recovered and received HTTP 200 OK.",
+          message: `Delivery recovered and received HTTP ${res.logs[res.logs.length - 1]?.httpStatusCode} (reported by backend).`,
         });
       } else {
         showNotification({
@@ -582,6 +642,13 @@ export const WebhookManager = () => {
             </div>
           </div>
 
+          {endpoints.length === 0 && (
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">
+              No webhook endpoints registered yet. Register one to dispatch test deliveries through
+              the backend.
+            </p>
+          )}
+
           <div className="grid grid-cols-1 gap-6">
             {endpoints.map((ep) => {
               const isSecretVisible = showSecretMap[ep.id] || false;
@@ -608,11 +675,6 @@ export const WebhookManager = () => {
                           >
                             {ep.isActive ? "Active" : "Paused"}
                           </span>
-                          {ep.simulationMode && ep.simulationMode !== "live" && (
-                            <span className="px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-500/20">
-                              Mode: {ep.simulationMode}
-                            </span>
-                          )}
                           {ep.lastDeliveryStatus && (
                             <span
                               className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
@@ -1223,29 +1285,11 @@ function verifyStormSale(req, secret) {
                 />
               </div>
 
-              <div>
-                <label
-                  htmlFor={simulationModeId}
-                  className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 uppercase tracking-wider mb-1"
-                >
-                  Endpoint Testing / Simulation Mode
-                </label>
-                <select
-                  id={simulationModeId}
-                  value={simulationMode}
-                  onChange={(e) => setSimulationMode(e.target.value as SimulationMode)}
-                  className="w-full h-11 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-semibold px-3 text-zinc-900 dark:text-zinc-100"
-                >
-                  <option value="live">Live HTTP Request (Real network dispatch)</option>
-                  <option value="mock_200">Simulate 200 OK (Instant verified CRM receipt)</option>
-                  <option value="mock_flaky">
-                    Simulate 503 Flaky (Fails twice with 503, then recovers on retry)
-                  </option>
-                  <option value="mock_500">
-                    Simulate 500 Server Error (Demonstrate retry exhaustion)
-                  </option>
-                </select>
-              </div>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                Saving registers this URL and a hash of the secret with the StormSale backend. Test
+                deliveries are dispatched by the backend with HMAC signing; the delivery history
+                shows the actual destination status codes and retry logs it reports.
+              </p>
 
               <div>
                 <span className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 uppercase tracking-wider mb-2">
@@ -1301,9 +1345,15 @@ function verifyStormSale(req, secret) {
                 </Button>
                 <Button
                   type="submit"
-                  className="flex-1 rounded-xl h-12 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold shadow-lg shadow-indigo-500/20"
+                  disabled={isSavingEndpoint}
+                  aria-busy={isSavingEndpoint}
+                  className="flex-1 rounded-xl h-12 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold shadow-lg shadow-indigo-500/20 disabled:opacity-60"
                 >
-                  {editingEndpointId ? "Save Changes" : "Register Endpoint"}
+                  {isSavingEndpoint
+                    ? "Registering…"
+                    : editingEndpointId
+                      ? "Save Changes"
+                      : "Register Endpoint"}
                 </Button>
               </div>
             </form>

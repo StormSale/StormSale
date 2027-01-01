@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { Keypair } from "@stellar/stellar-sdk";
 import {
@@ -6,6 +7,7 @@ import {
   createCampaignContractCall,
   logSaleContractCall,
   claimPayoutContractCall,
+  stellarOperations,
 } from "../lib/stellar";
 import { createCustomShortLink, resolveShortLinkRedirect } from "../lib/customLinks";
 import { STELLAR_CONFIG } from "../config/stellar";
@@ -92,21 +94,25 @@ describe("StormSale End-to-End Protocol Flow Integration Suite", () => {
       expect(clearingPeriodSeconds).toBeGreaterThanOrEqual(0);
     });
 
-    it("simulates Soroban campaign creation and reserves escrow ID", async () => {
-      const result = await createCampaignContractCall(
-        advertiserWallet,
-        commissionRatePercent,
-        clearingPeriodSeconds,
-        initialBudgetXlm,
-        "mock",
-      );
-
-      expect(result.success).toBe(true);
-      expect(result.campaignId).toBeGreaterThan(0);
-      expect(result.txHash).toBeDefined();
-      expect(result.txHash).toMatch(/^0x[a-f0-9]{64}$/);
-
-      activeCampaignId = result.campaignId;
+    it("creates the campaign on-chain and reserves its escrow ID", async () => {
+      const invoke = vi
+        .spyOn(stellarOperations, "invokeSorobanMethod")
+        .mockResolvedValue({ success: true, txHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", resultValue: 4242 });
+      try {
+        const result = await createCampaignContractCall(
+          advertiserWallet,
+          commissionRatePercent,
+          clearingPeriodSeconds,
+          initialBudgetXlm,
+          "freighter",
+        );
+        expect(result.success).toBe(true);
+        expect(result.campaignId).toBe(4242);
+        expect(result.txHash).toMatch(/^[a-f0-9]{64}$/);
+        activeCampaignId = result.campaignId ?? 0;
+      } finally {
+        invoke.mockRestore();
+      }
     });
 
     it("verifies campaign contract configuration matches Stellar Testnet", () => {
@@ -153,19 +159,60 @@ describe("StormSale End-to-End Protocol Flow Integration Suite", () => {
     });
 
     it("logs encrypted sale conversion on Soroban ledger", async () => {
-      const result = await logSaleContractCall(
-        advertiserWallet,
-        activeCampaignId,
-        affiliateWallet,
-        saleAmountXlm,
-        "mock",
+      const { Account, Keypair, SorobanDataBuilder, StrKey, TransactionBuilder } =
+        await import("@stellar/stellar-sdk");
+      const { rpcFallbackManager } = await import("../lib/rpcFallback");
+      const passkeySigner = await import("../lib/passkeySigner");
+      const advKp = Keypair.random();
+      const origContractId = STELLAR_CONFIG.contractId;
+      (STELLAR_CONFIG as { contractId: string }).contractId = StrKey.encodeContract(
+        Buffer.alloc(32, 4),
       );
+      const mockServer = {
+        getAccount: vi.fn(async (addr: string) => new Account(addr, "1")),
+        simulateTransaction: vi.fn(async () => ({
+          id: "1",
+          latestLedger: 1,
+          transactionData: new SorobanDataBuilder().build().toXDR("base64"),
+          minResourceFee: "100",
+          results: [{ auth: [] }],
+        })),
+        sendTransaction: vi.fn(async () => ({ status: "PENDING", hash: "0x" + "d".repeat(64) })),
+        getTransaction: vi.fn(async () => ({ status: "SUCCESS" })),
+      };
+      const rpcSpy = vi
+        .spyOn(rpcFallbackManager, "executeWithFallback")
+        .mockImplementation(async (fn: any) => fn(mockServer));
+      const signSpy = vi
+        .spyOn(passkeySigner, "signXdrWithPasskey")
+        .mockImplementation(async (xdrStr: string, passphrase?: string) => {
+          const tx = TransactionBuilder.fromXDR(xdrStr, passphrase ?? STELLAR_CONFIG.networkPassphrase);
+          tx.sign(advKp);
+          return tx.toXDR();
+        });
+      vi.useFakeTimers();
+      try {
+        const pending = logSaleContractCall(
+          advKp.publicKey(),
+          activeCampaignId,
+          affiliateWallet,
+          saleAmountXlm,
+          "passkey",
+        );
+        await vi.runAllTimersAsync();
+        const result = await pending;
 
-      expect(result.success).toBe(true);
-      expect(result.txHash).toBeDefined();
-      expect(result.txHash).toMatch(/^0x[a-f0-9]{64}$/);
+        expect(result.success).toBe(true);
+        expect(result.txHash).toBeDefined();
+        expect(result.txHash).toMatch(/^0x[a-f0-9]{64}$/);
 
-      loggedSaleId = 1042; // Verified conversion ID
+        loggedSaleId = 1042; // Verified conversion ID
+      } finally {
+        vi.useRealTimers();
+        rpcSpy.mockRestore();
+        signSpy.mockRestore();
+        (STELLAR_CONFIG as { contractId: string }).contractId = origContractId;
+      }
     });
   });
 
@@ -186,9 +233,50 @@ describe("StormSale End-to-End Protocol Flow Integration Suite", () => {
     });
 
     it("executes on-chain commission payout claim for affiliate", async () => {
-      const claimResult = await claimPayoutContractCall(affiliateWallet, activeCampaignId, "mock");
-      expect(claimResult.success).toBe(true);
-      expect(claimResult.txHash).toBeDefined();
+      const { Account, Keypair, SorobanDataBuilder, StrKey, TransactionBuilder } =
+        await import("@stellar/stellar-sdk");
+      const { rpcFallbackManager } = await import("../lib/rpcFallback");
+      const passkeySigner = await import("../lib/passkeySigner");
+      const affKp = Keypair.random();
+      const origContractId = STELLAR_CONFIG.contractId;
+      (STELLAR_CONFIG as { contractId: string }).contractId = StrKey.encodeContract(
+        Buffer.alloc(32, 4),
+      );
+      const mockServer = {
+        getAccount: vi.fn(async (addr: string) => new Account(addr, "1")),
+        simulateTransaction: vi.fn(async () => ({
+          id: "1",
+          latestLedger: 1,
+          transactionData: new SorobanDataBuilder().build().toXDR("base64"),
+          minResourceFee: "100",
+          results: [{ auth: [] }],
+        })),
+        sendTransaction: vi.fn(async () => ({ status: "PENDING", hash: "0x" + "e".repeat(64) })),
+        getTransaction: vi.fn(async () => ({ status: "SUCCESS" })),
+      };
+      const rpcSpy = vi
+        .spyOn(rpcFallbackManager, "executeWithFallback")
+        .mockImplementation(async (fn: any) => fn(mockServer));
+      const signSpy = vi
+        .spyOn(passkeySigner, "signXdrWithPasskey")
+        .mockImplementation(async (xdrStr: string, passphrase?: string) => {
+          const tx = TransactionBuilder.fromXDR(xdrStr, passphrase ?? STELLAR_CONFIG.networkPassphrase);
+          tx.sign(affKp);
+          return tx.toXDR();
+        });
+      vi.useFakeTimers();
+      try {
+        const pending = claimPayoutContractCall(affKp.publicKey(), activeCampaignId, "passkey");
+        await vi.runAllTimersAsync();
+        const claimResult = await pending;
+        expect(claimResult.success).toBe(true);
+        expect(claimResult.txHash).toBeDefined();
+      } finally {
+        vi.useRealTimers();
+        rpcSpy.mockRestore();
+        signSpy.mockRestore();
+        (STELLAR_CONFIG as { contractId: string }).contractId = origContractId;
+      }
     });
   });
 

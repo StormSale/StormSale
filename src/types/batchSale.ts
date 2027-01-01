@@ -87,5 +87,6 @@ export interface BatchAuditManifest {
     proof: MerkleProofStep[];
     onChainStatus?: OnChainRowStatus;
     txHash?: string;
+    errorMessage?: string;
   }>;
 }

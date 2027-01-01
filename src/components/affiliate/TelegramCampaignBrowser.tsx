@@ -5,6 +5,10 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../ui
 import { useTelegram } from "../../hooks/useTelegram";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { useNotification } from "../../context/NotificationContext";
+import { useCampaignWatchlist } from "../../hooks/useCampaignWatchlist";
+import { fetchLiveTelegramCampaigns } from "../../lib/liveTelegramCampaigns";
+import { getCampaignContractQuery } from "../../lib/stellar";
+import { buildTrackingLink } from "../../lib/campaignAccess";
 import {
   Send,
   Copy,
@@ -15,6 +19,8 @@ import {
   Smartphone,
   Sparkles,
   Users,
+  Star,
+  StarOff,
 } from "lucide-react";
 
 export interface AffiliateCampaignItem {
@@ -93,17 +99,65 @@ export async function fetchTelegramCampaigns(): Promise<AffiliateCampaignItem[]>
   return DEFAULT_TELEGRAM_CAMPAIGNS;
 }
 
-export const TelegramCampaignBrowser = () => {
+type LiveCampaignsState =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ready"; campaigns: AffiliateCampaignItem[] };
+
+export interface TelegramCampaignBrowserProps {
+  /** Injectable for tests; defaults to the backend index + `get_campaign`. */
+  loadLiveCampaigns?: () => Promise<AffiliateCampaignItem[]>;
+}
+
+const defaultLoadLiveCampaigns = () =>
+  fetchLiveTelegramCampaigns({
+    fetchFn: (...args) => fetch(...args),
+    getCampaign: getCampaignContractQuery,
+  });
+
+export const TelegramCampaignBrowser = ({
+  loadLiveCampaigns = defaultLoadLiveCampaigns,
+}: TelegramCampaignBrowserProps = {}) => {
   const { isTelegram, user, platform, shareReferral, copyReferralLink, triggerHaptic } =
     useTelegram();
-  const { userAddress, isConnected, xlmBalance } = useWeb3();
+  const { userAddress, isConnected, xlmBalance, connectorType } = useWeb3();
+  // #715: live wallets browse active, funded on-chain campaigns; the fixture
+  // list stays for the mock connector and the disconnected preview.
+  const live = Boolean(isConnected && userAddress && connectorType && connectorType !== "mock");
+  const [liveState, setLiveState] = useState<LiveCampaignsState>({ status: "loading" });
+  const [liveTick, setLiveTick] = useState(0);
   const { showNotification } = useNotification();
+  const { isWatched, toggleCampaign } = useCampaignWatchlist(userAddress);
 
   const [campaigns, setCampaigns] = useState<AffiliateCampaignItem[]>(DEFAULT_TELEGRAM_CAMPAIGNS);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedAsset, setSelectedAsset] = useState<string>("ALL");
+  const [minCommission, setMinCommission] = useState<number>(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!live) return;
+    let active = true;
+    loadLiveCampaigns()
+      .then((loaded) => active && setLiveState({ status: "ready", campaigns: loaded }))
+      .catch(
+        (err: unknown) =>
+          active &&
+          setLiveState({
+            status: "error",
+            message: err instanceof Error ? err.message : "Campaigns could not be loaded.",
+          }),
+      );
+    return () => {
+      active = false;
+    };
+  }, [live, loadLiveCampaigns, liveTick]);
+
+  const retryLive = () => {
+    setLiveState({ status: "loading" });
+    setLiveTick((t) => t + 1);
+  };
 
   useEffect(() => {
     fetchTelegramCampaigns().then((loaded) => {
@@ -124,19 +178,35 @@ export const TelegramCampaignBrowser = () => {
 
   const canPerformAffiliateAction = Boolean(isConnected && userAddress && hasPositiveBalance);
 
-  const filteredCampaigns = campaigns.filter((campaign) => {
+  const shownCampaigns = live
+    ? liveState.status === "ready"
+      ? liveState.campaigns
+      : []
+    : campaigns;
+
+  const filteredCampaigns = shownCampaigns.filter((campaign) => {
     const matchesSearch =
       campaign.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       campaign.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
       campaign.advertiser.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesAsset = selectedAsset === "ALL" || campaign.asset === selectedAsset;
-    return matchesSearch && matchesAsset;
+    const rateNumber = parseFloat(campaign.commissionRate.replace(/[^0-9.]/g, "") || "0");
+    const matchesCommission = minCommission === 0 || rateNumber > minCommission;
+    return matchesSearch && matchesAsset && matchesCommission;
   });
 
-  const getReferralUrl = (campaignId: string) => {
-    if (!userAddress) return "";
-    return `https://stormsale.xyz/c/${campaignId}?ref=${userAddress}`;
+  // Live: the app's tracking link (`/?campaign=<on-chain id>&ref=<G…>`),
+  // which also refuses private campaigns the affiliate is not approved for.
+  const referralFor = (campaignId: string): { url: string; error?: string } => {
+    if (!userAddress) return { url: "" };
+    if (!live) return { url: `https://stormsale.xyz/c/${campaignId}?ref=${userAddress}` };
+    try {
+      return { url: buildTrackingLink(campaignId, userAddress) };
+    } catch (err) {
+      return { url: "", error: err instanceof Error ? err.message : String(err) };
+    }
   };
+  const getReferralUrl = (campaignId: string) => referralFor(campaignId).url;
 
   const handleCopy = async (campaignId: string) => {
     if (!isConnected || !userAddress) {
@@ -151,12 +221,22 @@ export const TelegramCampaignBrowser = () => {
       showNotification({
         type: "warning",
         title: "Active Balance Required",
-        message: "Your Stellar account requires a positive balance to participate in affiliate campaigns.",
+        message:
+          "Your Stellar account requires a positive balance to participate in affiliate campaigns.",
       });
       return;
     }
 
-    const url = getReferralUrl(campaignId);
+    const { url, error } = referralFor(campaignId);
+    if (!url) {
+      triggerHaptic("error");
+      showNotification({
+        type: "error",
+        title: "Link Not Available",
+        message: error ?? "A referral link could not be built for this campaign.",
+      });
+      return;
+    }
     const success = await copyReferralLink(url);
     if (success) {
       if (copyTimeoutRef.current) {
@@ -186,14 +266,47 @@ export const TelegramCampaignBrowser = () => {
       showNotification({
         type: "warning",
         title: "Active Balance Required",
-        message: "Your Stellar account requires a positive balance to participate in affiliate campaigns.",
+        message:
+          "Your Stellar account requires a positive balance to participate in affiliate campaigns.",
       });
       return;
     }
 
-    const url = getReferralUrl(campaign.id);
+    const { url, error } = referralFor(campaign.id);
+    if (!url) {
+      showNotification({
+        type: "error",
+        title: "Link Not Available",
+        message: error ?? "A referral link could not be built for this campaign.",
+      });
+      return;
+    }
     const shareText = `🔥 Check out "${campaign.name}" on StormSale! Earn ${campaign.commissionRate} in ${campaign.asset}. Join here:`;
     shareReferral(url, shareText);
+  };
+
+  const handleToggleWatchlist = (campaign: AffiliateCampaignItem) => {
+    const watched = toggleCampaign({
+      id: campaign.id,
+      name: campaign.name,
+      advertiser: campaign.advertiser,
+      category: campaign.category,
+      asset: campaign.asset,
+      commissionRate: campaign.commissionRate,
+      clearingPeriod: campaign.clearingPeriod,
+      totalPool: campaign.totalPool,
+      contractAddress: campaign.contractAddress,
+      description: campaign.description,
+      status: "active",
+    });
+    triggerHaptic("selection");
+    showNotification({
+      type: watched ? "success" : "info",
+      title: watched ? "Added to My Watchlist" : "Removed from My Watchlist",
+      message: watched
+        ? `${campaign.name} is now bookmarked. You will be notified when new escrow is deposited.`
+        : `${campaign.name} was removed from your watchlist.`,
+    });
   };
 
   return (
@@ -273,6 +386,21 @@ export const TelegramCampaignBrowser = () => {
               {asset === "ALL" ? "All Assets" : asset}
             </button>
           ))}
+          <button
+            onClick={() => {
+              triggerHaptic("selection");
+              setMinCommission(minCommission === 10 ? 0 : 10);
+            }}
+            data-testid="filter-commission-rate"
+            aria-pressed={minCommission > 0}
+            className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all border ${
+              minCommission > 0
+                ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                : "bg-slate-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border-transparent hover:bg-slate-200 dark:hover:bg-zinc-700"
+            }`}
+          >
+            {minCommission > 0 ? ">10% Commission" : "Min >10% Rate"}
+          </button>
         </div>
       </div>
 
@@ -285,6 +413,7 @@ export const TelegramCampaignBrowser = () => {
           return (
             <Card
               key={campaign.id}
+              data-testid={`campaign-card-${campaign.id}`}
               className="border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 rounded-2xl shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between"
             >
               <CardHeader className="p-5 pb-3">
@@ -314,13 +443,42 @@ export const TelegramCampaignBrowser = () => {
                     </CardDescription>
                   </div>
 
-                  <div className="text-right shrink-0">
-                    <div className="text-sm font-extrabold text-emerald-600 dark:text-emerald-400">
-                      {campaign.commissionRate}
+                  <div className="flex items-start gap-2 shrink-0">
+                    <div className="text-right">
+                      <div className="text-sm font-extrabold text-emerald-600 dark:text-emerald-400">
+                        {campaign.commissionRate}
+                      </div>
+                      <div className="text-[10px] text-zinc-400 font-medium">
+                        Clearing: {campaign.clearingPeriod}
+                      </div>
                     </div>
-                    <div className="text-[10px] text-zinc-400 font-medium">
-                      Clearing: {campaign.clearingPeriod}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleWatchlist(campaign)}
+                      data-testid={`watchlist-toggle-${campaign.id}`}
+                      aria-pressed={isWatched(campaign.id)}
+                      aria-label={
+                        isWatched(campaign.id)
+                          ? `Remove ${campaign.name} from watchlist`
+                          : `Add ${campaign.name} to watchlist`
+                      }
+                      title={
+                        isWatched(campaign.id)
+                          ? "Remove from My Watchlist"
+                          : "Bookmark to My Watchlist"
+                      }
+                      className={`rounded-xl border p-2 transition-colors ${
+                        isWatched(campaign.id)
+                          ? "border-amber-200 bg-amber-50 text-amber-500 hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-500/10 dark:hover:bg-amber-500/20"
+                          : "border-slate-200 bg-white text-zinc-400 hover:border-amber-300 hover:text-amber-500 dark:border-zinc-700 dark:bg-zinc-900"
+                      }`}
+                    >
+                      {isWatched(campaign.id) ? (
+                        <Star className="w-4 h-4 fill-current" />
+                      ) : (
+                        <StarOff className="w-4 h-4" />
+                      )}
+                    </button>
                   </div>
                 </div>
               </CardHeader>
@@ -336,10 +494,12 @@ export const TelegramCampaignBrowser = () => {
                     <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
                     <span>Pool: {campaign.totalPool}</span>
                   </div>
-                  <div className="flex items-center gap-1.5 text-zinc-500 dark:text-zinc-400">
-                    <Users className="w-3.5 h-3.5 text-indigo-500" />
-                    <span>{campaign.activeAffiliates} Affiliates</span>
-                  </div>
+                  {!live && (
+                    <div className="flex items-center gap-1.5 text-zinc-500 dark:text-zinc-400">
+                      <Users className="w-3.5 h-3.5 text-indigo-500" />
+                      <span>{campaign.activeAffiliates} Affiliates</span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Referral Link Box */}
@@ -359,13 +519,14 @@ export const TelegramCampaignBrowser = () => {
                           ? "Connect wallet to view referral link"
                           : !hasPositiveBalance
                             ? "Fund account with balance to activate link"
-                            : referralUrl
+                            : referralUrl || "Apply to this private campaign to get a link"
                       }
                       className="h-9 text-xs font-mono bg-slate-50 dark:bg-zinc-950 border-slate-200 dark:border-zinc-800 rounded-lg truncate select-all"
                     />
                     <Button
                       size="sm"
                       variant="outline"
+                      data-testid={`btn-copy-campaign-${campaign.id}`}
                       disabled={!canPerformAffiliateAction}
                       onClick={() => handleCopy(campaign.id)}
                       className="h-9 px-3 rounded-lg border-slate-200 dark:border-zinc-800 shrink-0 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -424,7 +585,32 @@ export const TelegramCampaignBrowser = () => {
         })}
       </div>
 
-      {filteredCampaigns.length === 0 && (
+      {live && liveState.status === "loading" && (
+        <p role="status" className="text-center py-12 text-sm font-semibold text-zinc-500">
+          Loading live campaigns from Soroban…
+        </p>
+      )}
+      {live && liveState.status === "error" && (
+        <div
+          role="alert"
+          className="text-center py-12 bg-white dark:bg-zinc-900/50 rounded-2xl border border-rose-200 dark:border-rose-900"
+        >
+          <p className="text-sm font-semibold text-rose-600 dark:text-rose-400">
+            Live campaigns could not be loaded: {liveState.message}
+          </p>
+          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={retryLive}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {live && liveState.status === "ready" && liveState.campaigns.length === 0 && (
+        <div className="text-center py-12 bg-white dark:bg-zinc-900/50 rounded-2xl border border-slate-200 dark:border-zinc-800">
+          <p className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">
+            No active funded campaigns on-chain right now.
+          </p>
+        </div>
+      )}
+      {filteredCampaigns.length === 0 && shownCampaigns.length > 0 && (
         <div className="text-center py-12 bg-white dark:bg-zinc-900/50 rounded-2xl border border-slate-200 dark:border-zinc-800">
           <p className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">
             No campaigns found matching "{searchQuery}".

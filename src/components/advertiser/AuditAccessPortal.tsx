@@ -1,19 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "../ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
 import { useNotification } from "../../context/NotificationContext";
 import {
   readAuditLedger,
@@ -77,6 +65,10 @@ const actionConfig: Record<AuditAction, { label: string; badge: string }> = {
     label: "Key Revoked",
     badge: "bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-400",
   },
+  dispute_opened: {
+    label: "Dispute Opened",
+    badge: "bg-purple-100 text-purple-700 dark:bg-purple-500/20 dark:text-purple-400",
+  },
 };
 
 export const AuditAccessPortal = () => {
@@ -112,8 +104,7 @@ export const AuditAccessPortal = () => {
     campaignFilter === "all"
       ? events
       : events.filter(
-          (e) =>
-            e.campaignAddress.trim().toUpperCase() === campaignFilter.trim().toUpperCase(),
+          (e) => e.campaignAddress.trim().toUpperCase() === campaignFilter.trim().toUpperCase(),
         );
 
   const handleEmergencyRevoke = async () => {
@@ -261,7 +252,10 @@ export const AuditAccessPortal = () => {
                 {[...visibleEvents].reverse().map((event) => {
                   const cfg = actionConfig[event.action];
                   return (
-                    <div key={event.sequence} className="px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div
+                      key={event.sequence}
+                      className="px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-zinc-800 flex items-center justify-center shrink-0">
                           <Key className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />

@@ -9,6 +9,8 @@ import {
 } from "../../components/ui/card";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { useNotification } from "../../context/NotificationContext";
+import { useCampaignAccessSync } from "../../hooks/useCampaignAccessSync";
+import { reviewApplicationLive } from "../../lib/applicationsApi";
 import {
   listApplications,
   listAdvertiserPolicies,
@@ -37,8 +39,14 @@ const STATUS_BADGE: Record<ApplicationStatus, string> = {
  * the Approved / Rejected views.
  */
 export const AffiliateApplicationsQueue = () => {
-  const { userAddress } = useWeb3();
+  const { userAddress, isConnected, connectorType } = useWeb3();
   const { showNotification } = useNotification();
+  // #716: live advertisers read applications from the backend, so ones
+  // filed on an affiliate's device appear here; decisions are sent back.
+  const live = Boolean(isConnected && userAddress && connectorType && connectorType !== "mock");
+  const { state: syncState, refresh } = useCampaignAccessSync(
+    live && userAddress ? { advertiser: userAddress } : null,
+  );
   const [filter, setFilter] = useState<ApplicationStatus>("pending");
   const [busyId, setBusyId] = useState<string | null>(null);
   // Bumped whenever the access data changes (here, in another component, or
@@ -75,11 +83,12 @@ export const AffiliateApplicationsQueue = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userAddress, filter, version]);
 
-  const decide = (application: AffiliateApplication, decision: "approved" | "rejected") => {
+  const decide = async (application: AffiliateApplication, decision: "approved" | "rejected") => {
     if (!userAddress) return;
     setBusyId(application.id);
     try {
-      reviewApplication(application.id, userAddress, decision);
+      if (live) await reviewApplicationLive(application.id, userAddress, decision);
+      else reviewApplication(application.id, userAddress, decision);
       showNotification({
         type: decision === "approved" ? "success" : "info",
         title: decision === "approved" ? "Affiliate Approved" : "Affiliate Rejected",
@@ -110,6 +119,19 @@ export const AffiliateApplicationsQueue = () => {
           generate tracking links or be credited with sales.
         </p>
       </div>
+
+      {syncState.status === "error" && (
+        <div
+          role="alert"
+          data-testid="applications-sync-error"
+          className="flex items-center justify-between gap-3 rounded-2xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 p-4 text-sm font-medium text-rose-700 dark:text-rose-300"
+        >
+          <span>Applications could not be loaded: {syncState.message}</span>
+          <Button type="button" variant="outline" size="sm" onClick={refresh}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       {!userAddress ? (
         <Card className="border border-slate-200 dark:border-zinc-800 rounded-3xl">

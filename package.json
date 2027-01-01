@@ -1,6 +1,6 @@
 {
   "name": "storm-sale",
-  "version": "1.4.1",
+  "version": "1.11.0",
   "private": true,
   "description": "\tThe future of affiliate bridging the gap between marketers and end users",
   "homepage": "https://github.com/StormSale/StormSale#readme",
@@ -30,6 +30,8 @@
     "release": "semantic-release",
     "test:e2e": "playwright test",
     "test:e2e:install": "playwright install --with-deps chromium firefox webkit",
+    "test:visual": "playwright test -c tests/e2e/visual-regression.config.ts",
+    "test:visual:update": "playwright test -c tests/e2e/visual-regression.config.ts --update-snapshots",
     "preview": "vite preview",
     "format": "prettier --write .",
     "prepare": "husky"
@@ -41,6 +43,7 @@
     "@stellar/freighter-api": "^6.0.1",
     "@stellar/stellar-sdk": "^17.1.0",
     "@tailwindcss/vite": "^4.3.3",
+    "@tanstack/react-query": "^5.108.9",
     "@upstash/redis": "^1.39.0",
     "buffer": "^6.0.3",
     "class-variance-authority": "^0.7.1",
@@ -57,6 +60,7 @@
     "react-dom": "^19.3.0",
     "tailwind-merge": "^3.7.0",
     "tailwindcss": "^4.1.16",
+    "web-vitals": "^6.2.3",
     "zod": "3.23.8"
   },
   "devDependencies": {

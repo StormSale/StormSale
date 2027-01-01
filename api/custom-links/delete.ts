@@ -13,9 +13,17 @@
  *   400      — { error: string }
  *   403      — { error: "Unauthorized" }
  *   404      — { error: "Slug not found" }
+ *   503      — { error, code: "REDIS_NOT_CONFIGURED", missingEnvVars, guidance }
  */
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { getRedisClient, slugKey, affiliateKey, clickEventsKey } from "../_lib/redis";
+import {
+  getRedisClient,
+  redisErrorResponse,
+  slugKey,
+  affiliateKey,
+  clickKey,
+  clickEventsKey,
+} from "../_lib/redis";
 import type { CustomShortLink } from "../../src/types/affiliateLink";
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -34,22 +42,29 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(400).json({ error: "Missing required query parameter: wallet." });
   }
 
-  const redis = getRedisClient();
-  const link = await redis.get<CustomShortLink>(slugKey(rawSlug));
+  try {
+    const redis = getRedisClient();
+    const link = await redis.get<CustomShortLink>(slugKey(rawSlug));
 
-  if (!link) {
-    return res.status(404).json({ error: `Slug '${rawSlug}' not found.` });
+    if (!link) {
+      return res.status(404).json({ error: `Slug '${rawSlug}' not found.` });
+    }
+
+    // Ownership check — only the affiliate that created the slug can delete it
+    if (link.affiliateWallet !== wallet) {
+      return res.status(403).json({ error: "Unauthorized: you do not own this slug." });
+    }
+
+    await redis.del(slugKey(rawSlug));
+    // Drop the click counter and click stream with it so no orphaned
+    // analytics remain (a re-registered slug must start from zero clicks).
+    await redis.del(clickKey(rawSlug));
+    await redis.del(clickEventsKey(rawSlug));
+    await redis.srem(affiliateKey(wallet), rawSlug);
+
+    return res.status(200).json({ deleted: true, slug: rawSlug });
+  } catch (err: unknown) {
+    const { status, body } = redisErrorResponse(err);
+    return res.status(status).json(body);
   }
-
-  // Ownership check — only the affiliate that created the slug can delete it
-  if (link.affiliateWallet !== wallet) {
-    return res.status(403).json({ error: "Unauthorized: you do not own this slug." });
-  }
-
-  await redis.del(slugKey(rawSlug));
-  // Drop the link's click stream with it so no orphaned analytics remain.
-  await redis.del(clickEventsKey(rawSlug));
-  await redis.srem(affiliateKey(wallet), rawSlug);
-
-  return res.status(200).json({ deleted: true, slug: rawSlug });
 }

@@ -67,6 +67,7 @@ describe("Error Tracking Privacy Scrubbing (#218)", () => {
     it("exposes a pattern for every redaction rule", () => {
       expect(REDACTION_PATTERNS.map((pattern) => pattern.name)).toEqual([
         "stellar-secret-seed",
+        "jwt-token",
         "hex-private-key",
         "ipv4-address",
         "ipv6-link-local",

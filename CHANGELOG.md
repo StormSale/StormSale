@@ -1,5 +1,110 @@
 # Changelog
 
+# [1.11.0](https://github.com/StormSale/StormSale/compare/v1.10.0...v1.11.0) (2026-12-17)
+
+
+### Features
+
+* **auth,web3:** harden Passkey/Passphrase cryptographic signer, AES-256-GCM vault, and Soroban signing ([5d843e7](https://github.com/StormSale/StormSale/commit/5d843e73d78e8a13918bf082b32eac972b568e39))
+
+# [1.10.0](https://github.com/StormSale/StormSale/compare/v1.9.1...v1.10.0) (2026-12-17)
+
+
+### Features
+
+* **auth:** add passkey-only passphrase backup onboarding, recovery flow, security settings, and tests ([09e1b80](https://github.com/StormSale/StormSale/commit/09e1b80434d7d50d8a15141719c197cf98085c67))
+
+## [1.9.1](https://github.com/StormSale/StormSale/compare/v1.9.0...v1.9.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **payouts:** narrow txHash before setClaimedTxHashes state update ([2b583a9](https://github.com/StormSale/StormSale/commit/2b583a9b880318e224c5ca152d044aae7a633f02))
+* **tests:** align unit and Playwright E2E tests with simplified UX and Soroban ABI ([ab0da8c](https://github.com/StormSale/StormSale/commit/ab0da8c725854cd7d022490a5cacd673b3916bc6))
+
+# [1.9.0](https://github.com/StormSale/StormSale/compare/v1.8.0...v1.9.0) (2026-12-13)
+
+
+### Bug Fixes
+
+* **soroban:** align create_campaign ABI and decode contract errors ([c80b07f](https://github.com/StormSale/StormSale/commit/c80b07fc2051a1e46f21b966a0365c62d9254317))
+* **theme:** enable class-based dark mode variant for Tailwind v4 ([7009e80](https://github.com/StormSale/StormSale/commit/7009e800e443d8f9823b35b6d22be1b062a4b60f))
+
+
+### Features
+
+* **landing:** highlight team split pay and temporary Stellar receive accounts ([b571e52](https://github.com/StormSale/StormSale/commit/b571e5278a8a42e55ef2ba7b2be4d2d73fe07498))
+* **onboarding:** complete Phases 1-3 and add Storm crest to role header ([1b7bd88](https://github.com/StormSale/StormSale/commit/1b7bd8897aaa52a94396ac517565575ef532fc0e))
+* **payouts:** wire Affiliate Quick Start Guide and Phase 4 live claim flow ([5418e7f](https://github.com/StormSale/StormSale/commit/5418e7f9194b61b85ffb976859eefa5ec057d685))
+* **ux:** remove landing header from authenticated role dashboards ([503f75a](https://github.com/StormSale/StormSale/commit/503f75a5e62ca5f587e9bac16a3e7d0790cdfc63))
+* **ux:** remove outer header and developer HUD from Role Selection page ([f5b500a](https://github.com/StormSale/StormSale/commit/f5b500a8d199c0c70b264493788e5ffe07a458a4))
+
+# [1.8.0](https://github.com/StormSale/StormSale/compare/v1.7.0...v1.8.0) (2026-12-03)
+
+
+### Features
+
+* **rbac:** replace Connect Wallet gate with cryptographic Sign Up/Log In and simplify RBAC copy ([720ccf6](https://github.com/StormSale/StormSale/commit/720ccf6999c0040490033bf6982321faa85550b8))
+* **ux:** simplify Advertiser Create Campaign and Overview for end users ([1a920b5](https://github.com/StormSale/StormSale/commit/1a920b5859bb5827cc2c855bef220d217c6062f6))
+
+# [1.8.0](https://github.com/StormSale/StormSale/compare/v1.7.0...v1.8.0) (2026-12-03)
+
+
+### Features
+
+* **ux:** simplify Advertiser Create Campaign and Overview for end users ([1a920b5](https://github.com/StormSale/StormSale/commit/1a920b5859bb5827cc2c855bef220d217c6062f6))
+
+# [1.7.0](https://github.com/StormSale/StormSale/compare/v1.6.0...v1.7.0) (2026-12-03)
+
+
+### Features
+
+* **auth:** replace Connect Wallet with cryptographic Passkey Sign Up/Log In and simplify UX ([ace7c7d](https://github.com/StormSale/StormSale/commit/ace7c7da4c5228d4200cb93c9e9407b5c688346f))
+
+# [1.6.0](https://github.com/StormSale/StormSale/compare/v1.5.2...v1.6.0) (2026-12-02)
+
+
+### Features
+
+* **onboarding:** streamline role entry and focus sidebar on core transaction flow ([1b6ff1e](https://github.com/StormSale/StormSale/commit/1b6ff1eddea0f7648a18d4664d0f04845fdb52b0))
+
+## [1.5.2](https://github.com/StormSale/StormSale/compare/v1.5.1...v1.5.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **e2e:** remove AnimatePresence mode=wait stall in Affiliate and stabilize dispute flow spec ([1c91c6d](https://github.com/StormSale/StormSale/commit/1c91c6dffa339b9d015dd85871b1c262e562c704))
+
+## [1.5.1](https://github.com/StormSale/StormSale/compare/v1.5.0...v1.5.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **deploy:** consolidate telegram endpoints to stay under Vercel 12-function limit ([fe0a9b5](https://github.com/StormSale/StormSale/commit/fe0a9b55a18ab93f008a5dd54982ffc259d147a6))
+
+# [1.5.0](https://github.com/StormSale/StormSale/compare/v1.4.2...v1.5.0) (2026-12-02)
+
+
+### Bug Fixes
+
+* **ci:** sync package-lock.json and repair affiliate/campaign tests ([272f87b](https://github.com/StormSale/StormSale/commit/272f87be57d2de7420f1198ceff502a32bc5b33c))
+* **ui:** harden persistent UI state cache on current dev ([#73](https://github.com/StormSale/StormSale/issues/73)) ([588131c](https://github.com/StormSale/StormSale/commit/588131caaa7058240ba3075b1136d64a07394f9d))
+
+
+### Features
+
+* **b2c:** affiliate sub-network tree visualization component ([#451](https://github.com/StormSale/StormSale/issues/451)) ([d906b81](https://github.com/StormSale/StormSale/commit/d906b81352a7b2291575bb08dfac827bb7ed3d10)), closes [Hi#performance](https://github.com/Hi/issues/performance)
+* **dev:** batch features, performance optimizations, and test stabilization on dev ([071f6a1](https://github.com/StormSale/StormSale/commit/071f6a1aa313ccd522202a12b98a0303725ebd1c))
+* **security:** proof-of-work challenge, voucher lockout, volume warning, and telemetry schema ([#477](https://github.com/StormSale/StormSale/issues/477), [#479](https://github.com/StormSale/StormSale/issues/479), [#480](https://github.com/StormSale/StormSale/issues/480), [#482](https://github.com/StormSale/StormSale/issues/482)) ([8f3d73f](https://github.com/StormSale/StormSale/commit/8f3d73f4f7f34544071d9e075ffa89f66b975c3a))
+
+## [1.4.2](https://github.com/StormSale/StormSale/compare/v1.4.1...v1.4.2) (2026-11-26)
+
+
+### Bug Fixes
+
+* **e2e:** repair wallet journey tests ([d12cda5](https://github.com/StormSale/StormSale/commit/d12cda5edce1e81c8b418a09f58c2220eb75415c))
+* resolve build errors and test failures ([57c4c61](https://github.com/StormSale/StormSale/commit/57c4c61a39d9c50067cd7cfe5175d2b82b633962))
+
 ## [1.4.1](https://github.com/StormSale/StormSale/compare/v1.4.0...v1.4.1) (2026-11-25)
 
 

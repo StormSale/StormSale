@@ -3,10 +3,10 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent } from "../components/ui/card";
 import { useWeb3 } from "../hooks/useWeb3";
 import { ThemeToggle } from "../components/shared/ThemeToggle";
+import { CryptoAuthModal } from "../components/shared/CryptoAuthModal";
 import {
   Shield,
   Zap,
-  ArrowRight,
   Star,
   Lock,
   Timer,
@@ -19,6 +19,8 @@ import {
   Send,
   Fingerprint,
   Trophy,
+  Users,
+  Wallet,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import logo from "../assets/logo2.png";
@@ -28,8 +30,9 @@ interface LandingProps {
 }
 
 export const Landing: React.FC<LandingProps> = ({ onViewLeaderboard }) => {
-  const { openWalletModal, connectWallet } = useWeb3();
+  const { connectWallet } = useWeb3();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
 
   const stats = [
     { value: "500+", label: "Active Campaigns" },
@@ -141,11 +144,11 @@ export const Landing: React.FC<LandingProps> = ({ onViewLeaderboard }) => {
           <div className="flex items-center space-x-2 sm:space-x-4">
             <ThemeToggle />
             <Button
-              onClick={openWalletModal}
+              onClick={() => setIsAuthOpen(true)}
               className="rounded-2xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white shadow-lg shadow-indigo-500/25 transition-all h-9 sm:h-10 md:h-12 px-3.5 sm:px-6 font-bold text-xs sm:text-sm border-0"
             >
-              <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-1 sm:mr-2" />
-              Connect Wallet
+              <Fingerprint className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-1 sm:mr-2" />
+              Sign In
             </Button>
             <button
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
@@ -234,11 +237,11 @@ export const Landing: React.FC<LandingProps> = ({ onViewLeaderboard }) => {
               transition={{ delay: 0.1, duration: 0.5 }}
               className="text-4xl sm:text-6xl lg:text-7xl font-black mb-6 leading-[1.1] tracking-tighter text-zinc-900 dark:text-white"
             >
-              Trustless <br className="hidden sm:block" />
+              Trustless{" "}
               <span className="bg-gradient-to-r from-sky-500 via-indigo-500 to-violet-500 bg-clip-text text-transparent">
-                Affiliate
+                Payouts &amp; Splits
               </span>{" "}
-              Stack
+              on Stellar
             </motion.h1>
 
             <motion.p
@@ -247,8 +250,9 @@ export const Landing: React.FC<LandingProps> = ({ onViewLeaderboard }) => {
               transition={{ delay: 0.2, duration: 0.5 }}
               className="text-base sm:text-lg md:text-2xl text-zinc-600 dark:text-zinc-400 mb-8 sm:mb-10 max-w-2xl leading-relaxed font-medium"
             >
-              The ultimate Web3 affiliate protocol. Harness the speed of Stellar and NIST-level
-              encryption to scale your partnerships with zero trust required.
+              Run trustless affiliate escrow, split hackathon prizes or team payouts automatically,
+              and generate temporary Stellar accounts in seconds to receive XLM, USDC, or any
+              Stellar asset—zero wallet setup required.
             </motion.p>
 
             <motion.div
@@ -258,20 +262,20 @@ export const Landing: React.FC<LandingProps> = ({ onViewLeaderboard }) => {
               className="flex flex-col sm:flex-row flex-wrap gap-3.5 w-full sm:w-auto"
             >
               <Button
-                onClick={() => connectWallet("passkey")}
+                onClick={() => setIsAuthOpen(true)}
                 size="lg"
                 className="w-full sm:w-auto rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-sky-500 hover:from-blue-500 hover:to-indigo-400 text-white shadow-xl shadow-blue-500/25 transition-all transform hover:-translate-y-1 h-14 px-6 text-base md:text-lg font-bold border-0 flex items-center justify-center space-x-2"
               >
                 <Fingerprint className="w-5 h-5 mr-1" />
-                <span>Continue with Passkey</span>
+                <span>Sign Up / Log In</span>
               </Button>
               <Button
-                onClick={openWalletModal}
+                onClick={() => connectWallet("mock")}
                 size="lg"
-                className="w-full sm:w-auto rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-100 shadow-lg transition-all transform hover:-translate-y-1 h-14 px-6 text-base md:text-lg font-bold border-0"
+                className="w-full sm:w-auto rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white shadow-xl shadow-emerald-500/25 transition-all transform hover:-translate-y-1 h-14 px-6 text-base md:text-lg font-bold border-0 flex items-center justify-center space-x-2"
               >
-                <span>Connect Wallet</span>
-                <ArrowRight className="w-5 h-5 ml-2" />
+                <Zap className="w-5 h-5 mr-1" />
+                <span>Try Instant Demo</span>
               </Button>
               {onViewLeaderboard && (
                 <Button
@@ -478,9 +482,8 @@ export const Landing: React.FC<LandingProps> = ({ onViewLeaderboard }) => {
               <Zap className="w-10 h-10 text-sky-400 mb-6" />
               <h3 className="text-3xl font-black text-white mb-3">Powered by Stellar & Soroban</h3>
               <p className="text-zinc-400 font-medium leading-relaxed">
-                Execute hundreds of affiliate payouts instantly. Built natively on Soroban Rust
-                smart contracts to leverage Stellar's unmatched throughput and rock-bottom
-                transaction costs.
+                Execute affiliate commissions, team splits, and instant payouts on Soroban Rust
+                smart contracts—leveraging Stellar&apos;s sub-second finality and micro-cent fees.
               </p>
             </div>
           </motion.div>
@@ -501,6 +504,49 @@ export const Landing: React.FC<LandingProps> = ({ onViewLeaderboard }) => {
               </h3>
               <p className="text-zinc-500 dark:text-zinc-400 font-medium">
                 On-chain data secured via AES-GCM and ECIES public key infrastructure.
+              </p>
+            </div>
+          </motion.div>
+
+          {/* Large Box - Team & Hackathon Split Pay (Takes 2 cols) */}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            whileInView={{ opacity: 1, scale: 1 }}
+            viewport={{ once: true }}
+            transition={{ delay: 0.15 }}
+            className="md:col-span-2 relative overflow-hidden rounded-[2.5rem] bg-gradient-to-br from-indigo-600 via-blue-600 to-sky-600 text-white p-10 group flex flex-col justify-end shadow-lg"
+          >
+            <div className="absolute top-6 right-8 hidden sm:flex items-center gap-2 bg-white/15 backdrop-blur-md px-4 py-2 rounded-full border border-white/20 text-xs font-bold">
+              <span>Hackathons • Bounties • Project Teams</span>
+            </div>
+            <div className="relative z-10 max-w-xl">
+              <Users className="w-10 h-10 text-sky-200 mb-5" />
+              <h3 className="text-3xl font-black mb-3">Team &amp; Hackathon Split Pay</h3>
+              <p className="text-indigo-100 font-medium leading-relaxed">
+                Beyond affiliates—split hackathon prizes, grant milestones, or shared revenue
+                automatically across teammates with transparent on-chain percentages and instant
+                settlement.
+              </p>
+            </div>
+          </motion.div>
+
+          {/* Medium Box - Temporary Stellar Receive Accounts (Takes 1 col) */}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            whileInView={{ opacity: 1, scale: 1 }}
+            viewport={{ once: true }}
+            transition={{ delay: 0.2 }}
+            className="relative overflow-hidden rounded-[2.5rem] bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 p-10 group flex flex-col justify-end"
+          >
+            <div className="absolute -top-10 -right-10 w-48 h-48 bg-emerald-500/10 blur-[50px] rounded-full"></div>
+            <div className="relative z-10">
+              <Wallet className="w-10 h-10 text-emerald-500 mb-5" />
+              <h3 className="text-2xl font-black text-zinc-900 dark:text-white mb-3">
+                Instant Receive Accounts
+              </h3>
+              <p className="text-zinc-500 dark:text-zinc-400 font-medium text-sm leading-relaxed">
+                Need to get paid fast? Generate a temporary Stellar account in seconds to receive
+                any Stellar asset—XLM, USDC, EURC, and more—without setting up a wallet first.
               </p>
             </div>
           </motion.div>
@@ -638,11 +684,11 @@ export const Landing: React.FC<LandingProps> = ({ onViewLeaderboard }) => {
           </p>
           <div className="relative z-10 flex flex-col sm:flex-row justify-center items-center gap-4">
             <Button
-              onClick={openWalletModal}
+              onClick={() => setIsAuthOpen(true)}
               size="lg"
               className="h-14 px-8 rounded-2xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white text-base md:text-lg font-bold transition-transform hover:-translate-y-1 shadow-xl shadow-indigo-500/20 border-0"
             >
-              Connect Wallet
+              Get Started Free
             </Button>
             <a
               href="https://t.me/+BcK-BIQO0OhiZjk8"
@@ -665,6 +711,7 @@ export const Landing: React.FC<LandingProps> = ({ onViewLeaderboard }) => {
       </section>
 
       {/* Footer */}
+      <CryptoAuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
       <footer
         id="community"
         className="bg-white dark:bg-[#09090b] border-t border-slate-200 dark:border-zinc-800 relative z-10"

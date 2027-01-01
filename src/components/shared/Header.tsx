@@ -15,11 +15,13 @@ import {
   Network,
   LoaderCircle,
   CheckCircle2,
+  Building2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import logo from "../../assets/logo2.png";
 import { UserMenu } from "./UserMenu";
+import { useOrganization } from "../../context/OrganizationContext";
 import { verifyFreighterNetwork } from "../../lib/networkVerification";
 import {
   checkContractIntegrity,
@@ -29,6 +31,7 @@ import {
 } from "../../lib/contractIntegrity";
 import { ContractIntegrityModal } from "../auditor/ContractIntegrityModal";
 import { EventStreamStatusPill } from "./EventStreamStatusPill";
+import { CryptoAuthModal } from "./CryptoAuthModal";
 
 interface HeaderProps {
   onNavigate?: (page: string) => void;
@@ -58,7 +61,6 @@ export const resolveWalletNetwork = async (
 export const Header = ({ onNavigate }: HeaderProps) => {
   const {
     userAddress,
-    openWalletModal,
     disconnectWallet,
     isConnected,
     xlmBalance,
@@ -71,9 +73,13 @@ export const Header = ({ onNavigate }: HeaderProps) => {
     connectorType,
     txQueueStatus,
     isTxQueueBusy,
+    walletLabel,
   } = useWeb3();
+  const { organization, currentRole } = useOrganization();
   const { isTelegram, user, platform } = useTelegram();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [showDevHud, setShowDevHud] = useState(false);
   const [isSwitchingNetwork, setIsSwitchingNetwork] = useState(false);
   const [networkSwitchMessage, setNetworkSwitchMessage] = useState<string | null>(null);
   const [verifiedNetwork, setVerifiedNetwork] = useState<{
@@ -146,6 +152,12 @@ export const Header = ({ onNavigate }: HeaderProps) => {
   };
 
   const formatAddress = (address: string) => `${address.slice(0, 4)}...${address.slice(-4)}`;
+  const walletText =
+    walletLabel && walletLabel.includes(".")
+      ? walletLabel
+      : userAddress
+        ? formatAddress(userAddress)
+        : walletLabel;
 
   const navLinks = [
     { label: "Home", href: "/" },
@@ -194,67 +206,119 @@ export const Header = ({ onNavigate }: HeaderProps) => {
 
         {/* Desktop Actions */}
         <div className="hidden sm:flex items-center space-x-3">
-          <TerminologyGuideButton />
-          {isConnected && (
-            <button
-              type="button"
-              onClick={() => void handleNetworkSwitch()}
-              disabled={isSwitchingNetwork}
-              aria-label={
-                verifiedNetwork?.isStellarNetwork
-                  ? `Verified Stellar ${verifiedNetwork.network} wallet network`
-                  : "Verify wallet network"
-              }
-              title="Switch networks in your wallet, then verify the active network here"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white/70 px-2.5 text-xs font-semibold text-zinc-700 transition-colors hover:bg-slate-100 disabled:cursor-default dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-200 dark:hover:bg-zinc-800"
-            >
-              {isSwitchingNetwork ? (
-                <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <Network
-                  className={`h-3.5 w-3.5 ${verifiedNetwork?.isStellarNetwork ? "text-emerald-600" : "text-amber-600"}`}
-                  aria-hidden="true"
-                />
+          {showDevHud && (
+            <>
+              <TerminologyGuideButton />
+              {isConnected && (
+                <button
+                  type="button"
+                  onClick={() => void handleNetworkSwitch()}
+                  disabled={isSwitchingNetwork}
+                  aria-label={
+                    verifiedNetwork?.isStellarNetwork
+                      ? `Verified Stellar ${verifiedNetwork.network} wallet network`
+                      : "Verify wallet network"
+                  }
+                  title="Switch networks in your wallet, then verify the active network here"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white/70 px-2.5 text-xs font-semibold text-zinc-700 transition-colors hover:bg-slate-100 disabled:cursor-default dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                >
+                  {isSwitchingNetwork ? (
+                    <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Network
+                      className={`h-3.5 w-3.5 ${verifiedNetwork?.isStellarNetwork ? "text-emerald-600" : "text-amber-600"}`}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span>
+                    {verifiedNetwork
+                      ? `Wallet: ${verifiedNetwork.network}`
+                      : "Verify wallet network"}
+                  </span>
+                </button>
               )}
-              <span>
-                {verifiedNetwork ? `Wallet: ${verifiedNetwork.network}` : "Verify wallet network"}
-              </span>
-            </button>
+              {/* RPC Status Indicator Pill */}
+              <button
+                type="button"
+                onClick={openRpcModal}
+                className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-100/70 dark:bg-zinc-900/70 hover:bg-slate-200/60 dark:hover:bg-zinc-800 transition-colors text-xs font-semibold cursor-pointer"
+                title={`Active Soroban RPC: ${activeRpcEndpoint?.name || "Primary"} (${activeRpcEndpoint?.status || "healthy"}). Click to inspect fallbacks.`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    activeRpcEndpoint?.status === "healthy"
+                      ? "bg-emerald-500 animate-pulse"
+                      : activeRpcEndpoint?.status === "degraded"
+                        ? "bg-amber-500"
+                        : activeRpcEndpoint?.status === "unreachable"
+                          ? "bg-rose-500"
+                          : "bg-indigo-500"
+                  }`}
+                />
+                <Activity className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
+                <span className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300">
+                  {activeRpcEndpoint?.type === "local" ? "Local Node" : "RPC"}
+                </span>
+                {activeRpcEndpoint?.latencyMs !== null && (
+                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono hidden md:inline">
+                    {activeRpcEndpoint?.latencyMs}ms
+                  </span>
+                )}
+              </button>
+              {/* Real-Time Soroban Events Status HUD Pill */}
+              <EventStreamStatusPill className="hidden lg:inline-flex" />
+              {/* In-Flight Transaction Queue Status Widget (#130) */}
+              {(() => {
+                const isProcessing = Boolean(txQueueStatus?.isProcessing);
+                const inFlightDesc = txQueueStatus?.inFlight
+                  ? txQueueStatus.inFlight.description
+                  : "None";
+                const currentSeq = txQueueStatus?.currentOptimisticSequence || "Synced";
+                const resyncs = txQueueStatus?.resyncCount || 0;
+                const pendingTotal =
+                  (txQueueStatus?.pendingCount || 0) + (txQueueStatus?.inFlight ? 1 : 0);
+                const isBusy = Boolean(isTxQueueBusy || isProcessing || pendingTotal > 0);
+
+                return (
+                  <div
+                    data-testid="tx-queue-status"
+                    className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-100/70 dark:bg-zinc-900/70 text-xs font-semibold"
+                    title={`Stellar Tx Queue: ${isProcessing ? "Processing" : "Idle"}. In-flight: ${inFlightDesc}. Sequence: ${currentSeq}. Resyncs: ${resyncs}.`}
+                  >
+                    {isBusy ? (
+                      <>
+                        <LoaderCircle className="w-3.5 h-3.5 animate-spin text-indigo-500" />
+                        <span className="text-indigo-600 dark:text-indigo-400 font-mono text-[11px]">
+                          Queue: {pendingTotal} in-flight
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                        <span className="text-zinc-600 dark:text-zinc-400 font-mono text-[11px] hidden sm:inline">
+                          Queue: Idle
+                        </span>
+                      </>
+                    )}
+                    {resyncs > 0 && (
+                      <span className="text-[10px] bg-amber-500/10 text-amber-600 px-1.5 py-0.5 rounded font-mono">
+                        Resyncs: {resyncs}
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
+            </>
           )}
-          {/* RPC Status Indicator Pill */}
           <button
             type="button"
-            onClick={openRpcModal}
-            className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-100/70 dark:bg-zinc-900/70 hover:bg-slate-200/60 dark:hover:bg-zinc-800 transition-colors text-xs font-semibold cursor-pointer"
-            title={`Active Soroban & BlockDAG RPC: ${activeRpcEndpoint?.name || "Primary"} (${activeRpcEndpoint?.status || "healthy"}). Click to inspect fallbacks.`}
+            onClick={() => setShowDevHud((v) => !v)}
+            className="hidden xl:inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 px-2.5 text-xs font-semibold text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors"
+            title="Toggle network & developer status details"
           >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                activeRpcEndpoint?.status === "healthy"
-                  ? "bg-emerald-500 animate-pulse"
-                  : activeRpcEndpoint?.status === "degraded"
-                    ? "bg-amber-500"
-                    : activeRpcEndpoint?.status === "unreachable"
-                      ? "bg-rose-500"
-                      : "bg-indigo-500"
-              }`}
-            />
-            <Activity className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
-            <span className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300">
-              {activeRpcEndpoint?.type === "local"
-                ? "Local Node"
-                : activeRpcEndpoint?.type === "blockdag"
-                  ? "BlockDAG"
-                  : "RPC"}
-            </span>
-            {activeRpcEndpoint?.latencyMs !== null && (
-              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono hidden md:inline">
-                {activeRpcEndpoint?.latencyMs}ms
-              </span>
-            )}
+            <Activity className="w-3.5 h-3.5" />
+            <span>{showDevHud ? "Hide Details" : "Status"}</span>
           </button>
-          {/* Real-Time Soroban Events Status HUD Pill */}
-          <EventStreamStatusPill className="hidden lg:inline-flex" />
           {/* Contract Integrity Indicator Pill */}
           <button
             type="button"
@@ -286,52 +350,35 @@ export const Header = ({ onNavigate }: HeaderProps) => {
             </span>
           </button>
 
-          {/* In-Flight Transaction Queue Status Widget (#130) */}
-          {(() => {
-            const isProcessing = Boolean(txQueueStatus?.isProcessing);
-            const inFlightDesc = txQueueStatus?.inFlight
-              ? txQueueStatus.inFlight.description
-              : "None";
-            const currentSeq = txQueueStatus?.currentOptimisticSequence || "Synced";
-            const resyncs = txQueueStatus?.resyncCount || 0;
-            const pendingTotal =
-              (txQueueStatus?.pendingCount || 0) + (txQueueStatus?.inFlight ? 1 : 0);
-            const isBusy = Boolean(isTxQueueBusy || isProcessing || pendingTotal > 0);
-
-            return (
-              <div
-                data-testid="tx-queue-status"
-                className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-100/70 dark:bg-zinc-900/70 text-xs font-semibold"
-                title={`Stellar Tx Queue: ${isProcessing ? "Processing" : "Idle"}. In-flight: ${inFlightDesc}. Sequence: ${currentSeq}. Resyncs: ${resyncs}.`}
-              >
-                {isBusy ? (
-                  <>
-                    <LoaderCircle className="w-3.5 h-3.5 animate-spin text-indigo-500" />
-                    <span className="text-indigo-600 dark:text-indigo-400 font-mono text-[11px]">
-                      Queue: {pendingTotal} in-flight
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                    <span className="text-zinc-600 dark:text-zinc-400 font-mono text-[11px] hidden sm:inline">
-                      Queue: Idle
-                    </span>
-                  </>
-                )}
-                {resyncs > 0 && (
-                  <span className="text-[10px] bg-amber-500/10 text-amber-600 px-1.5 py-0.5 rounded font-mono">
-                    Resyncs: {resyncs}
-                  </span>
-                )}
-              </div>
-            );
-          })()}
-
           <ThemeToggle />
 
           {isConnected ? (
             <div className="flex items-center space-x-2.5">
+              {/* Organization Switcher (#489) */}
+              <div
+                data-testid="organization-switcher"
+                className="hidden md:flex items-center space-x-2 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/70 text-xs font-semibold cursor-pointer shadow-sm hover:border-indigo-500/40 transition-colors"
+                title={`Active Enterprise Organization: ${organization?.name || "StormSale Enterprise"}`}
+              >
+                <Building2 className="w-3.5 h-3.5 text-indigo-500" />
+                <span
+                  className="font-bold text-zinc-800 dark:text-zinc-200 truncate max-w-[140px]"
+                  data-testid="org-switcher-name"
+                >
+                  {organization?.name || "Enterprise"}
+                </span>
+                <span
+                  className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 uppercase"
+                  data-testid="org-switcher-role"
+                >
+                  {currentRole === "CAMPAIGN_MANAGER"
+                    ? "Campaign Manager"
+                    : currentRole === "ADMIN"
+                      ? "Admin"
+                      : currentRole || "Member"}
+                </span>
+              </div>
+
               <UserMenu onNavigate={onNavigate} />
 
               {isMultiSigAccount && (
@@ -349,11 +396,11 @@ export const Header = ({ onNavigate }: HeaderProps) => {
             </div>
           ) : (
             <Button
-              onClick={openWalletModal}
+              onClick={() => setIsAuthOpen(true)}
               className="h-10 px-5 rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-bold text-xs sm:text-sm shadow-md transition-all"
             >
               <Wallet className="w-4 h-4 mr-2" />
-              Connect Wallet
+              Sign In
             </Button>
           )}
         </div>
@@ -365,7 +412,7 @@ export const Header = ({ onNavigate }: HeaderProps) => {
             type="button"
             onClick={openRpcModal}
             className="p-2 rounded-xl text-zinc-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 relative"
-            title="Soroban & BlockDAG RPC Health"
+            title="Soroban RPC Health"
             aria-label="RPC Status"
           >
             <span
@@ -438,11 +485,11 @@ export const Header = ({ onNavigate }: HeaderProps) => {
           {!isConnected ? (
             <Button
               size="sm"
-              onClick={openWalletModal}
+              onClick={() => setIsAuthOpen(true)}
               className="h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs"
             >
               <Wallet className="w-3.5 h-3.5 mr-1" />
-              Connect
+              Sign In
             </Button>
           ) : (
             <UserMenu compact onNavigate={onNavigate} />
@@ -484,7 +531,7 @@ export const Header = ({ onNavigate }: HeaderProps) => {
                   <div>
                     <div className="text-[11px] font-bold text-zinc-400">CONNECTED WALLET</div>
                     <div className="text-xs font-mono font-bold text-zinc-900 dark:text-white">
-                      {userAddress && formatAddress(userAddress)}
+                      {walletText}
                     </div>
                   </div>
                 </div>
@@ -545,24 +592,25 @@ export const Header = ({ onNavigate }: HeaderProps) => {
                   }}
                   className="w-full rounded-xl text-xs font-bold text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-900/50 hover:bg-rose-50 dark:hover:bg-rose-950/20"
                 >
-                  Disconnect Wallet
+                  Sign Out
                 </Button>
               ) : (
                 <Button
                   onClick={() => {
-                    openWalletModal();
+                    setIsAuthOpen(true);
                     setIsMobileMenuOpen(false);
                   }}
                   className="w-full rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs"
                 >
                   <Wallet className="w-3.5 h-3.5 mr-2" />
-                  Select Stellar Wallet
+                  Sign In
                 </Button>
               )}
             </div>
           </motion.div>
         )}
       </AnimatePresence>
+      <CryptoAuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
       <ContractIntegrityModal
         isOpen={isContractIntegrityModalOpen}
         onClose={() => setIsContractIntegrityModalOpen(false)}

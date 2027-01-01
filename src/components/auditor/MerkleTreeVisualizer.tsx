@@ -161,11 +161,14 @@ export const MerkleTreeVisualizer: React.FC<MerkleTreeVisualizerProps> = ({
   }>({ type: "idle", message: "" });
 
   useEffect(() => {
-    setSelectedBatchIndex(0);
-    setUnmatchedError({ isUnmatched: false });
+    setSelectedBatchIndex(initialMatch.isUnmatched ? 0 : initialMatch.batchIndex);
+    setUnmatchedError({
+      isUnmatched: initialMatch.isUnmatched,
+      identifier: initialMatch.unmatchedIdentifier,
+    });
     setSearchTxHash("");
     setSearchStatus({ type: "idle", message: "" });
-  }, [organizationId]);
+  }, [organizationId, initialMatch]);
 
   // Tree state
   const [tree, setTree] = useState<MerkleTree | null>(null);

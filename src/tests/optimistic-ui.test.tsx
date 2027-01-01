@@ -4,8 +4,9 @@ globalThis.Buffer = Buffer;
 
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook, act } from "@testing-library/react";
+import { renderHook, act, screen, cleanup } from "@testing-library/react";
 import { Web3Provider, useWeb3 } from "../context/Web3Context";
+import { TransactionAnnouncementProvider } from "../context/TransactionAnnouncementContext";
 import * as stellarMod from "../lib/stellar";
 
 vi.mock("../config/stellar", () => ({
@@ -45,6 +46,11 @@ vi.mock("../lib/stellar", async (importOriginal) => {
       .mockResolvedValue("GBZXN7PIRZGNMHGA728RGRYA7XPO5CFSGSJAA5T6Q5WWC62MWFPZ4ES2"),
     fetchXlmBalance: vi.fn().mockResolvedValue("1000.00"),
     fetchAssetBalances: vi.fn().mockResolvedValue({ XLM: "1000.00", USDC: "500.00", EURC: "0.00" }),
+    fetchXlmBalanceWithState: vi.fn().mockResolvedValue({ state: "active", balance: "1000.00" }),
+    fetchAssetBalancesWithState: vi.fn().mockResolvedValue({
+      state: "active",
+      balances: { XLM: "1000.00", USDC: "500.00", EURC: "0.00" },
+    }),
     getTokenAllowanceQuery: vi.fn().mockResolvedValue(2000),
     createCampaignContractCall: vi
       .fn()
@@ -73,6 +79,7 @@ vi.mock("../utils/api", () => ({
 
 describe("[State] Optimistic UI & Revert Logic Suite (#68)", () => {
   beforeEach(() => {
+    cleanup();
     vi.clearAllMocks();
   });
 
@@ -185,5 +192,56 @@ describe("[State] Optimistic UI & Revert Logic Suite (#68)", () => {
     expect(result.current.assetBalances.USDC).toBe("500.00");
     const revertedAction = result.current.optimisticActions[0];
     expect(revertedAction.status).toBe("reverted");
+  });
+
+  const announcementWrapper = ({ children }: { children: React.ReactNode }) => (
+    <TransactionAnnouncementProvider>
+      <Web3Provider>{children}</Web3Provider>
+    </TransactionAnnouncementProvider>
+  );
+
+  it("announces claim payouts with the payout quantity and explicit asset", async () => {
+    vi.mocked(stellarMod.claimPayoutContractCall).mockResolvedValueOnce({
+      success: true,
+      txHash: "tx_claim_explicit",
+    });
+
+    const { result } = renderHook(() => useWeb3(), { wrapper: announcementWrapper });
+
+    await act(async () => {
+      await result.current.connectWallet("freighter");
+    });
+
+    await act(async () => {
+      await result.current.claimPayoutOnChain(101, "USDC", 25);
+    });
+
+    const announcement = screen.getByTestId("transaction-announcement-polite-message").textContent;
+    expect(announcement).toContain("Amount: 25 USDC");
+    expect(announcement).toContain("Transaction hash: tx_claim_explicit");
+    expect(announcement).not.toContain("Transaction hash pending.");
+  });
+
+  it("announces claim payouts with the asset resolved from the receipt when none is supplied", async () => {
+    vi.mocked(stellarMod.claimPayoutContractCall).mockResolvedValueOnce({
+      success: true,
+      txHash: "tx_claim_inferred",
+      asset: "EURC",
+      claimedAmount: 75,
+    } as unknown as Awaited<ReturnType<typeof stellarMod.claimPayoutContractCall>>);
+
+    const { result } = renderHook(() => useWeb3(), { wrapper: announcementWrapper });
+
+    await act(async () => {
+      await result.current.connectWallet("freighter");
+    });
+
+    await act(async () => {
+      await result.current.claimPayoutOnChain(101);
+    });
+
+    const announcement = screen.getByTestId("transaction-announcement-polite-message").textContent;
+    expect(announcement).toContain("Amount: 75 EURC");
+    expect(announcement).toContain("Transaction hash: tx_claim_inferred");
   });
 });

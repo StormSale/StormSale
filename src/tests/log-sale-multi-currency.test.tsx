@@ -12,13 +12,25 @@ const mockGetCampaignContract = vi.fn().mockReturnValue({
 const mockWeb3State = {
   userAddress: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
   isConnected: true,
+  connectorType: "freighter",
   getCampaignContract: mockGetCampaignContract,
+  logSaleOnChain: vi.fn().mockResolvedValue({ success: true, txHash: "" }),
 };
 
 vi.mock("../hooks/useWeb3", () => ({
   useWeb3: () => mockWeb3State,
   useSafeWeb3: () => mockWeb3State,
 }));
+
+vi.mock("../lib/stellar", async () => {
+  const actual = await vi.importActual("../lib/stellar");
+  return {
+    ...actual,
+    listCampaignsForAdvertiser: vi.fn(async () => []),
+    getSaleContractQuery: vi.fn(async () => null),
+  };
+});
+vi.mock("../utils/api", () => ({ fetchCampaign: vi.fn(async () => null) }));
 
 vi.mock("../hooks/useOrganization", () => ({
   useOrganization: () => ({

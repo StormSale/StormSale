@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import {
   calculateTotalClaimableXlm,
@@ -52,7 +53,8 @@ describe("Automated Batch Commission Claim Dispatcher (#158)", () => {
 
     it("should fetch matured claims for an affiliate", async () => {
       const data = await fetchAffiliateMaturedClaims(
-        "GA7QW5KXGPTR4N2K9J2M3N4P5Q6R7S8T9U0V1W2X3Y4Z5A6B7C8D",
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        { connectorType: "mock" },
       );
       expect(data.length).toBeGreaterThan(0);
       expect(data[0].status).toBe("matured");
@@ -90,6 +92,21 @@ describe("Automated Batch Commission Claim Dispatcher (#158)", () => {
           "mock",
         ),
       ).rejects.toThrow("No campaigns selected for batch claim.");
+    });
+
+    it("should throw tx_insufficient_fee when low gas simulation flag is enabled", async () => {
+      window.__SIMULATE_LOW_GAS__ = true;
+      try {
+        await expect(
+          executeBatchCommissionClaim(
+            "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777",
+            mockCampaigns,
+            "mock",
+          ),
+        ).rejects.toThrow(/tx_insufficient_fee/);
+      } finally {
+        delete window.__SIMULATE_LOW_GAS__;
+      }
     });
   });
 });

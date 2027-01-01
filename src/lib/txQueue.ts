@@ -3,7 +3,8 @@
  *
  * Implements:
  * 1. Sequential FIFO transaction queue preventing sequence collisions (txBAD_SEQ) under rapid clicks.
- * 2. Local optimistic sequence number tracker.
+ * 2. Fresh authoritative sequence fetch before every queued transaction
+ *    (never a locally incremented/cached sequence, never a fabricated one).
  * 3. Automated sequence desynchronization detection, Horizon resynchronization, and single-retry recovery.
  * 4. Observable queue status for real-time user notification and UI telemetry.
  */
@@ -54,11 +55,13 @@ export class TxQueueManager {
   private listeners: Set<QueueListener> = new Set();
 
   /**
-   * Sequence fetcher hook - by default queries Horizon/Soroban or generates incremental fallback sequence.
+   * Sequence fetcher hook. The app wires this to Soroban RPC getAccount.
+   * Unconfigured it throws rather than fabricating a sequence; the queue
+   * then runs the operation without a queue-level sequence (the operation
+   * fetches the account itself when building its transaction).
    */
   public sequenceFetcher: (address: string) => Promise<string> = async (_address: string) => {
-    // Default fallback sequence derivation
-    return (BigInt(Date.now()) * 1000n).toString();
+    throw new Error("TxQueueManager.sequenceFetcher is not configured");
   };
 
   public setAccount(address: string | null) {
@@ -143,30 +146,16 @@ export class TxQueueManager {
   }
 
   /**
-   * Queries authoritative sequence from Horizon/Soroban RPC.
+   * Queries the authoritative sequence from Horizon/Soroban RPC.
+   * Throws on failure: a sequence is never fabricated or advanced locally.
    */
   public async resyncSequenceFromHorizon(address: string): Promise<bigint> {
-    try {
-      const rawSeq = await this.sequenceFetcher(address);
-      const parsed = BigInt(rawSeq);
-      this.optimisticSequence = parsed;
-      this.resyncCount++;
-      this.notifyListeners();
-      return parsed;
-    } catch (err) {
-      console.warn(
-        "[TxQueueManager] Failed to fetch sequence from server, advancing locally:",
-        err,
-      );
-      if (this.optimisticSequence === null) {
-        this.optimisticSequence = BigInt(Date.now()) * 1000n;
-      } else {
-        this.optimisticSequence += 1n;
-      }
-      this.resyncCount++;
-      this.notifyListeners();
-      return this.optimisticSequence;
-    }
+    const rawSeq = await this.sequenceFetcher(address);
+    const parsed = BigInt(rawSeq);
+    this.optimisticSequence = parsed;
+    this.resyncCount++;
+    this.notifyListeners();
+    return parsed;
   }
 
   /**
@@ -209,14 +198,22 @@ export class TxQueueManager {
       this.inFlightItem = current;
       current.status = "in_flight";
 
-      // Initialize sequence if not yet loaded
-      if (this.optimisticSequence === null && this.activeAccount) {
-        await this.resyncSequenceFromHorizon(this.activeAccount);
-      } else if (this.optimisticSequence !== null) {
-        this.optimisticSequence += 1n;
+      // Fresh sequence refresh before EVERY submission (#713): the previous
+      // transaction has confirmed by the time the queue advances, so this
+      // fetch observes its sequence bump. No cached/incremented sequence.
+      if (this.activeAccount) {
+        try {
+          await this.resyncSequenceFromHorizon(this.activeAccount);
+        } catch (err) {
+          // Do not fabricate a sequence. The operation fetches the account
+          // itself when building its transaction and will surface any RPC
+          // failure there.
+          console.warn("[TxQueueManager] Sequence refresh failed:", err);
+          this.optimisticSequence = null;
+        }
       }
 
-      current.sequence = this.optimisticSequence ? this.optimisticSequence.toString() : "1";
+      current.sequence = this.optimisticSequence ? this.optimisticSequence.toString() : "";
       this.notifyListeners();
 
       let success = false;

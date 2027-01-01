@@ -4,6 +4,7 @@ import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-li
 import { BatchSaleUploader } from "../components/advertiser/BatchSaleUploader";
 import { NotificationProvider } from "../context/NotificationContext";
 import { SAMPLE_STELLAR_KEYS } from "../lib/batchSaleParser";
+import { verifyMerkleProof } from "../lib/merkleTree";
 
 const web3 = vi.hoisted(() => ({
   isConnected: true,
@@ -27,6 +28,14 @@ vi.mock("../lib/webhookEngine", () => ({
 
 const KEY_A = SAMPLE_STELLAR_KEYS[0];
 const KEY_B = SAMPLE_STELLAR_KEYS[1];
+const KEY_C = SAMPLE_STELLAR_KEYS[2];
+
+const THREE_CSV = [
+  "Order ID,Affiliate Address,Sale Amount,Timestamp",
+  `ORD-1,${KEY_A},10.00,2026-10-17T10:00:00.000Z`,
+  `ORD-2,${KEY_B},20.00,2026-10-17T11:00:00.000Z`,
+  `ORD-3,${KEY_C},30.00,2026-10-17T12:00:00.000Z`,
+].join("\n");
 
 const SMALL_CSV = [
   "Order ID,Affiliate Address,Sale Amount,Timestamp",
@@ -43,6 +52,15 @@ function renderUploader() {
   );
 }
 
+function readBlob(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+}
+
 async function uploadFile(container: HTMLElement, name: string, content: string) {
   const input = container.querySelector("#batch-file-input") as HTMLInputElement;
   const file = new File([content], name, { type: "text/plain" });
@@ -56,16 +74,21 @@ function rowFor(text: string): HTMLElement {
 
 describe("BatchSaleUploader component", () => {
   let downloads: string[];
+  let downloadedBlobs: Blob[];
 
   beforeEach(() => {
     downloads = [];
+    downloadedBlobs = [];
     web3.isConnected = true;
     web3.logSaleOnChain.mockReset();
     web3.openWalletModal.mockReset();
     postback.mockReset();
     vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
     vi.stubGlobal("URL", {
-      createObjectURL: vi.fn().mockReturnValue("blob:mock"),
+      createObjectURL: vi.fn((blob: Blob) => {
+        downloadedBlobs.push(blob);
+        return "blob:mock";
+      }),
       revokeObjectURL: vi.fn(),
     });
     const realCreate = document.createElement.bind(document);
@@ -198,6 +221,15 @@ describe("BatchSaleUploader component", () => {
     fireEvent.click(screen.getByText("Audit Manifest (.json)"));
     expect(downloads[0]).toMatch(/^merkle_audit_manifest_1_\d+\.json$/);
 
+    const manifest = JSON.parse(await readBlob(downloadedBlobs[0]));
+    expect(manifest.merkleRoot).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(manifest.validCount).toBe(2);
+    expect(manifest.malformedCount).toBe(1);
+    expect(manifest.sales).toHaveLength(2);
+    for (const sale of manifest.sales) {
+      expect(verifyMerkleProof(sale.leafHash, sale.proof, manifest.merkleRoot)).toBe(true);
+    }
+
     const verifyInput = screen.getByPlaceholderText(/Enter Order ID to verify/);
     fireEvent.change(verifyInput, { target: { value: "ord-b" } });
     fireEvent.click(screen.getByText("Verify Proof"));
@@ -241,13 +273,13 @@ describe("BatchSaleUploader component", () => {
     expect(screen.getByText("Log Batch On-Chain (3)")).toBeDefined();
   });
 
-  it("opens the wallet modal instead of logging when disconnected", async () => {
+  it("warns to sign in instead of logging when disconnected", async () => {
     web3.isConnected = false;
     const { container } = renderUploader();
     await uploadFile(container, "orders.csv", SMALL_CSV);
 
     fireEvent.click(screen.getByText("Log Batch On-Chain (2)"));
-    expect(web3.openWalletModal).toHaveBeenCalled();
+    expect(await screen.findByText("Sign In Required")).toBeDefined();
     expect(web3.logSaleOnChain).not.toHaveBeenCalled();
   });
 
@@ -285,23 +317,165 @@ describe("BatchSaleUploader component", () => {
 
     fireEvent.click(screen.getByText("Download Settlement CSV"));
     expect(downloads.at(-1)).toMatch(/^settlement_report_\d+\.csv$/);
+    const settlementCsv = await readBlob(downloadedBlobs.at(-1)!);
+    expect(settlementCsv).toContain(
+      "Row #,Order ID,Affiliate Address,Sale Amount XLM,Timestamp,Status,On-Chain Tx Hash,Error",
+    );
+    expect(settlementCsv).toContain(`1,"ORD-A","${KEY_A}",100,`);
+    expect(settlementCsv).toContain('"success","abc123",""');
+    expect(settlementCsv).toContain('"error","","ledger rejected"');
   });
 
-  it("pauses, resumes and cancels an in-flight batch", async () => {
-    web3.logSaleOnChain.mockResolvedValue({ success: true, txHash: "tx" });
+  it("pauses and cancels an in-flight batch without submitting further rows", async () => {
+    let resolveFirst!: (v: { success: boolean; txHash: string }) => void;
+    web3.logSaleOnChain
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValue({ success: true, txHash: "tx2" });
     const { container } = renderUploader();
     await uploadFile(container, "orders.csv", SMALL_CSV);
 
     fireEvent.click(screen.getByText("Log Batch On-Chain (2)"));
     expect(await screen.findByText("Sequential On-Chain Logging in Progress")).toBeDefined();
+    await waitFor(() => expect(web3.logSaleOnChain).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByText("Pause"));
     expect(screen.getByText("Resume")).toBeDefined();
-    fireEvent.click(screen.getByText("Resume"));
-    fireEvent.click(screen.getByText("Cancel"));
+    resolveFirst({ success: true, txHash: "tx1" });
+    // Paused: second row must not be submitted yet
+    await new Promise((r) => setTimeout(r, 50));
+    expect(web3.logSaleOnChain).toHaveBeenCalledTimes(1);
 
+    fireEvent.click(screen.getByText("Cancel"));
     expect(await screen.findByText("Batch Logging Cancelled", {}, { timeout: 3000 })).toBeDefined();
     await waitFor(() => expect(screen.getByText("On-Chain Batch Logging Complete")).toBeDefined());
     expect(web3.logSaleOnChain).toHaveBeenCalledTimes(1);
+    expect(within(rowFor("ORD-A")).getByText("Confirmed")).toBeDefined();
+  });
+
+  it("submits 3 rows strictly sequentially in order, each awaited before the next (#713)", async () => {
+    const resolvers: Array<(v: { success: boolean; txHash: string }) => void> = [];
+    web3.logSaleOnChain.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const { container } = renderUploader();
+    await uploadFile(container, "orders.csv", THREE_CSV);
+
+    fireEvent.click(screen.getByText("Log Batch On-Chain (3)"));
+    await waitFor(() => expect(web3.logSaleOnChain).toHaveBeenCalledTimes(1));
+    expect(web3.logSaleOnChain).toHaveBeenNthCalledWith(1, 1, KEY_A, 10);
+    // No concurrency: rows 2 and 3 not started while row 1 is in flight
+    await new Promise((r) => setTimeout(r, 30));
+    expect(web3.logSaleOnChain).toHaveBeenCalledTimes(1);
+
+    resolvers[0]({ success: true, txHash: "hash-1" });
+    await waitFor(() => expect(web3.logSaleOnChain).toHaveBeenCalledTimes(2));
+    expect(web3.logSaleOnChain).toHaveBeenNthCalledWith(2, 1, KEY_B, 20);
+
+    resolvers[1]({ success: true, txHash: "hash-2" });
+    await waitFor(() => expect(web3.logSaleOnChain).toHaveBeenCalledTimes(3));
+    expect(web3.logSaleOnChain).toHaveBeenNthCalledWith(3, 1, KEY_C, 30);
+
+    resolvers[2]({ success: true, txHash: "hash-3" });
+    expect(
+      await screen.findByText("On-Chain Batch Logging Complete", {}, { timeout: 3000 }),
+    ).toBeDefined();
+    for (const [order, hash] of [
+      ["ORD-1", "hash-1"],
+      ["ORD-2", "hash-2"],
+      ["ORD-3", "hash-3"],
+    ] as const) {
+      expect(within(rowFor(order)).getByText("Confirmed")).toBeDefined();
+      expect(
+        within(rowFor(order)).getByTitle("View on Stellar Expert").getAttribute("href"),
+      ).toContain(hash);
+    }
+    // All confirmed: nothing left to (re)submit
+    expect(screen.getByText("Log Batch On-Chain (0)")).toBeDefined();
+  });
+
+  it("treats missing txHash and success:false as failures, never fabricating a hash (#713)", async () => {
+    web3.logSaleOnChain
+      .mockResolvedValueOnce({ success: true })
+      .mockResolvedValueOnce({ success: false, error: "Error(Contract, #10)" });
+    const { container } = renderUploader();
+    await uploadFile(container, "orders.csv", SMALL_CSV);
+
+    fireEvent.click(screen.getByText("Log Batch On-Chain (2)"));
+    expect(
+      await screen.findByText("On-Chain Batch Logging Complete", {}, { timeout: 3000 }),
+    ).toBeDefined();
+
+    expect(within(rowFor("ORD-A")).getByText("Failed")).toBeDefined();
+    expect(within(rowFor("ORD-A")).getByText(/returned no transaction hash/)).toBeDefined();
+    expect(within(rowFor("ORD-A")).queryByTitle("View on Stellar Expert")).toBeNull();
+    // Decoded Soroban contract error surfaced per row
+    expect(
+      within(rowFor("ORD-B")).getByText("Campaign escrow has insufficient remaining budget. Use Top Up Budget to add funds, then retry."),
+    ).toBeDefined();
+    expect(screen.getByText("Retry Failed Rows (2)")).toBeDefined();
+  });
+
+  it("decodes Soroban contract errors thrown per row (#713)", async () => {
+    web3.logSaleOnChain
+      .mockRejectedValueOnce(new Error("Soroban simulation failed: HostError: Error(Contract, #5)"))
+      .mockResolvedValueOnce({ success: true, txHash: "hash-b" });
+    const { container } = renderUploader();
+    await uploadFile(container, "orders.csv", SMALL_CSV);
+
+    fireEvent.click(screen.getByText("Log Batch On-Chain (2)"));
+    expect(
+      await screen.findByText("On-Chain Batch Logging Complete", {}, { timeout: 3000 }),
+    ).toBeDefined();
+    expect(within(rowFor("ORD-A")).getByText("Campaign not found on-chain. Verify the campaign ID and try again.")).toBeDefined();
+    expect(within(rowFor("ORD-B")).getByText("Confirmed")).toBeDefined();
+  });
+
+  it("retries only failed rows and receipts carry per-row hash/error after partial failure (#713)", async () => {
+    web3.logSaleOnChain
+      .mockResolvedValueOnce({ success: true, txHash: "hash-a" })
+      .mockRejectedValueOnce(new Error("ledger rejected"))
+      .mockResolvedValueOnce({ success: true, txHash: "hash-b-retry" });
+    const { container } = renderUploader();
+    await uploadFile(container, "orders.csv", SMALL_CSV);
+
+    fireEvent.click(screen.getByText("Log Batch On-Chain (2)"));
+    expect(await screen.findByText("Retry Failed Rows (1)", {}, { timeout: 3000 })).toBeDefined();
+    // Confirmed row excluded from any further batch submission
+    expect(screen.getByText("Log Batch On-Chain (1)")).toBeDefined();
+
+    // Receipts after partial failure: settlement CSV + audit manifest
+    fireEvent.click(screen.getByText("Download Settlement CSV"));
+    const settlementCsv = await readBlob(downloadedBlobs.at(-1)!);
+    expect(settlementCsv).toContain('"success","hash-a",""');
+    expect(settlementCsv).toContain('"error","","ledger rejected"');
+
+    fireEvent.click(screen.getByText("Audit Manifest (.json)"));
+    const manifest = JSON.parse(await readBlob(downloadedBlobs.at(-1)!));
+    expect(manifest.sales[0]).toMatchObject({ orderId: "ORD-A", txHash: "hash-a" });
+    expect(manifest.sales[1]).toMatchObject({
+      orderId: "ORD-B",
+      onChainStatus: "error",
+      errorMessage: "ledger rejected",
+    });
+    expect(manifest.sales[1].txHash).toBeUndefined();
+
+    fireEvent.click(screen.getByText("Retry Failed Rows (1)"));
+    await waitFor(() => expect(web3.logSaleOnChain).toHaveBeenCalledTimes(3));
+    // Only the failed row was resubmitted, with its own arguments
+    expect(web3.logSaleOnChain).toHaveBeenNthCalledWith(3, 1, KEY_B, 50.5);
+    expect(await screen.findByText("Batch Logging Complete!", {}, { timeout: 3000 })).toBeDefined();
+    expect(within(rowFor("ORD-B")).getByText("Confirmed")).toBeDefined();
+    expect(
+      within(rowFor("ORD-B")).getByTitle("View on Stellar Expert").getAttribute("href"),
+    ).toContain("hash-b-retry");
+    expect(screen.queryByText(/Retry Failed Rows/)).toBeNull();
   });
 });

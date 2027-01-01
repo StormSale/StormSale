@@ -13,6 +13,7 @@ import {
 const mockWeb3 = {
   userAddress: "GAADMINTESTNETADDRESS77777777777777777777777777777777",
   userRole: "ADMIN",
+  connectorType: "demo",
   isConnected: true,
   updateUserRole: vi.fn(),
 };

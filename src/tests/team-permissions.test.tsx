@@ -669,7 +669,7 @@ describe("Team Permission Management & Multi-User Organization Dashboard (#154)"
         const html = renderWithRole("ADMIN", <LogSaleForm />);
 
         expect(html).toContain("Log Encrypted Sale");
-        expect(html).toContain("Campaign Address");
+        expect(html).toContain('aria-label="Campaign"');
         expect(html).not.toContain("Sale Logging Restricted");
       });
 

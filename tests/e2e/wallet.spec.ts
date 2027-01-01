@@ -2,32 +2,31 @@ import { expect, test } from "@playwright/test";
 import {
   mockBackend,
   connectWithDemoAccount,
-  assumeRole,
   visible,
   DEMO_ADDRESS_SHORT,
 } from "./helpers";
 
-test.describe("Automated Wallet Connect E2E & Dashboard Entry (#92)", () => {
+test.describe("Automated Passkey-Only Auth & Dashboard Entry (#775)", () => {
   test.beforeEach(async ({ page }) => {
     await mockBackend(page);
   });
 
-  test("automated connection flow via mock bridge without manual input", async ({ page }) => {
-    // 1. Visit landing page
+  test("automated passkey auth modal opens without external wallet prompts", async ({ page }) => {
     await page.goto("/");
     await expect(page).toHaveTitle(/StormSale/i);
 
-    // 2. Automated connection without manual popup input
-    const connectBtn = visible(page.getByRole("button", { name: "Connect Wallet" }));
-    await expect(connectBtn).toBeVisible();
-    await connectBtn.click();
+    await visible(page.getByRole("button", { name: /Sign Up \/ Log In|Sign In/i })).click();
+    await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Continue with Passkey/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Try Instant Demo Account/i })).toBeVisible();
 
-    await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeVisible();
-    const demoConnector = page.getByRole("button", { name: /1-Tap Demo Account/i });
-    await expect(demoConnector).toBeVisible();
-    await demoConnector.click();
+    // Verify zero external wallet prompts remain
+    await expect(page.getByText("Freighter")).toHaveCount(0);
+    await expect(page.getByText("Albedo")).toHaveCount(0);
+    await expect(page.getByText("xBull")).toHaveCount(0);
+    await expect(page.getByText("Ledger")).toHaveCount(0);
 
-    // 3. Acceptance criteria: Verified connection via mock bridge
+    await page.getByRole("button", { name: /Try Instant Demo Account/i }).click();
     const accountMenu = page.getByRole("button", {
       name: new RegExp(`Account menu for ${DEMO_ADDRESS_SHORT}`, "i"),
     });
@@ -35,25 +34,16 @@ test.describe("Automated Wallet Connect E2E & Dashboard Entry (#92)", () => {
   });
 
   test("successful dashboard entry and role configuration test", async ({ page }) => {
-    // 1. Execute automated mock bridge connection
     await connectWithDemoAccount(page);
 
-    // 2. Acceptance criteria: Successful dashboard entry test
     await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeVisible();
-
-    // Verify HUD elements rendered on dashboard
-    await expect(page.getByText(/Stellar Testnet/i)).toBeVisible();
-    await expect(page.getByText(/XLM/i).first()).toBeVisible();
-
-    // Verify all primary persona options exist on the dashboard
     await expect(page.getByRole("heading", { name: "Advertiser", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Affiliate", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Auditor", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Admin", exact: true })).toBeVisible();
 
-    // 3. Disconnect cleanly from dashboard returns to Landing view
     await page.getByRole("button", { name: "Disconnect" }).first().click();
-    await expect(visible(page.getByRole("button", { name: "Connect Wallet" }))).toBeVisible();
+    await expect(visible(page.getByRole("button", { name: /Sign Up \/ Log In/i }))).toBeVisible();
   });
 
   test("admin emergency kill-switch route access via dashboard role selection", async ({
@@ -62,11 +52,9 @@ test.describe("Automated Wallet Connect E2E & Dashboard Entry (#92)", () => {
     await connectWithDemoAccount(page);
     await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeVisible();
 
-    // Click Admin role card
     await page.getByRole("heading", { name: "Admin", exact: true }).click();
-    await page.getByRole("button", { name: "Sign & Assume Role" }).click();
+    await page.getByRole("button", { name: "Enter Admin" }).click();
 
-    // Verify Admin Command Center loads
     await expect(
       page.getByRole("heading", { name: "Platform Admin Command Center" }),
     ).toBeVisible();

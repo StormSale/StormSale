@@ -5,6 +5,8 @@
  * and Tab Visibility-Aware Polling (Issue #123).
  */
 
+import { scValToNative, xdr } from "@stellar/stellar-sdk";
+
 export type StreamingStatus = "Connected" | "Polling" | "Reconnecting";
 
 export interface SorobanStreamEvent {
@@ -33,7 +35,16 @@ export interface SorobanEventEngineOptions {
   fetchFn?: typeof fetch;
 }
 
-export const DEFAULT_TOPIC_FILTERS = ["create_campaign", "log_sale", "claim_payout"];
+// "sale_logged" / "sale_audited" are the normalized names for the contract's
+// two-symbol topics ('sale', 'logged') and ('sale', 'audited') (#709).
+export const DEFAULT_TOPIC_FILTERS = [
+  "create_campaign",
+  "log_sale",
+  "claim_payout",
+  "sale_logged",
+  "sale_audited",
+  "deposit_escrow",
+];
 export const DEFAULT_POLL_INTERVAL_MS = 3000;
 export const DEFAULT_MAX_BACKGROUND_MS = 30000; // 30s max backoff when blurred
 export const DEFAULT_MAX_BACKOFF_MS = 30000;
@@ -57,6 +68,10 @@ export function computeExponentialBackoff(
  */
 export function parseEventTopicName(topics: string[]): string | undefined {
   if (!topics || topics.length === 0) return undefined;
+  // Two-symbol sale topics (#709): ('sale', 'logged') / ('sale', 'audited').
+  const lowered = topics.map((t) => String(t).toLowerCase());
+  if (lowered[0] === "sale" && lowered[1] === "logged") return "sale_logged";
+  if (lowered[0] === "sale" && lowered[1] === "audited") return "sale_audited";
   for (const topic of topics) {
     for (const filter of DEFAULT_TOPIC_FILTERS) {
       if (topic.toLowerCase().includes(filter.toLowerCase())) {
@@ -64,7 +79,40 @@ export function parseEventTopicName(topics: string[]): string | undefined {
       }
     }
   }
+  // Raw RPC events carry each topic as base64 ScVal XDR (#718). The escrow
+  // contract publishes two-symbol topics, e.g. ("sale", "logged") for
+  // log_sale; map those to the app's topic names so subscribers fire.
+  const symbols = topics.map(decodeTopicSymbol);
+  if (symbols.every((symbol): symbol is string => symbol !== undefined)) {
+    const key = symbols.join(":");
+    return CONTRACT_EVENT_TOPICS[key] ?? key;
+  }
   return topics[0];
+}
+
+/**
+ * Two-symbol topics published by the StormSale escrow contract, keyed
+ * `first:second`, mapped to the topic names subscribers use.
+ */
+export const CONTRACT_EVENT_TOPICS: Readonly<Record<string, string>> = {
+  "sale:logged": "log_sale",
+  "payout:claimed": "claim_payout",
+  "camp:created": "create_campaign",
+};
+
+/** Decodes a base64 XDR ScVal into a native value; undefined when it is not one. */
+export function decodeScValXdr(value: unknown): unknown {
+  if (typeof value !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return undefined;
+  try {
+    return scValToNative(xdr.ScVal.fromXDR(value, "base64"));
+  } catch {
+    return undefined;
+  }
+}
+
+function decodeTopicSymbol(topic: string): string | undefined {
+  const decoded = decodeScValXdr(topic);
+  return typeof decoded === "string" ? decoded : undefined;
 }
 
 /**

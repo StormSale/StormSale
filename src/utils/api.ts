@@ -4,8 +4,13 @@ import {
   campaignMetadataResponseSchema,
   conversionsListResponseSchema,
 } from "../lib/validation";
+import {
+  buildSep10ChallengeTransaction,
+  getSep10AuthHeaders,
+  verifySep10SignedChallenge,
+} from "../lib/sep10Auth";
 
-export const API_URL = import.meta.env.VITE_API_URL || "http://localhost:3001/api";
+export const API_URL = import.meta.env.VITE_API_URL || "/api";
 
 export const registerUser = async (walletAddress: string, role: string = "AFFILIATE") => {
   // Validate outgoing request
@@ -14,7 +19,10 @@ export const registerUser = async (walletAddress: string, role: string = "AFFILI
   try {
     const res = await fetch(`${API_URL}/users`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...getSep10AuthHeaders(),
+      },
       body: JSON.stringify(validatedPayload),
     });
 
@@ -74,6 +82,33 @@ export const fetchConversions = async (campaignId?: string) => {
     console.error("Failed to fetch conversions from API:", error);
     return [];
   }
+};
+
+/**
+ * Conversions credited to one affiliate wallet (#720):
+ * `GET ${API_URL}/conversions?affiliate=<G...>`.
+ *
+ * Unlike {@link fetchConversions}, failures throw: callers must tell "no
+ * conversions yet" (an empty array) apart from "the service is unavailable",
+ * and neither may be filled with fabricated numbers.
+ */
+export const fetchAffiliateConversions = async (
+  affiliate: string,
+  fetchFn: typeof fetch = fetch,
+) => {
+  const address = affiliate.trim();
+  if (!/^G[A-Z2-7]{55}$/.test(address)) {
+    throw new Error("A valid Stellar affiliate address is required.");
+  }
+  const res = await fetchFn(`${API_URL}/conversions?affiliate=${encodeURIComponent(address)}`);
+  if (!res.ok) {
+    throw new Error(`Conversion service request failed (HTTP ${res.status}).`);
+  }
+  const parsed = conversionsListResponseSchema.safeParse(await res.json());
+  if (!parsed.success) {
+    throw new Error("Conversion service returned an unexpected response.");
+  }
+  return parsed.data;
 };
 
 // ---------------------------------------------------------------------------
@@ -152,6 +187,7 @@ export const createCampaignApi = async (
         "Content-Type": "application/json",
         "X-Wallet-Address": walletAddress,
         "X-User-Role": userRole!.toUpperCase(),
+        ...getSep10AuthHeaders(),
       },
       body: JSON.stringify({
         ...payload,
@@ -201,10 +237,10 @@ export function generateSep10Challenge(
     throw new Error("Both server and client addresses are required for SEP-0010 challenge");
   }
 
-  const nonce = Math.random().toString(36).substring(2, 15);
+  const challenge = buildSep10ChallengeTransaction(clientAddress);
   return {
-    transaction: `SEP10_CHALLENGE_${serverAddress}_${clientAddress}_${Date.now()}_${nonce}`,
-    networkPassphrase: "Test SDF Network ; September 2015",
+    transaction: challenge.transactionXdr,
+    networkPassphrase: challenge.networkPassphrase,
   };
 }
 
@@ -216,5 +252,6 @@ export function verifySep10ChallengeResponse(
   expectedClientAddress: string,
 ): boolean {
   if (!signedTransaction || !expectedClientAddress) return false;
-  return signedTransaction.includes(expectedClientAddress);
+  const res = verifySep10SignedChallenge(signedTransaction, expectedClientAddress);
+  return res.valid;
 }

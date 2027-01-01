@@ -320,3 +320,18 @@ export async function copyReferralLinkWithHaptic(referralUrl: string): Promise<b
   }
   return copied;
 }
+
+export async function shareSplitReceiptToTelegram(
+  receiptUrl: string,
+  totalAmount: string,
+  asset: string,
+): Promise<void> {
+  const message = `Verified StormSale Split Receipt: ${totalAmount} ${asset}`;
+  if (isTelegramMiniApp()) {
+    openTelegramShareLink(receiptUrl, message);
+    return;
+  }
+  await copyReferralLinkWithHaptic(receiptUrl);
+  openTelegramShareLink(receiptUrl, message);
+}
+

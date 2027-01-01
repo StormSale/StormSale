@@ -13,10 +13,7 @@
  */
 
 export type AuditAction =
-  | "access_granted"
-  | "access_denied"
-  | "payload_decrypted"
-  | "key_revoked";
+  "access_granted" | "access_denied" | "payload_decrypted" | "key_revoked" | "dispute_opened";
 
 export interface AuditAccessEvent {
   /** Zero-based position inside the append-only chain */
@@ -147,9 +144,7 @@ export function readAuditLedger(storage?: LedgerStorage): AuditAccessEvent[] {
  * Recomputes the entire hash chain and the prevHash links. Returns the first
  * sequence whose stored digest no longer matches its canonical content.
  */
-export async function verifyAuditChain(
-  events: AuditAccessEvent[],
-): Promise<ChainVerification> {
+export async function verifyAuditChain(events: AuditAccessEvent[]): Promise<ChainVerification> {
   let prevHash = GENESIS_HASH;
   for (let i = 0; i < events.length; i++) {
     const event = events[i];
@@ -261,9 +256,7 @@ export function getAccessLogsForCampaign(
   storage?: LedgerStorage,
 ): AuditAccessEvent[] {
   const needle = campaignAddress.trim().toUpperCase();
-  return readAuditLedger(storage).filter(
-    (e) => e.campaignAddress.trim().toUpperCase() === needle,
-  );
+  return readAuditLedger(storage).filter((e) => e.campaignAddress.trim().toUpperCase() === needle);
 }
 
 /** Auditor self-service view: this key's recorded inspection history. */
@@ -272,9 +265,7 @@ export function getAccessLogsForAuditor(
   storage?: LedgerStorage,
 ): AuditAccessEvent[] {
   const needle = auditorPublicKey.trim().toUpperCase();
-  return readAuditLedger(storage).filter(
-    (e) => e.auditorPublicKey.trim().toUpperCase() === needle,
-  );
+  return readAuditLedger(storage).filter((e) => e.auditorPublicKey.trim().toUpperCase() === needle);
 }
 
 /** Distinct auditor keys that have ever touched any of the merchant's campaigns. */

@@ -13,6 +13,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { CryptoAuthModal } from "../shared/CryptoAuthModal";
 
 export type ProtocolRole = "ADVERTISER" | "AFFILIATE" | "AUDITOR" | "ADMIN";
 
@@ -35,7 +36,7 @@ const ROLE_METADATA: Record<
 > = {
   ADVERTISER: {
     title: "Advertiser",
-    description: "Deploy Soroban escrow contracts, fund campaign budgets, and verify sales.",
+    description: "Create campaigns, fund rewards, and review partner sales.",
     icon: Megaphone,
     accentColor: "indigo",
     badgeClass:
@@ -43,7 +44,7 @@ const ROLE_METADATA: Record<
   },
   AFFILIATE: {
     title: "Affiliate",
-    description: "Join campaigns, promote tracked links, and claim automated XLM payouts.",
+    description: "Join campaigns, share your referral link, and withdraw your earnings.",
     icon: Users,
     accentColor: "emerald",
     badgeClass:
@@ -51,7 +52,7 @@ const ROLE_METADATA: Record<
   },
   AUDITOR: {
     title: "Auditor",
-    description: "Inspect cryptographic conversion hashes, Merkle trees, and regulatory audits.",
+    description: "Verify transaction records and compliance reports.",
     icon: Eye,
     accentColor: "slate",
     badgeClass:
@@ -59,7 +60,7 @@ const ROLE_METADATA: Record<
   },
   ADMIN: {
     title: "Admin",
-    description: "Manage protocol security, emergency pauses, and governance circuit breakers.",
+    description: "Manage platform safety controls and emergency oversight.",
     icon: ShieldAlert,
     accentColor: "rose",
     badgeClass:
@@ -90,8 +91,9 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   onNavigate,
   fallback,
 }) => {
-  const { userAddress, userRole, isConnected, openWalletModal, updateUserRole } = useWeb3();
+  const { userAddress, userRole, isConnected, updateUserRole } = useWeb3();
   const [isRegistering, setIsRegistering] = useState(false);
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [selectedOnboardingRole, setSelectedOnboardingRole] = useState<ProtocolRole>(
     Array.isArray(requiredRole) ? requiredRole[0] : requiredRole,
   );
@@ -119,19 +121,20 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
               Authentication Required
             </h2>
             <p className="text-sm text-zinc-500 dark:text-zinc-400">
-              Access to this dashboard requires an authenticated Stellar wallet connection.
+              Sign in with your Passkey or demo account to access this workspace.
             </p>
           </div>
 
           <div className="pt-2">
             <Button
-              onClick={openWalletModal}
+              onClick={() => setIsAuthOpen(true)}
               className="w-full h-12 rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-bold text-sm shadow-md transition-all flex items-center justify-center gap-2"
             >
               <Wallet className="w-4 h-4" />
-              Connect Stellar Wallet
+              Sign Up / Log In
             </Button>
           </div>
+          <CryptoAuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
 
           {onNavigate && (
             <button
@@ -184,8 +187,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           </div>
 
           <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
-            Welcome to StormSale. Your Stellar wallet does not have a registered primary role yet.
-            Please select and register your persona below to proceed to your dashboard.
+            Welcome to StormSale. Choose how you want to use your account below to get started.
           </p>
 
           {/* Role Options */}
@@ -299,38 +301,35 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
             </div>
             <div className="space-y-1">
               <h3 className="text-base sm:text-lg font-black text-rose-950 dark:text-rose-200">
-                Access Restricted: Direct Page Bypass Detected
+                Switch Role to View This Page
               </h3>
               <p className="text-xs sm:text-sm text-rose-800 dark:text-rose-300/80 leading-relaxed">
-                Your connected wallet is registered as{" "}
+                You are currently signed in as{" "}
                 <span className="font-bold underline decoration-rose-400">{userRoleDisplay}</span>.
-                Direct navigation to the private{" "}
-                <span className="font-bold uppercase">{primaryRequired}</span> dashboard is
-                restricted under Role-Based Access Control policies.
+                Switch to <span className="font-bold uppercase">{primaryRequired}</span> to open
+                this workspace, or return to your dashboard.
               </p>
             </div>
           </div>
 
-          {/* Wallet and Role Status Details */}
+          {/* Account and Role Status Details */}
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/50 border border-slate-200 dark:border-zinc-800 space-y-2.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-zinc-500 dark:text-zinc-400 font-medium">Connected Wallet</span>
+              <span className="text-zinc-500 dark:text-zinc-400 font-medium">
+                Signed-in Account
+              </span>
               <span className="font-mono font-bold text-zinc-900 dark:text-zinc-100">
                 {formatStellarAddress(userAddress || "")}
               </span>
             </div>
             <div className="flex items-center justify-between text-xs">
-              <span className="text-zinc-500 dark:text-zinc-400 font-medium">
-                Active Session Role
-              </span>
+              <span className="text-zinc-500 dark:text-zinc-400 font-medium">Current Role</span>
               <span className="font-bold px-2 py-0.5 rounded-full bg-slate-200 dark:bg-zinc-700 text-zinc-800 dark:text-zinc-200 uppercase text-[10px]">
                 {userRoleDisplay}
               </span>
             </div>
             <div className="flex items-center justify-between text-xs">
-              <span className="text-zinc-500 dark:text-zinc-400 font-medium">
-                Required Authorization
-              </span>
+              <span className="text-zinc-500 dark:text-zinc-400 font-medium">Required Role</span>
               <span className="font-bold px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800/40 uppercase text-[10px]">
                 {allowedRoles.join(" OR ")}
               </span>

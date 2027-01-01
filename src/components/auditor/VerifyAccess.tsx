@@ -19,6 +19,9 @@ import {
 import { useWeb3 } from "../../hooks/useWeb3";
 import { useNotification } from "../../context/NotificationContext";
 import { verifyAccessSchema, getFieldErrors } from "../../lib/validation";
+import { auditSaleContractCall, isValidStellarAddress } from "../../lib/stellar";
+import { canAuditSales, fetchOnChainRole } from "../../lib/advertiserLive";
+import { STELLAR_CONFIG } from "../../config/stellar";
 import {
   appendAuditAccessEvent,
   isAuditorRevoked,
@@ -37,12 +40,16 @@ import {
   Sparkles,
   Layers,
   ArrowRight,
+  ExternalLink,
+  ShieldCheck,
 } from "lucide-react";
 
 interface PendingAuditItem {
   saleId: string;
+  campaignId: number;
   campaign: string;
   campaignAddress: string;
+  affiliateAddress: string;
   requestedBy: string;
   urgency: "High" | "Medium" | "Low";
 }
@@ -52,15 +59,22 @@ const DEMO_AUDITOR_KEY = "GDEMOAUDITOR7KEY7FOR7LOCAL7LEDGER7DEMO7SESSION7XLM77";
 
 export const VerifyAccess: React.FC = () => {
   const [saleId, setSaleId] = useState("");
+  const [campaignId, setCampaignId] = useState("");
   const [campaignAddress, setCampaignAddress] = useState("");
+  const [affiliateAddress, setAffiliateAddress] = useState("");
   const [hasAccess, setHasAccess] = useState<boolean | null>(null);
   const [isChecking, setIsChecking] = useState(false);
+  const [isApprovingOnChain, setIsApprovingOnChain] = useState(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const [auditedSales, setAuditedSales] = useState<
+    Record<string, { txHash: string; status: "Audited" }>
+  >({});
   const [isDecrypting, setIsDecrypting] = useState(false);
   const [decryptedData, setDecryptedData] = useState<Record<string, string> | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [lastLedgerEntry, setLastLedgerEntry] = useState<AuditAccessEvent | null>(null);
-  const { userAddress, network } = useWeb3();
+  const { userAddress, network, userRole, connectorType } = useWeb3();
   const { showNotification } = useNotification();
 
   const auditorKey = userAddress || DEMO_AUDITOR_KEY;
@@ -68,22 +82,28 @@ export const VerifyAccess: React.FC = () => {
   const pendingRequests: PendingAuditItem[] = [
     {
       saleId: "1042",
+      campaignId: 1,
       campaign: "Tech Gadgets Pro",
       campaignAddress: "CA7QW5KXGPTR4N2K9J2L77XLMESCROW9999STORMTESTNET1",
+      affiliateAddress: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
       requestedBy: "GB12...34CD",
       urgency: "High",
     },
     {
       saleId: "1100",
+      campaignId: 2,
       campaign: "Summer Sale 2026",
       campaignAddress: "CB9E88LMNPQR5TUV2WXY4444ESCROW8888STORMTESTNET2",
+      affiliateAddress: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
       requestedBy: "GC78...90GH",
       urgency: "Medium",
     },
     {
       saleId: "1089",
+      campaignId: 3,
       campaign: "NFT Drop Alpha",
       campaignAddress: "CD4M11STORM22ESCROW33SOROBAN44AFFILIATE55XLM6",
+      affiliateAddress: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
       requestedBy: "GD34...56IJ",
       urgency: "Low",
     },
@@ -91,14 +111,117 @@ export const VerifyAccess: React.FC = () => {
 
   const handleQuickSelect = (item: PendingAuditItem) => {
     setSaleId(item.saleId);
+    setCampaignId(String(item.campaignId));
     setCampaignAddress(item.campaignAddress);
+    setAffiliateAddress(item.affiliateAddress);
     setHasAccess(null);
     setDecryptedData(null);
+    setAuditError(null);
     showNotification({
       type: "info",
       title: "Preset Loaded",
       message: `Loaded Sale #${item.saleId} (${item.campaign})`,
     });
+  };
+
+  const activeAuditKey = `${campaignId || saleId}:${affiliateAddress.trim()}`;
+  const currentAuditRecord = auditedSales[activeAuditKey];
+
+  const handleApproveSaleOnChain = async () => {
+    setAuditError(null);
+
+    if (!userAddress) {
+      const msg = "Connect an Auditor or Admin wallet before approving a sale on-chain.";
+      setAuditError(msg);
+      showNotification({ type: "warning", title: "Wallet Required", message: msg });
+      return;
+    }
+
+    const parsedCampaignId = Number.parseInt(campaignId || saleId, 10);
+    if (!Number.isInteger(parsedCampaignId) || parsedCampaignId <= 0) {
+      const msg = "Enter a valid positive Campaign ID before approving on-chain.";
+      setErrors((prev) => ({ ...prev, campaignId: msg }));
+      setAuditError(msg);
+      return;
+    }
+
+    const trimmedAffiliate = affiliateAddress.trim();
+    if (!trimmedAffiliate || !isValidStellarAddress(trimmedAffiliate) || !trimmedAffiliate.startsWith("G")) {
+      const msg = "Enter a valid Stellar affiliate public key (G...).";
+      setErrors((prev) => ({ ...prev, affiliateAddress: msg }));
+      setAuditError(msg);
+      return;
+    }
+
+    setIsApprovingOnChain(true);
+    try {
+      const walletType = connectorType || "freighter";
+
+      // Verify RoleType::Auditor or RoleType::Admin before prompting wallet signature
+      if (walletType === "mock") {
+        const normalizedRole = (userRole || "").toLowerCase();
+        if (normalizedRole !== "auditor" && normalizedRole !== "admin") {
+          setAuditError("Auditor role required");
+          showNotification({
+            type: "error",
+            title: "Unauthorized Wallet",
+            message: "Auditor role required",
+          });
+          return;
+        }
+      } else {
+        const onChainRole = await fetchOnChainRole(userAddress);
+        if (!canAuditSales(onChainRole)) {
+          setAuditError("Auditor role required");
+          showNotification({
+            type: "error",
+            title: "Unauthorized Wallet",
+            message: "Auditor role required",
+          });
+          return;
+        }
+      }
+
+      const result = await auditSaleContractCall(
+        userAddress,
+        parsedCampaignId,
+        trimmedAffiliate,
+        walletType,
+      );
+
+      setAuditedSales((prev) => ({
+        ...prev,
+        [`${parsedCampaignId}:${trimmedAffiliate}`]: {
+          txHash: result.txHash,
+          status: "Audited",
+        },
+      }));
+
+      const entry = await appendAuditAccessEvent({
+        action: "access_granted",
+        auditorPublicKey: userAddress,
+        saleId: String(parsedCampaignId),
+        campaignAddress: campaignAddress || STELLAR_CONFIG.contractId,
+        detail: `On-chain audit_sale approved for affiliate ${trimmedAffiliate} (tx: ${result.txHash})`,
+      });
+      setLastLedgerEntry(entry);
+
+      showNotification({
+        type: "success",
+        title: "Sale Audited On-Chain",
+        message: `Campaign #${parsedCampaignId} sale approved on Soroban.`,
+      });
+    } catch (err: any) {
+      const msg = err?.message || "Failed to approve sale on-chain.";
+      setAuditError(msg);
+      showNotification({
+        type: "error",
+        title: "On-Chain Audit Failed",
+        message: msg,
+      });
+    } finally {
+      setIsApprovingOnChain(false);
+    }
   };
 
   const checkAccess = async () => {
@@ -364,24 +487,124 @@ export const VerifyAccess: React.FC = () => {
                   />
                 </InputField>
 
-                <Button
-                  onClick={checkAccess}
-                  disabled={isChecking}
-                  className="w-full h-12 sm:h-14 bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-bold text-sm sm:text-base rounded-2xl shadow-lg transition-all"
-                >
-                  {isChecking ? (
-                    <div className="flex items-center gap-3">
-                      <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      <span>Verifying On-Chain Signatures...</span>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <FileSearch className="w-5 h-5" />
-                      <span>Verify Access Rights</span>
-                    </div>
-                  )}
-                </Button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <InputField
+                    label="Campaign ID (On-Chain u32)"
+                    description="Numeric Soroban campaign_id for audit_sale"
+                    error={errors.campaignId}
+                  >
+                    <Input
+                      type="number"
+                      value={campaignId}
+                      onChange={(e) => {
+                        setCampaignId(e.target.value);
+                        setErrors((prev) => ({ ...prev, campaignId: "" }));
+                        setAuditError(null);
+                      }}
+                      placeholder="e.g. 1"
+                      variant={errors.campaignId ? "error" : "default"}
+                      className="h-12 border-slate-200 dark:border-zinc-800 rounded-xl bg-slate-50 dark:bg-zinc-950 font-mono text-sm"
+                    />
+                  </InputField>
+
+                  <InputField
+                    label="Affiliate Address"
+                    description="Stellar public key (G...) of the affiliate"
+                    error={errors.affiliateAddress}
+                  >
+                    <Input
+                      value={affiliateAddress}
+                      onChange={(e) => {
+                        setAffiliateAddress(e.target.value);
+                        setErrors((prev) => ({ ...prev, affiliateAddress: "" }));
+                        setAuditError(null);
+                      }}
+                      placeholder="GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY..."
+                      variant={errors.affiliateAddress ? "error" : "default"}
+                      className="h-12 border-slate-200 dark:border-zinc-800 rounded-xl bg-slate-50 dark:bg-zinc-950 font-mono text-xs sm:text-sm"
+                    />
+                  </InputField>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Button
+                    onClick={checkAccess}
+                    disabled={isChecking}
+                    className="w-full h-12 sm:h-14 bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-bold text-sm sm:text-base rounded-2xl shadow-lg transition-all"
+                  >
+                    {isChecking ? (
+                      <div className="flex items-center gap-3">
+                        <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                        <span>Verifying On-Chain Signatures...</span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <FileSearch className="w-5 h-5" />
+                        <span>Verify Access Rights</span>
+                      </div>
+                    )}
+                  </Button>
+
+                  <Button
+                    type="button"
+                    onClick={handleApproveSaleOnChain}
+                    disabled={isApprovingOnChain}
+                    className="w-full h-12 sm:h-14 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm sm:text-base rounded-2xl shadow-lg transition-all"
+                  >
+                    {isApprovingOnChain ? (
+                      <div className="flex items-center gap-3">
+                        <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                        <span>Submitting audit_sale...</span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <ShieldCheck className="w-5 h-5" />
+                        <span>Approve Sale On-Chain</span>
+                      </div>
+                    )}
+                  </Button>
+                </div>
               </InputGroup>
+
+              {auditError && (
+                <div
+                  role="alert"
+                  className="p-4 rounded-2xl border bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800 flex items-center gap-3 text-xs sm:text-sm font-semibold text-rose-800 dark:text-rose-200"
+                >
+                  <XCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
+                  <span>{auditError}</span>
+                </div>
+              )}
+
+              {currentAuditRecord && (
+                <div className="p-5 rounded-2xl border bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <CheckCircle2 className="w-6 h-6 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-sm text-emerald-900 dark:text-emerald-200">
+                          Sale Status:
+                        </span>
+                        <span className="text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-emerald-600 text-white">
+                          {currentAuditRecord.status}
+                        </span>
+                      </div>
+                      <div className="text-xs font-mono text-emerald-700 dark:text-emerald-300 mt-1 truncate max-w-xs sm:max-w-sm">
+                        Tx: {currentAuditRecord.txHash}
+                      </div>
+                    </div>
+                  </div>
+                  <a
+                    href={`${STELLAR_CONFIG.explorerUrl}/tx/${currentAuditRecord.txHash}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors shrink-0"
+                  >
+                    <span>View on Stellar Expert</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              )}
 
               {/* Live Verification Result Banner */}
               {hasAccess !== null && (
@@ -528,7 +751,11 @@ export const VerifyAccess: React.FC = () => {
               </div>
             </CardHeader>
             <CardContent className="p-4 space-y-2.5">
-              {pendingRequests.map((item) => (
+              {pendingRequests.map((item) => {
+                const isAudited = Boolean(
+                  auditedSales[`${item.campaignId}:${item.affiliateAddress}`],
+                );
+                return (
                 <button
                   key={item.saleId}
                   onClick={() => handleQuickSelect(item)}
@@ -549,21 +776,28 @@ export const VerifyAccess: React.FC = () => {
                     </div>
                   </div>
                   <div className="flex items-center space-x-2 shrink-0">
-                    <span
-                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md uppercase ${
-                        item.urgency === "High"
-                          ? "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-400"
-                          : item.urgency === "Medium"
-                            ? "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-400"
-                            : "bg-slate-200 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300"
-                      }`}
-                    >
-                      {item.urgency}
-                    </span>
+                    {isAudited ? (
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md uppercase bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400">
+                        Audited
+                      </span>
+                    ) : (
+                      <span
+                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md uppercase ${
+                          item.urgency === "High"
+                            ? "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-400"
+                            : item.urgency === "Medium"
+                              ? "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-400"
+                              : "bg-slate-200 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300"
+                        }`}
+                      >
+                        {item.urgency}
+                      </span>
+                    )}
                     <ArrowRight className="w-3.5 h-3.5 text-zinc-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 group-hover:translate-x-0.5 transition-all" />
                   </div>
                 </button>
-              ))}
+                );
+              })}
             </CardContent>
           </Card>
 

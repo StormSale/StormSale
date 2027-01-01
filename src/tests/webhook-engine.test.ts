@@ -37,10 +37,48 @@ describe("Automated Conversion Postback Webhook Engine Suite", () => {
     timestamp: "2026-10-15T20:00:00.000Z",
   };
 
+  // Backend dispatch stub (#705): the backend performs the real POST and
+  // reports the destination status code + retry logs. Tests stub fetch at
+  // the backend boundary only.
+  const stubBackendDispatch = (statuses: number | number[]) => {
+    const queue = Array.isArray(statuses) ? [...statuses] : [statuses];
+    const fetchSpy = vi.fn(async () => {
+      const status = queue.length > 1 ? queue.shift()! : queue[0];
+      const statusText =
+        status === 200
+          ? "OK"
+          : status === 410
+            ? "Gone"
+            : status === 500
+              ? "Internal Server Error"
+              : status === 503
+                ? "Service Unavailable"
+                : "Error";
+      return new Response(
+        JSON.stringify({
+          httpStatusCode: status,
+          statusText,
+          responseBody: JSON.stringify({
+            status: status === 200 ? "success" : "error",
+            message: "CRM Recovered! Postback processed after exponential retry backoff.",
+            signature_verified: true,
+          }),
+          durationMs: 5,
+          signatureHeader: "t=1700000000,v1=deadbeefcafe,nonce=testnonce",
+          attempts: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    return fetchSpy;
+  };
+
   beforeEach(() => {
     resetNonceCache();
     resetWebhookEngineStore();
     clearWebhookDeliveries();
+    stubBackendDispatch(200);
 
     // Register deterministic test endpoints for acceptance tests
     saveWebhookEndpoint({
@@ -304,7 +342,7 @@ describe("Automated Conversion Postback Webhook Engine Suite", () => {
       expect(delivery.attempts).toBe(0);
     });
 
-    it("dispatches successfully to mock_200 endpoint and records HTTP 200 in delivery logs", async () => {
+    it("dispatches successfully via backend endpoint and records HTTP 200 in delivery logs", async () => {
       const endpoint: WebhookEndpoint = {
         id: "wh_success_test",
         name: "Success Test Endpoint",
@@ -331,6 +369,7 @@ describe("Automated Conversion Postback Webhook Engine Suite", () => {
     });
 
     it("retries on HTTP 500 failure and transitions to retrying state with nextRetryAt", async () => {
+      stubBackendDispatch(500);
       const endpoint: WebhookEndpoint = {
         id: "wh_fail_test",
         name: "500 Failure Endpoint",
@@ -372,7 +411,8 @@ describe("Automated Conversion Postback Webhook Engine Suite", () => {
       expect(afterAttempt3?.logs[2].httpStatusCode).toBe(500);
     });
 
-    it("recovers on retry with flaky simulation (fails then succeeds)", async () => {
+    it("recovers on retry when backend reports 503 then 200 (fails then succeeds)", async () => {
+      stubBackendDispatch([503, 503, 200]);
       const flakyEndpoint: WebhookEndpoint = {
         id: "wh_flaky_test",
         name: "Flaky Recovery Endpoint",
@@ -444,16 +484,9 @@ describe("Automated Conversion Postback Webhook Engine Suite", () => {
     );
 
     it.each(["campaign.created", "conversion.created", "payout.created"] as const)(
-      "dispatches live webhook delivery for %s and calls fetch within 3000 ms",
+      "dispatches live webhook delivery for %s via backend within 3000 ms",
       async (event) => {
-        const fetchSpy = vi.fn().mockResolvedValue(
-          new Response(JSON.stringify({ success: true }), {
-            status: 200,
-            statusText: "OK",
-            headers: { "Content-Type": "application/json" },
-          }),
-        );
-        vi.stubGlobal("fetch", fetchSpy);
+        const fetchSpy = stubBackendDispatch(200);
 
         const liveEndpoint: WebhookEndpoint = {
           id: `wh_live_${event.replace(".", "_")}`,
@@ -475,12 +508,17 @@ describe("Automated Conversion Postback Webhook Engine Suite", () => {
         expect(fetchSpy).toHaveBeenCalled();
         expect(performance.now() - startedAt).toBeLessThan(3000);
 
-        const [requestUrl, requestOptions] = fetchSpy.mock.calls[0];
-        expect(requestUrl).toBe(liveEndpoint.url);
+        const [requestUrl, requestOptions] = fetchSpy.mock.calls[0] as unknown as [
+          string,
+          RequestInit,
+        ];
+        // Dispatch goes to the backend, never directly to the destination.
+        expect(requestUrl).toContain(`/api/webhooks/${liveEndpoint.id}/dispatch`);
         expect(requestOptions.method).toBe("POST");
-        expect(requestOptions.headers["Content-Type"]).toBe("application/json");
-        expect(requestOptions.headers["X-StormSale-Event"]).toBe(event);
-        expect(requestOptions.headers["X-StormSale-Signature"]).toContain("v1=");
+        expect((requestOptions.headers as Record<string, string>)["Content-Type"]).toBe(
+          "application/json",
+        );
+        expect(JSON.parse(String(requestOptions.body)).event).toBe(event);
       },
     );
 
@@ -554,7 +592,7 @@ describe("Automated Conversion Postback Webhook Engine Suite", () => {
         totalDeliveries: 0,
       };
       saveWebhookEndpoint(endpoint);
-      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 410 })));
+      stubBackendDispatch(410);
 
       const delivery = await createDeliveryRecord(
         endpoint,
@@ -571,6 +609,7 @@ describe("Automated Conversion Postback Webhook Engine Suite", () => {
     });
 
     it("does not disable an endpoint after a single delivery with exhausted retries", async () => {
+      stubBackendDispatch(500);
       const endpoint: WebhookEndpoint = {
         id: "wh_single_failure_exhausted",
         name: "Single failed delivery endpoint",
@@ -610,6 +649,7 @@ describe("Automated Conversion Postback Webhook Engine Suite", () => {
     });
 
     it("disables a destination after five consecutive failed deliveries with exhausted retries", async () => {
+      stubBackendDispatch(500);
       const endpoint: WebhookEndpoint = {
         id: "wh_repeated_failures",
         name: "Repeatedly failing endpoint",
@@ -661,22 +701,18 @@ describe("Automated Conversion Postback Webhook Engine Suite", () => {
       );
       vi.stubGlobal(
         "fetch",
-        vi.fn(
-          (_url: string, options: RequestInit) =>
-            new Promise<Response>((_resolve, reject) => {
-              options.signal?.addEventListener("abort", () => reject(new Error("aborted")));
-            }),
-        ),
+        vi.fn(() => new Promise<Response>(() => {})),
       );
 
       const result = await executeHttpDispatch(delivery, endpoint, 10);
 
       expect(result.success).toBe(false);
       expect(result.httpStatusCode).toBe(0);
-      expect(result.error).toBe("aborted");
+      expect(result.error).toContain("timed out");
     });
 
     it("records remote failure without rejecting the event producer", async () => {
+      stubBackendDispatch(500);
       const endpoint: WebhookEndpoint = {
         id: "wh_failure_isolation",
         name: "Failing endpoint",
@@ -736,6 +772,7 @@ describe("Automated Conversion Postback Webhook Engine Suite", () => {
     });
 
     it("Acceptance Criteria 2: Deliveries include retry logs with HTTP response status codes", async () => {
+      stubBackendDispatch(500);
       const endpoint: WebhookEndpoint = {
         id: "wh_log_verification_endpoint",
         name: "Log Verification Endpoint",

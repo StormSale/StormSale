@@ -6,7 +6,7 @@ import { CustomLinksManager } from "../components/affiliate/CustomLinksManager";
 
 const mocks = vi.hoisted(() => ({
   showNotification: vi.fn(),
-  getAllCustomLinks: vi.fn(),
+  fetchAllCustomLinks: vi.fn(),
   deleteCustomShortLink: vi.fn(),
   getShortLinkUrl: vi.fn((slug: string) => `https://stormsale.xyz/c/${slug}`),
   userAddress: "Gaffiliate-wallet",
@@ -19,7 +19,7 @@ vi.mock("../context/NotificationContext", () => ({
   useNotification: () => ({ showNotification: mocks.showNotification }),
 }));
 vi.mock("../lib/customLinks", () => ({
-  getAllCustomLinks: mocks.getAllCustomLinks,
+  fetchAllCustomLinks: mocks.fetchAllCustomLinks,
   deleteCustomShortLink: mocks.deleteCustomShortLink,
   getShortLinkUrl: mocks.getShortLinkUrl,
 }));
@@ -83,8 +83,12 @@ describe("CustomLinksManager", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.getAllCustomLinks.mockReturnValue(sampleLinks);
+    mocks.fetchAllCustomLinks.mockResolvedValue(sampleLinks);
     mocks.deleteCustomShortLink.mockResolvedValue(true);
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [],
+    });
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { writeText },
@@ -95,6 +99,9 @@ describe("CustomLinksManager", () => {
 
   it("renders metrics, searches each link field, copies links, and handles delete outcomes", async () => {
     const { container } = render(<CustomLinksManager />);
+    // Links load from the live list endpoint, not the session cache.
+    expect(await screen.findAllByText("/c/tech-deals")).not.toHaveLength(0);
+    expect(mocks.fetchAllCustomLinks).toHaveBeenCalledWith(mocks.userAddress);
     expect(screen.getByText("Total Custom Links")).toBeTruthy();
     const totalLinkMetric = screen.getByText("Total Custom Links").parentElement;
     expect(totalLinkMetric?.querySelectorAll("p")[1].textContent).toBe("2");
@@ -160,22 +167,97 @@ describe("CustomLinksManager", () => {
     );
   });
 
-  it("shows the empty state, opens the generator, and adds a created link", () => {
-    mocks.getAllCustomLinks.mockReturnValue([]);
+  it("shows the empty state, opens the generator, and adds a created link", async () => {
+    mocks.fetchAllCustomLinks.mockResolvedValue([]);
     render(<CustomLinksManager />);
-    expect(screen.getByText("No custom short links found")).toBeTruthy();
+    expect(await screen.findByText("No custom short links found")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Generate Short Link" }));
     fireEvent.click(screen.getByRole("button", { name: "Add generated link" }));
     expect(screen.getAllByText("/c/new-deals")).toHaveLength(2);
     expect(screen.queryByText("No custom short links found")).toBeNull();
   });
 
-  it("shows the search-specific empty state without the create action", () => {
+  it("shows the search-specific empty state without the create action", async () => {
     render(<CustomLinksManager />);
+    expect(await screen.findAllByText("/c/tech-deals")).not.toHaveLength(0);
     fireEvent.change(screen.getByPlaceholderText("Search custom slugs, campaigns, wallets..."), {
       target: { value: "not-found" },
     });
     expect(screen.getByText("Try adjusting your search criteria.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Generate Short Link" })).toBeNull();
+  });
+
+  it("calculates and displays real-time CVR percentages and trend indicators for active links", async () => {
+    render(<CustomLinksManager />);
+    expect(await screen.findAllByText("/c/tech-deals")).not.toHaveLength(0);
+
+    // Table headers for CVR analytics
+    expect(screen.getByText("Sales")).toBeTruthy();
+    expect(screen.getByText("CVR %")).toBeTruthy();
+    expect(screen.getByText("Trend")).toBeTruthy();
+
+    // Bento stat card for CVR
+    expect(screen.getByText("Real-time CVR")).toBeTruthy();
+
+    // Verify CVR calculation for active links
+    await waitFor(() => {
+      // link-one has 1250 clicks (conversions come only from the backend)
+      expect(screen.getByTestId("cvr-percentage-tech-deals")).toBeTruthy();
+      expect(screen.getByTestId("cvr-trend-tech-deals")).toBeTruthy();
+      expect(screen.getByTestId("sales-count-tech-deals")).toBeTruthy();
+
+      // link-two has 0 clicks -> 0.00% CVR
+      const wellnessCvr = screen.getByTestId("cvr-percentage-wellness");
+      expect(wellnessCvr.textContent).toContain("0.00%");
+    });
+  });
+
+  it("handles manual sync conversions trigger and shows feedback notification", async () => {
+    render(<CustomLinksManager />);
+
+    const syncBtn = screen.getByTestId("sync-conversions-btn");
+    await waitFor(() => expect(syncBtn.getAttribute("disabled")).toBeNull());
+
+    fireEvent.click(syncBtn);
+
+    await waitFor(() => {
+      expect(mocks.showNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "success",
+          title: "Conversion Data Synced",
+        }),
+      );
+    });
+  });
+  it("always replaces links with the live list, including an empty one (#712)", async () => {
+    mocks.fetchAllCustomLinks.mockResolvedValueOnce(sampleLinks);
+    const { unmount } = render(<CustomLinksManager />);
+    expect(await screen.findAllByText("/c/tech-deals")).not.toHaveLength(0);
+    unmount();
+
+    // Server-side the links are gone: the empty live list wins, no stale
+    // cached links are shown.
+    mocks.fetchAllCustomLinks.mockResolvedValueOnce([]);
+    render(<CustomLinksManager />);
+    expect(await screen.findByText("No custom short links found")).toBeTruthy();
+    expect(screen.queryAllByText("/c/tech-deals")).toHaveLength(0);
+  });
+
+  it("shows an error banner with config guidance when the live list fails (#712)", async () => {
+    mocks.fetchAllCustomLinks.mockRejectedValueOnce(
+      new Error(
+        "Redis store is not configured: missing required environment variable(s) " +
+          "UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN. Set UPSTASH_REDIS_REST_URL " +
+          "and UPSTASH_REDIS_REST_TOKEN in the Vercel project environment variables " +
+          "(or .env.local for local development) — then redeploy.",
+      ),
+    );
+    render(<CustomLinksManager />);
+
+    const banner = await screen.findByRole("alert");
+    expect(banner.textContent).toContain("Could not load custom links from the live store.");
+    expect(banner.textContent).toContain("UPSTASH_REDIS_REST_URL");
+    expect(banner.textContent).toContain(".env.local");
+    expect(screen.queryAllByText("/c/tech-deals")).toHaveLength(0);
   });
 });

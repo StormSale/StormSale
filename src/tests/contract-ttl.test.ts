@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { Account, SorobanDataBuilder } from "@stellar/stellar-sdk";
 import {
   calculateTTLHealth,
   formatLedgerDuration,
@@ -48,42 +49,99 @@ describe("Soroban Contract State Archival & TTL Restorer (#132)", () => {
   });
 
   describe("Contract State TTL Fetching & Alerting", () => {
-    it("should report requiresRestoration = true when TTL is below 10,000 ledgers", async () => {
-      const contractId = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
-      const info = await fetchContractInstanceTTL(contractId);
+    const contractId = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+    const caller = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 
-      expect(info.contractId).toBe(contractId);
-      expect(info.latestLedger).toBeGreaterThan(0);
-      expect(info.liveUntilLedgerSeq).toBeGreaterThan(0);
+    const fakeServer = (state: { latest: number; liveUntil: number | null }) => ({
+      getLatestLedger: vi.fn(async () => ({ sequence: state.latest })),
+      getLedgerEntries: vi.fn(async () => ({
+        latestLedger: state.latest,
+        entries: state.liveUntil === null ? [] : [{ liveUntilLedgerSeq: state.liveUntil }],
+      })),
+      getAccount: vi.fn(async () => new Account(caller, "100")),
+      simulateTransaction: vi.fn(async () => ({
+        minResourceFee: "1000",
+        latestLedger: state.latest,
+        transactionData: new SorobanDataBuilder().build(),
+        result: { auth: [] },
+      })),
+      sendTransaction: vi.fn(async () => {
+        state.liveUntil = state.latest + 500_000;
+        return { status: "PENDING", hash: "ttl-tx-hash" };
+      }),
+      getTransaction: vi.fn(async () => ({ status: "SUCCESS" })),
+    });
 
-      if (info.remainingLedgers < CRITICAL_TTL_THRESHOLD_LEDGERS) {
-        expect(info.requiresRestoration).toBe(true);
-        expect(info.status).toBe("critical");
-      }
-    }, 15000);
-  });
+    it("calculates exact remaining ledgers/days from getLedgerEntries + getLatestLedger", async () => {
+      const server = fakeServer({ latest: 1_000_000, liveUntil: 1_008_500 });
+      const info = await fetchContractInstanceTTL(contractId, server as never);
+      expect(server.getLatestLedger).toHaveBeenCalled();
+      expect(server.getLedgerEntries).toHaveBeenCalled();
+      expect(info.remainingLedgers).toBe(8_500);
+      expect(info.remainingDays).toBeCloseTo((8_500 * 5) / 86_400);
+      expect(info.requiresRestoration).toBe(true);
+      expect(info.status).toBe("critical");
+    });
 
-  describe("1-Click TTL Extension Execution", () => {
-    it("should extend state rent by up to 500,000 ledgers", async () => {
-      const contractId = "C_TEST_MOCK_CONTRACT_123456789";
+    it("reports archived when the ledger entry is missing, and throws on RPC failure", async () => {
+      const archived = await fetchContractInstanceTTL(
+        contractId,
+        fakeServer({ latest: 1_000_000, liveUntil: null }) as never,
+      );
+      expect(archived.status).toBe("archived");
+      expect(archived.remainingLedgers).toBe(0);
+
+      const failing = {
+        getLatestLedger: vi.fn(async () => {
+          throw new Error("RPC down");
+        }),
+        getLedgerEntries: vi.fn(async () => ({ latestLedger: 1, entries: [] })),
+      };
+      await expect(fetchContractInstanceTTL(contractId, failing as never)).rejects.toThrow(
+        "RPC down",
+      );
+    });
+
+    it("extends via a real signed transaction and re-queries live TTL", async () => {
+      const state = { latest: 1_000_000, liveUntil: 1_008_500 as number | null };
+      const server = fakeServer(state);
       const result = await extendContractInstanceTTL({
         contractId,
-        callerAddress: "GBZXN7PIRZGNMHGA728R3AA7UNVYDAA677",
+        callerAddress: caller,
         extendToLedgers: DEFAULT_EXTEND_LEDGERS,
-        walletType: "mock",
+        walletType: "freighter",
+        server: server as never,
+        signTransaction: async (xdr) => xdr,
+        pollIntervalMs: 0,
       });
-
       expect(result.success).toBe(true);
-      expect(result.extendedByLedgers).toBe(500000);
-      expect(result.txHash).toBeDefined();
-      expect(result.txHash.startsWith("0x")).toBe(true);
-      expect(result.newRemainingLedgers).toBe(500000);
+      expect(result.operation).toBe("extendFootprintTtl");
+      expect(result.txHash).toBe("ttl-tx-hash");
+      expect(result.newRemainingLedgers).toBe(500_000);
+      expect(server.sendTransaction).toHaveBeenCalled();
+    });
 
-      // Verify refreshed TTL status is now healthy
-      const refreshed = await fetchContractInstanceTTL(contractId);
-      expect(refreshed.remainingLedgers).toBe(500000);
-      expect(refreshed.status).toBe("healthy");
-      expect(refreshed.requiresRestoration).toBe(false);
+    it("restores archived state with restoreFootprint and rejects mock wallets", async () => {
+      const state = { latest: 1_000_000, liveUntil: null as number | null };
+      const server = fakeServer(state);
+      const result = await extendContractInstanceTTL({
+        contractId,
+        callerAddress: caller,
+        walletType: "freighter",
+        server: server as never,
+        signTransaction: async (xdr) => xdr,
+        pollIntervalMs: 0,
+      });
+      expect(result.operation).toBe("restoreFootprint");
+
+      await expect(
+        extendContractInstanceTTL({
+          contractId,
+          callerAddress: caller,
+          walletType: "mock",
+          server: server as never,
+        }),
+      ).rejects.toThrow("real wallet signature");
     });
   });
 });

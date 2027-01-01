@@ -1,11 +1,18 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { renderToString } from "react-dom/server";
+import type { ReactNode } from "react";
 import { Auditor } from "../pages/Auditor";
 import { Web3Provider } from "../context/Web3Context";
 
 const captured = vi.hoisted(() => ({
   onTabChange: undefined as undefined | ((tab: string) => void),
   onViewMerkleProof: undefined as undefined | ((saleId: string) => void),
+}));
+
+vi.mock("framer-motion", () => ({
+  motion: { div: ({ children }: { children: ReactNode }) => <div>{children}</div> },
+  AnimatePresence: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
 vi.mock("../components/shared/Sidebar", () => ({
@@ -30,19 +37,9 @@ vi.mock("../components/auditor/AuditHistory", () => ({
 
 const TAB_KEY = "stormsale.auditor.tab";
 
-const createStorage = () => {
-  const store = new Map<string, string>();
-  return {
-    getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => void store.set(key, value),
-    removeItem: (key: string) => void store.delete(key),
-    clear: () => store.clear(),
-  };
-};
-
 const renderAuditorOnTab = (tab: string) => {
   localStorage.setItem(TAB_KEY, JSON.stringify({ v: 1, value: tab }));
-  return renderToString(
+  return render(
     <Web3Provider>
       <Auditor onBack={() => {}} />
     </Web3Provider>,
@@ -51,47 +48,51 @@ const renderAuditorOnTab = (tab: string) => {
 
 describe("Auditor page — Financial Volume tab (#61)", () => {
   beforeEach(() => {
-    vi.stubGlobal("localStorage", createStorage());
+    localStorage.clear();
+    captured.onTabChange = undefined;
+    captured.onViewMerkleProof = undefined;
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
+    cleanup();
   });
 
   it("lists the Financial Volume tab in the sidebar", () => {
-    const html = renderAuditorOnTab("overview");
-    expect(html).toContain("Financial Volume");
-    expect(html).toContain("Organization scope");
+    renderAuditorOnTab("overview");
+    expect(screen.getByText("Financial Volume")).toBeTruthy();
+    expect(screen.getByText("Organization scope")).toBeTruthy();
   });
 
-  it("renders the platform volume widget on the volume tab", () => {
-    const html = renderAuditorOnTab("volume");
-    expect(html).toContain("Platform Financial Volume");
-    expect(html).toContain("Total Escrow Volume");
-    expect(html).toContain("Volume growth trend");
+  it("renders the platform volume widget on the volume tab", async () => {
+    renderAuditorOnTab("volume");
+    expect(await screen.findByText(/Platform Financial Volume/i)).toBeTruthy();
+    expect(screen.getByText(/Total Escrow Volume/i)).toBeTruthy();
+    expect(screen.getByText(/Volume growth trend/i)).toBeTruthy();
   });
 
   it.each(["verify", "history", "compliance", "network", "soc2", "privacy", "merkle"])(
     "still renders the %s tab",
     (tab) => {
-      const html = renderAuditorOnTab(tab);
-      expect(html).toContain("Organization scope");
-      expect(html).not.toContain("Platform Financial Volume");
+      renderAuditorOnTab(tab);
+      expect(screen.getByText("Organization scope")).toBeTruthy();
+      expect(screen.queryByText(/Platform Financial Volume/i)).toBeNull();
     },
   );
 
-  it("only switches to known tabs and opens merkle proofs from history", () => {
+  it("only switches to known tabs and opens merkle proofs from history", async () => {
     renderAuditorOnTab("history");
-    expect(captured.onTabChange).toBeTypeOf("function");
-    expect(captured.onViewMerkleProof).toBeTypeOf("function");
+    await waitFor(() => {
+      expect(captured.onTabChange).toBeTypeOf("function");
+      expect(captured.onViewMerkleProof).toBeTypeOf("function");
+    });
     expect(() => captured.onTabChange?.("not-a-tab")).not.toThrow();
     expect(() => captured.onTabChange?.("volume")).not.toThrow();
     expect(() => captured.onViewMerkleProof?.("SALE-1")).not.toThrow();
   });
 
   it("falls back to the overview for an unknown stored tab", () => {
-    const html = renderAuditorOnTab("does-not-exist");
-    expect(html).toContain("Organization scope");
-    expect(html).not.toContain("Platform Financial Volume");
+    renderAuditorOnTab("does-not-exist");
+    expect(screen.getByText("Organization scope")).toBeTruthy();
+    expect(screen.queryByText(/Platform Financial Volume/i)).toBeNull();
   });
 });

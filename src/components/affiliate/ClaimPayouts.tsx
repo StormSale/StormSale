@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { Button } from "../ui/button";
 import { useWeb3 } from "../../hooks/useWeb3";
+import { decodeSorobanContractError } from "../../lib/stellar";
+import { dispatchClaimPayoutEvent } from "../../lib/affiliateKpis";
 import { useNotification } from "../../context/NotificationContext";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
@@ -9,15 +11,15 @@ import {
   Clock,
   CheckCircle2,
   Layers,
-  ExternalLink,
   ShieldCheck,
   CheckSquare,
   Square,
   Sparkles,
   Loader2,
-  X,
   Repeat,
   Lock,
+  Building2,
+  ExternalLink,
 } from "lucide-react";
 import {
   type ClaimableCampaignItem,
@@ -35,7 +37,7 @@ import {
   formatTimeUntilReset,
 } from "../../lib/payoutCap";
 import { loadAffiliatePreferences, shouldDeliverAffiliateNotification } from "./AffiliateSettings";
-import { resolveActiveSplitPlan, formatStroopsAsXlm } from "../../lib/commissionSplit";
+import { resolveActiveSplitPlan } from "../../lib/commissionSplit";
 import {
   type AutoSwapConfig,
   type SwapToken,
@@ -47,19 +49,55 @@ import {
   isAffiliatePaused,
   fetchAuthoritativeAffiliatePauseState,
 } from "../../lib/fraudRiskEngine";
+import {
+  buildTaxStatus,
+  computeWithholding,
+  isTaxFormRequired,
+  loadTaxStatus,
+  resolveWithholdingPct,
+  saveTaxStatus,
+  type TaxFormInput,
+  type TaxStatus,
+} from "../../lib/taxCompliance";
+import { TaxFormModal } from "./TaxFormModal";
+import { TaxStatusBanner } from "./TaxStatusBanner";
 import { motion, AnimatePresence } from "framer-motion";
+import { Sep24WithdrawModal } from "./Sep24WithdrawModal";
+import { BatchClaimReceiptModal } from "../../features/b2c/payouts/BatchClaimReceiptModal";
+
+const DEFAULT_XLM_USD_RATE = 0.125;
 
 const SWAP_TARGET_TOKENS: SwapToken[] = ["USDC", "EURC", "XLM"];
 const SLIPPAGE_PRESETS = [50, 100, 300];
 
-export const ClaimPayouts = () => {
-  const { userAddress, batchClaimPayoutsOnChain, claimPayoutOnChain } = useWeb3();
+export interface ClaimPayoutsProps {
+  /** Overrides the earnings figure used for the tax-form threshold (USD). */
+  cumulativeEarningsUsd?: number;
+}
+
+export const ClaimPayouts = ({ cumulativeEarningsUsd }: ClaimPayoutsProps) => {
+  const {
+    userAddress,
+    connectorType,
+    batchClaimPayoutsOnChain,
+    claimPayoutOnChain,
+    refreshBalances,
+    isContractPaused,
+  } = useWeb3();
+  const isPaused = Boolean(isContractPaused);
   const { showNotification } = useNotification();
+
+  // Affiliate tax compliance (Issue #457)
+  const [submittedTaxStatus, setSubmittedTaxStatus] = useState<TaxStatus | null>(null);
+  const [taxModalRequested, setTaxModalRequested] = useState(false);
+  const [taxPromptDismissed, setTaxPromptDismissed] = useState(false);
+  const taxStatus = submittedTaxStatus ?? loadTaxStatus(userAddress || "");
 
   const [campaigns, setCampaigns] = useState<ClaimableCampaignItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [isBatchClaiming, setIsBatchClaiming] = useState(false);
   const [claimingId, setClaimingId] = useState<number | null>(null);
+  const [claimedTxHashes, setClaimedTxHashes] = useState<Record<number, string>>({});
   const [receipt, setReceipt] = useState<BatchClaimReceipt | null>(null);
 
   const [isFrozen, setIsFrozen] = useState(() =>
@@ -86,6 +124,9 @@ export const ClaimPayouts = () => {
   const [targetToken, setTargetToken] = useState<SwapToken>("USDC");
   const [maxSlippageBps, setMaxSlippageBps] = useState(100);
 
+  // SEP-0024 Fiat Payout Bridge (Issue #137)
+  const [sep24ModalOpen, setSep24ModalOpen] = useState(false);
+
   // Daily Commission Payout Cap per Affiliate per 24-Hour Window (Issue #156)
   const DAILY_PAYOUT_CAP_XLM = 1000;
   const [current24hVolume, setCurrent24hVolume] = useState<number>(0);
@@ -108,14 +149,16 @@ export const ClaimPayouts = () => {
 
   useEffect(() => {
     async function loadClaims() {
-      const data = await fetchAffiliateMaturedClaims(userAddress || "");
+      const data = await fetchAffiliateMaturedClaims(userAddress || "", {
+        connectorType: connectorType ?? undefined,
+      });
       setCampaigns(data);
       // Select all matured campaigns by default
       const matured = data.filter((c) => c.status === "matured").map((c) => c.campaignId);
       setSelectedIds(matured);
     }
     loadClaims();
-  }, [userAddress]);
+  }, [userAddress, connectorType]);
 
   const selectedCampaigns = campaigns.filter((c) => selectedIds.includes(c.campaignId));
   const totalWithdrawableXlm = calculateTotalClaimableXlm(selectedCampaigns);
@@ -124,6 +167,29 @@ export const ClaimPayouts = () => {
     .reduce((acc, c) => acc + c.claimableXlm, 0);
   const isBatchBelowMin = isBelowMinClaimThreshold(totalWithdrawableXlm, "XLM");
   const maturedCount = campaigns.filter((c) => c.status === "matured").length;
+
+  const earningsUsd =
+    cumulativeEarningsUsd ??
+    campaigns.reduce((sum, c) => sum + c.claimableXlm, 0) * DEFAULT_XLM_USD_RATE;
+  const taxFormRequired = isTaxFormRequired(earningsUsd, taxStatus);
+  const withholdingPct = resolveWithholdingPct(earningsUsd, taxStatus);
+  const withholding = computeWithholding(totalWithdrawableXlm, withholdingPct);
+
+  // Prompt once when cumulative earnings cross the regulatory threshold.
+  const isTaxModalOpen = taxModalRequested || (taxFormRequired && !taxPromptDismissed);
+
+  const closeTaxModal = () => {
+    setTaxModalRequested(false);
+    setTaxPromptDismissed(true);
+  };
+
+  const handleTaxFormSubmit = (input: TaxFormInput) => {
+    const status = buildTaxStatus(input);
+    saveTaxStatus(userAddress || "", status);
+    setSubmittedTaxStatus(status);
+    setTaxModalRequested(false);
+    setTaxPromptDismissed(true);
+  };
 
   // Build the auto-swap config from current selections. Disabled when the
   // affiliate targets XLM (their native payout) or has the toggle off.
@@ -169,6 +235,15 @@ export const ClaimPayouts = () => {
         type: "error",
         title: "Below Minimum Claim",
         message: `Minimum claimable balance is ${getMinClaimThreshold("XLM")} XLM.`,
+      });
+      return;
+    }
+
+    if (isPaused) {
+      showNotification({
+        type: "error",
+        title: "Protocol Paused",
+        message: "Payout claims are disabled while the contract is paused.",
       });
       return;
     }
@@ -228,6 +303,7 @@ export const ClaimPayouts = () => {
         prev.map((c) => (selectedIds.includes(c.campaignId) ? { ...c, status: "claimed" } : c)),
       );
       setSelectedIds([]);
+      dispatchClaimPayoutEvent({ txHash: resultReceipt.txHash });
 
       if (shouldDeliverAffiliateNotification("payout")) {
         const swapNote = resultReceipt.autoSwap
@@ -238,9 +314,6 @@ export const ClaimPayouts = () => {
           title: "Batch Commission Claim Settled!",
           message: `Claimed ${resultReceipt.totalClaimedXlm} XLM across ${resultReceipt.itemizedClaims.length} campaigns in 1 transaction.${swapNote}`,
           confetti: true,
-          receiptTxHash: resultReceipt.txHash,
-          actionLabel: "View Receipt",
-          onViewReceipt: () => setReceipt(resultReceipt),
         });
       }
     } catch (err: any) {
@@ -257,6 +330,15 @@ export const ClaimPayouts = () => {
 
   // Individual campaign claim fallback
   const handleSingleClaim = async (campaignId: number) => {
+    if (isPaused) {
+      showNotification({
+        type: "error",
+        title: "Protocol Paused",
+        message: "Payout claims are disabled while the contract is paused.",
+      });
+      return;
+    }
+
     if (isFrozen) {
       showNotification({
         type: "error",
@@ -299,27 +381,32 @@ export const ClaimPayouts = () => {
     });
 
     try {
-      const res = await claimPayoutOnChain(campaignId, target?.assetCode);
+      const res = await claimPayoutOnChain(campaignId, target?.assetCode, claimAmount);
       recordAffiliateClaim(userAddress || "", campaignId, claimAmount);
       refreshQuota();
+      const txHash = res.txHash;
+      if (txHash) {
+        setClaimedTxHashes((prev) => ({ ...prev, [campaignId]: txHash }));
+      }
       setCampaigns((prev) =>
         prev.map((c) => (c.campaignId === campaignId ? { ...c, status: "claimed" } : c)),
       );
+      void refreshBalances?.();
+      dispatchClaimPayoutEvent({ txHash: res.txHash, campaignId });
       if (shouldDeliverAffiliateNotification("payout")) {
         showNotification({
           type: "success",
           title: "Commission Paid Out!",
           message: `Settled on Stellar ledger. Tx: ${res.txHash ? res.txHash.slice(0, 10) + "..." : "Confirmed"}`,
           confetti: true,
-          receiptTxHash: res.txHash,
-          actionLabel: "View Receipt",
+          receiptTxHash: res.txHash || undefined,
         });
       }
     } catch (err: any) {
       showNotification({
         type: "error",
         title: "Claim Failed",
-        message: err.message || "Failed to claim commission.",
+        message: decodeSorobanContractError(err) || "Failed to claim commission.",
       });
     } finally {
       setClaimingId(null);
@@ -358,6 +445,18 @@ export const ClaimPayouts = () => {
           </div>
         </div>
       )}
+
+      {/* Tax form status banner (Issue #457) */}
+      <TaxStatusBanner
+        status={taxStatus}
+        required={taxFormRequired}
+        onOpenForm={() => setTaxModalRequested(true)}
+      />
+      <TaxFormModal
+        isOpen={isTaxModalOpen}
+        onClose={closeTaxModal}
+        onSubmit={handleTaxFormSubmit}
+      />
 
       {/* 24-Hour Rolling Commission Payout Quota Banner (Issue #156) */}
       <div
@@ -459,6 +558,18 @@ export const ClaimPayouts = () => {
                 {selectedCampaigns.length} Campaign{selectedCampaigns.length !== 1 ? "s" : ""}{" "}
                 Selected
               </div>
+              {withholdingPct > 0 && (
+                <div
+                  className="text-[11px] text-amber-300 mt-2 space-y-0.5"
+                  data-testid="withholding-summary"
+                >
+                  <div data-testid="withholding-pct">Tax withholding: {withholdingPct}%</div>
+                  <div data-testid="withholding-net">
+                    Withheld {withholding.withheldXlm.toFixed(2)} XLM · Net{" "}
+                    {withholding.netXlm.toFixed(2)} XLM
+                  </div>
+                </div>
+              )}
             </div>
 
             <Button
@@ -467,7 +578,11 @@ export const ClaimPayouts = () => {
               loading={isBatchClaiming}
               cooldown
               disabled={
-                isBatchClaiming || selectedCampaigns.length === 0 || isFrozen || isBatchBelowMin
+                isBatchClaiming ||
+                selectedCampaigns.length === 0 ||
+                isFrozen ||
+                isPaused ||
+                isBatchBelowMin
               }
               className={`w-full rounded-2xl text-white font-extrabold text-sm h-13 px-6 transition-transform border-0 ${
                 isFrozen
@@ -495,6 +610,18 @@ export const ClaimPayouts = () => {
                   </span>
                 </>
               )}
+            </Button>
+
+            {/* SEP-0024 Fiat Payout Bridge (Issue #137) â€“ AC1 */}
+            <Button
+              variant="outline"
+              onClick={() => setSep24ModalOpen(true)}
+              disabled={isFrozen || !userAddress}
+              className="w-full rounded-2xl border-2 border-indigo-400/40 dark:border-indigo-600/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 font-bold text-xs h-10 transition-colors"
+              data-testid="btn-sep24-withdraw"
+            >
+              <Building2 className="w-4 h-4 mr-2" />
+              Withdraw to Local Bank (SEP-0024)
             </Button>
           </div>
         </div>
@@ -760,6 +887,16 @@ export const ClaimPayouts = () => {
                         </div>
                         <div className="text-[11px] font-mono text-zinc-500 mt-0.5">
                           ID #{camp.campaignId} • Clearing: {camp.clearingPeriodDays}d window
+                          {camp.status === "pending_audit" && (
+                            <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300 font-semibold">
+                              Awaiting Auditor Approval
+                            </span>
+                          )}
+                          {(camp.status === "in_clearing" || camp.status === "clearing") && (
+                            <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300 font-semibold">
+                              In Clearing
+                            </span>
+                          )}
                         </div>
                       </TableCell>
 
@@ -795,41 +932,55 @@ export const ClaimPayouts = () => {
                       </TableCell>
 
                       <TableCell className="py-4 pr-6 text-right">
-                        <Button
-                          size="sm"
-                          loading={claimingId === camp.campaignId}
-                          cooldown
-                          disabled={
-                            !isMatured ||
-                            isBelowMinClaimThreshold(camp.claimableXlm, camp.assetCode) ||
-                            claimingId === camp.campaignId ||
-                            isBatchClaiming ||
-                            isFrozen
-                          }
-                          onClick={() => handleSingleClaim(camp.campaignId)}
-                          className={`rounded-xl text-xs font-semibold h-8 px-3 transition-colors ${
-                            isFrozen
-                              ? "bg-zinc-800 text-zinc-400 cursor-not-allowed opacity-70"
-                              : isMatured
-                                ? "bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white"
-                                : "bg-slate-100 dark:bg-zinc-800 text-zinc-400 cursor-not-allowed"
-                          }`}
-                          data-testid={`btn-claim-single-${camp.campaignId}`}
-                        >
-                          {isFrozen ? (
-                            <>
-                              <Lock className="w-3 h-3 mr-1 text-rose-400" />
-                              <span>Frozen</span>
-                            </>
-                          ) : (
-                            <>
-                              <Zap className="w-3 h-3 mr-1" />
-                              <span>
-                                {claimingId === camp.campaignId ? "Claiming..." : "Claim Single"}
-                              </span>
-                            </>
-                          )}
-                        </Button>
+                        {isClaimed && claimedTxHashes[camp.campaignId] ? (
+                          <a
+                            href={`https://stellar.expert/explorer/testnet/tx/${encodeURIComponent(claimedTxHashes[camp.campaignId])}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                            data-testid={`tx-link-${camp.campaignId}`}
+                          >
+                            <span>View Tx</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        ) : (
+                          <Button
+                            size="sm"
+                            loading={claimingId === camp.campaignId}
+                            cooldown
+                            disabled={
+                              !isMatured ||
+                              isBelowMinClaimThreshold(camp.claimableXlm, camp.assetCode) ||
+                              claimingId === camp.campaignId ||
+                              isBatchClaiming ||
+                              isFrozen ||
+                              isPaused
+                            }
+                            onClick={() => handleSingleClaim(camp.campaignId)}
+                            className={`rounded-xl text-xs font-semibold h-8 px-3 transition-colors ${
+                              isFrozen
+                                ? "bg-zinc-800 text-zinc-400 cursor-not-allowed opacity-70"
+                                : isMatured
+                                  ? "bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white"
+                                  : "bg-slate-100 dark:bg-zinc-800 text-zinc-400 cursor-not-allowed"
+                            }`}
+                            data-testid={`btn-claim-single-${camp.campaignId}`}
+                          >
+                            {isFrozen ? (
+                              <>
+                                <Lock className="w-3 h-3 mr-1 text-rose-400" />
+                                <span>Frozen</span>
+                              </>
+                            ) : (
+                              <>
+                                <Zap className="w-3 h-3 mr-1" />
+                                <span>
+                                  {claimingId === camp.campaignId ? "Claiming..." : "Claim Single"}
+                                </span>
+                              </>
+                            )}
+                          </Button>
+                        )}
                       </TableCell>
                     </TableRow>
                   );
@@ -842,180 +993,15 @@ export const ClaimPayouts = () => {
 
       {/* Success Modal Itemizing Claimed Amounts */}
       <AnimatePresence>
-        {receipt && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
-            {/* Backdrop */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setReceipt(null)}
-              className="fixed inset-0 bg-black/70 backdrop-blur-md"
-            />
-
-            {/* Modal */}
-            <motion.div
-              initial={{ scale: 0.95, opacity: 0, y: 15 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.95, opacity: 0, y: 15 }}
-              className="relative w-full max-w-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-6 z-10 my-auto"
-            >
-              <div className="flex items-start justify-between">
-                <div className="flex items-center space-x-3">
-                  <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-                    <CheckCircle2 className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h3 className="text-xl font-black text-zinc-900 dark:text-white">
-                      Batch Payout Complete!
-                    </h3>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                      Settled on Stellar Ledger in a single transaction.
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setReceipt(null)}
-                  className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-white"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* Total Summary */}
-              <div className="p-4 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 rounded-2xl text-center space-y-1">
-                <div className="text-xs uppercase font-extrabold text-emerald-700 dark:text-emerald-400">
-                  Total Commission Received
-                </div>
-                <div className="text-3xl font-black text-emerald-900 dark:text-emerald-200">
-                  +{receipt.totalClaimedXlm.toFixed(2)} XLM
-                </div>
-                <div className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
-                  Transaction: {receipt.txHash.slice(0, 12)}...{receipt.txHash.slice(-8)}
-                </div>
-              </div>
-
-              {/* Itemized Breakdown Table */}
-              <div className="space-y-2">
-                <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">
-                  Itemized Campaign Breakdown ({receipt.itemizedClaims.length} Campaigns)
-                </div>
-                <div className="rounded-2xl border border-slate-100 dark:border-zinc-800 overflow-hidden divide-y divide-slate-100 dark:divide-zinc-800">
-                  {receipt.itemizedClaims.map((item) => (
-                    <div
-                      key={item.campaignId}
-                      className="p-3.5 flex items-center justify-between text-xs bg-slate-50/50 dark:bg-zinc-900/50"
-                    >
-                      <div>
-                        <div className="font-bold text-zinc-900 dark:text-white">
-                          {item.campaignName}
-                        </div>
-                        <div className="text-[11px] font-mono text-zinc-500">
-                          Campaign #{item.campaignId}
-                        </div>
-                      </div>
-                      <div className="font-mono font-black text-sm text-indigo-600 dark:text-indigo-400">
-                        +{item.claimedXlm.toFixed(2)} XLM
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Auto-Split Payment Operations Breakdown (#167) */}
-              {receipt.splitAllocations && receipt.splitAllocations.length > 0 && (
-                <div className="space-y-2">
-                  <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">
-                    Auto-Split Payment Operations ({receipt.paymentOperationCount} ops • same
-                    transaction)
-                  </div>
-                  <div className="rounded-2xl border border-sky-100 dark:border-sky-900/50 overflow-hidden divide-y divide-sky-100 dark:divide-sky-900/40 bg-sky-50/40 dark:bg-sky-950/10">
-                    {receipt.splitAllocations.map((alloc, i) => (
-                      <div
-                        key={`${alloc.address}-${i}`}
-                        className="p-3.5 flex items-center justify-between text-xs"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-bold text-zinc-900 dark:text-white flex items-center gap-2">
-                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300">
-                              Op #{receipt.itemizedClaims.length + i + 1}
-                            </span>
-                            <span className="truncate">{alloc.label || "Destination"}</span>
-                          </div>
-                          <div className="text-[11px] font-mono text-zinc-500 mt-1">
-                            {alloc.address.slice(0, 6)}...{alloc.address.slice(-4)} •{" "}
-                            {alloc.percentage}% • balance after payout:{" "}
-                            {formatStroopsAsXlm(BigInt(alloc.amountStroops))} XLM
-                          </div>
-                        </div>
-                        <div className="font-mono font-black text-sm text-sky-700 dark:text-sky-300 ml-3 shrink-0">
-                          +{alloc.amountXlm.toFixed(2)} XLM
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Auto-Swap on Claim settlement breakdown (#127) */}
-              {receipt.autoSwap && (
-                <div className="space-y-2">
-                  <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">
-                    Atomic Cross-DEX Swap ({receipt.autoSwap.routerName} •{" "}
-                    {receipt.autoSwap.hopCount} hop{receipt.autoSwap.hopCount === 1 ? "" : "s"})
-                  </div>
-                  <div className="rounded-2xl border border-sky-100 dark:border-sky-900/50 bg-sky-50/40 dark:bg-sky-950/10 p-4 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-500 dark:text-zinc-400">Swapped in</span>
-                      <span className="font-mono font-bold text-zinc-900 dark:text-white">
-                        {receipt.autoSwap.amountIn} {receipt.autoSwap.tokenIn}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-500 dark:text-zinc-400">Received (est.)</span>
-                      <span className="font-mono font-black text-sky-700 dark:text-sky-300">
-                        {receipt.autoSwap.expectedOut} {receipt.autoSwap.tokenOut}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-500 dark:text-zinc-400">
-                        Minimum out ({(receipt.autoSwap.maxSlippageBps / 100).toFixed(2)}% slippage)
-                      </span>
-                      <span className="font-mono font-bold text-zinc-700 dark:text-zinc-300">
-                        {receipt.autoSwap.minimumOut} {receipt.autoSwap.tokenOut}
-                      </span>
-                    </div>
-                    <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 pt-1 border-t border-sky-100 dark:border-sky-900/40">
-                      Path: {receipt.autoSwap.footprint.join(" → ")}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Explorer Link & Close Button */}
-              <div className="pt-2 flex items-center justify-between">
-                <a
-                  href={`https://stellar.expert/explorer/testnet/tx/${receipt.txHash}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center"
-                >
-                  <span>Verify on Stellar Expert</span>
-                  <ExternalLink className="w-3.5 h-3.5 ml-1" />
-                </a>
-
-                <Button
-                  onClick={() => setReceipt(null)}
-                  className="rounded-xl bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white text-xs font-bold px-5 h-9"
-                >
-                  Done
-                </Button>
-              </div>
-            </motion.div>
-          </div>
-        )}
+        {receipt && <BatchClaimReceiptModal receipt={receipt} onClose={() => setReceipt(null)} />}
+        {/* SEP-0024 Hosted Fiat Payout Bridge Modal (Issue #137) â€“ AC2 & AC3 */}
+        <Sep24WithdrawModal
+          open={sep24ModalOpen}
+          onClose={() => setSep24ModalOpen(false)}
+          userAddress={userAddress ?? ""}
+          assetCode="USDC"
+          data-testid="sep24-withdraw-modal-root"
+        />
       </AnimatePresence>
     </div>
   );

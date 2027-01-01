@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { InputField } from "../../components/ui/input-group";
@@ -20,7 +20,26 @@ import {
   isPlainDecimalAmount,
 } from "../../lib/validation";
 import { CONTRACT_ADDRESSES } from "../../config/contracts";
-import { formatStellarAddress } from "../../lib/stellar";
+import {
+  createTargetedCampaignContractCall,
+  decodeSorobanContractError,
+  formatStellarAddress,
+  parseUnitsToBigInt,
+  verifyCampaignCreationTx,
+  type AudienceType,
+} from "../../lib/stellar";
+import { postCampaignMetadata } from "../../lib/api";
+import {
+  announceCampaignsChanged,
+  canCreateCampaigns,
+  fundingBreakdown,
+} from "../../lib/advertiserLive";
+import { useCreateCampaignFee, useOnChainRole } from "../../hooks/useAdvertiserLive";
+import {
+  AdvertiserRoleBanner,
+  CampaignReceiptCard,
+  FundingBreakdownPanel,
+} from "./AdvertiserLivePanels";
 import {
   Zap,
   Target,
@@ -39,7 +58,22 @@ import {
   Wallet,
 } from "lucide-react";
 import { setCampaignVisibility } from "../../lib/campaignAccess";
-import { SUPPORTED_ESCROW_ASSETS } from "../../config/stellar";
+import { publishCampaignPolicy } from "../../lib/applicationsApi";
+import {
+  MAX_COMMISSION_TIERS,
+  MOCK_TIER_SCOPE,
+  buildCommissionTierMetadata,
+  clearPendingCommissionTiers,
+  getAllPendingCommissionTiers,
+  normalizeTxHash,
+  restorePendingCommissionTiers,
+  savePendingCommissionTiers,
+  validateCommissionTiers,
+  type CommissionTier,
+  type CommissionTierScope,
+  type PendingCommissionTiers,
+} from "../../lib/commissionTiers";
+import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../../config/stellar";
 import type { SupportedEscrowAssetCode } from "../../config/stellar";
 import { LandingVariantConfig } from "./LandingVariantConfig";
 import type { LandingPageVariant } from "../../utils/abTesting";
@@ -74,6 +108,20 @@ export const toStroops = (value: string | number): bigint => {
   return BigInt(whole) * 10n ** BigInt(STROOPS_PER_XLM_DIGITS) + BigInt(frac);
 };
 
+/**
+ * A wallet approval the user definitively rejected (declined in the wallet)
+ * vs an unknown outcome (network/timeout — the approval may have landed).
+ * Only definitive rejections may clear a retained pending tier record.
+ */
+export const isDefinitiveWalletRejection = (error: unknown): boolean => {
+  const record = error as { code?: unknown; name?: unknown; message?: unknown } | null;
+  if (record?.code === 4001 || record?.code === "ACTION_REJECTED") return true;
+  const text = `${record?.name ?? ""} ${record?.message ?? String(error ?? "")}`.toLowerCase();
+  return /user (rejected|denied|cancelled|canceled|declined)|rejected by user|request rejected|transaction rejected by user|action_rejected/.test(
+    text,
+  );
+};
+
 export type FlowStep =
   "idle" | "checking" | "approving" | "approved" | "creating" | "success" | "error";
 
@@ -82,6 +130,9 @@ export const CreateCampaignForm = () => {
   const [commissionRate, setCommissionRate] = useState("");
   const [clearingPeriod, setClearingPeriod] = useState("");
   const [campaignName, setCampaignName] = useState("");
+  const [campaignDescription, setCampaignDescription] = useState("");
+  const [productUrl, setProductUrl] = useState("");
+  const [brand, setBrand] = useState("");
   const [budget, setBudget] = useState("");
   const [dailyPayoutCap, setDailyPayoutCap] = useState("");
   const [attributionModel, setAttributionModel] = useState<"last_click" | "first_click">(
@@ -94,14 +145,31 @@ export const CreateCampaignForm = () => {
   // Private campaigns require affiliates to apply and be approved before they
   // can generate tracking links or be credited with sales.
   const [isPrivate, setIsPrivate] = useState(false);
+  const [audienceType, setAudienceType] = useState<AudienceType>("B2C");
+  // Tiered commissions (#102): optional performance tiers above the base
+  // rate. Rows stay as strings while editing; they are parsed and validated
+  // with validateCommissionTiers at submit time.
+  const [tiersEnabled, setTiersEnabled] = useState(false);
+  const [tierRows, setTierRows] = useState<{ minSales: string; ratePercent: string }[]>([
+    { minSales: "100", ratePercent: "" },
+  ]);
+  // Tier schedules retained for save-only recovery when a campaign was
+  // created but the metadata save did not complete (see lib/commissionTiers).
+  // One record per creation attempt: attempts never overwrite or clear
+  // each other, so this is a list with per-attempt recovery inputs.
+  const [pendingTiers, setPendingTiers] = useState<PendingCommissionTiers[]>([]);
+  const [recoveryInputs, setRecoveryInputs] = useState<
+    Record<string, { campaignId: string; txHash: string }>
+  >({});
   const [abTestingEnabled, setAbTestingEnabled] = useState(false);
   const [landingVariants, setLandingVariants] = useState<LandingPageVariant[]>([
     { id: "var_a", name: "Variant A (Control)", url: "https://", weight: 50 },
     { id: "var_b", name: "Variant B (Promo)", url: "https://", weight: 50 },
   ]);
   const [lastCreatedCampaign, setLastCreatedCampaign] = useState<{
-    campaignId: number;
+    campaignId: number | null;
     txHash?: string;
+    asset: SupportedEscrowAssetCode;
   } | null>(null);
 
   const [assetAllowances, setAssetAllowances] = useState<Record<SupportedEscrowAssetCode, number>>({
@@ -114,6 +182,7 @@ export const CreateCampaignForm = () => {
     createCampaignOnChain,
     isConnected,
     userAddress,
+    connectorType,
     xlmBalance,
     tokenAllowance,
     refreshTokenAllowance,
@@ -122,6 +191,86 @@ export const CreateCampaignForm = () => {
     isMultiSigAccount,
     openMultiSigModal,
   } = useWeb3();
+  const isSigningWallet =
+    connectorType === "freighter" ||
+    connectorType === "albedo" ||
+    connectorType === "xbull" ||
+    connectorType === "ledger" ||
+    connectorType === "passkey";
+  const isLiveWallet = Boolean(isConnected && userAddress && isSigningWallet);
+  // Tier records are scoped to their deployment; mock/demo records are kept
+  // separate so a synthetic campaign id can never collide with a live one.
+  const tierScope: CommissionTierScope = isLiveWallet
+    ? { kind: "live", network: STELLAR_CONFIG.network, contractId: STELLAR_CONFIG.contractId }
+    : MOCK_TIER_SCOPE;
+  const tierScopeKey =
+    tierScope.kind === "mock" ? "mock" : `live:${tierScope.network}:${tierScope.contractId}`;
+
+  // Merge freshly read / newly retained records into the in-memory list by
+  // attempt id. In-memory records for this advertiser + deployment are
+  // never dropped by a reload: if storage cannot be read, recovery must
+  // stay visible instead of disappearing.
+  // Current advertiser/scope for async merges: a submit that began under a
+  // previous wallet must not resurrect its records into the new wallet's
+  // recovery state, so merges check refs, not captured render values.
+  const currentAdvertiserRef = useRef(userAddress);
+  const currentTierScopeKeyRef = useRef(tierScopeKey);
+  // Refs are only read from effects/async merges, so publish the committed
+  // advertiser/scope after commit instead of mutating during render (a
+  // discarded/concurrent render must not leak its wallet into merges).
+  useLayoutEffect(() => {
+    currentAdvertiserRef.current = userAddress;
+    currentTierScopeKeyRef.current = tierScopeKey;
+  }, [userAddress, tierScopeKey]);
+  const mergePendingTiers = (incoming: PendingCommissionTiers[]) => {
+    const advertiser = currentAdvertiserRef.current;
+    const scopeKey = currentTierScopeKeyRef.current;
+    const matchesCurrent = (record: PendingCommissionTiers) => {
+      const recordScopeKey =
+        record.scope.kind === "mock"
+          ? "mock"
+          : `live:${record.scope.network}:${record.scope.contractId}`;
+      return record.advertiser === advertiser && recordScopeKey === scopeKey;
+    };
+    setPendingTiers((previous) => {
+      const byAttempt = new Map<string, PendingCommissionTiers>();
+      for (const record of previous) {
+        if (matchesCurrent(record)) byAttempt.set(record.attemptId, record);
+      }
+      for (const record of incoming) {
+        if (matchesCurrent(record)) byAttempt.set(record.attemptId, record);
+      }
+      return [...byAttempt.values()].sort((a, b) => a.createdAt - b.createdAt);
+    });
+  };
+
+  useEffect(() => {
+    // Recovery state is scoped to advertiser + deployment: switching
+    // wallet/network must never show (or act on) the previous
+    // advertiser's pending banners or typed recovery inputs.
+    setRecoveryInputs({});
+    if (!userAddress) {
+      setPendingTiers([]);
+      return;
+    }
+    setPendingTiers((previous) =>
+      previous.filter((record) => {
+        const recordScopeKey =
+          record.scope.kind === "mock"
+            ? "mock"
+            : `live:${record.scope.network}:${record.scope.contractId}`;
+        return record.advertiser === userAddress && recordScopeKey === tierScopeKey;
+      }),
+    );
+    try {
+      mergePendingTiers(getAllPendingCommissionTiers(userAddress, tierScope));
+    } catch {
+      // Storage could not be read: keep whatever recovery records are
+      // already in memory rather than clearing the banner.
+    }
+    // tierScope is derived from tierScopeKey; depend on the stable key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userAddress, tierScopeKey]);
   const { showNotification } = useNotification();
   const { hasCapability, currentRole } = useOrganization();
   const canCreateCampaign = hasCapability("campaign:create");
@@ -174,6 +323,60 @@ export const CreateCampaignForm = () => {
     isValidBudget &&
     toStroops(budget) > toStroops(spendableXlm);
   const isReserveBlocked = isReservePending || exceedsSpendable;
+
+  // #694: create_campaign rejects wallets without the on-chain Advertiser
+  // (or Admin) role, so check it before the user signs anything.
+  const onChainRole = useOnChainRole(userAddress);
+  const isRoleBlocked =
+    onChainRole.status === "ready" && !!onChainRole.role && !canCreateCampaigns(onChainRole.role);
+
+  // #697: dry-run create_campaign for the network fee and check that
+  // spendable XLM covers budget + fee, not the budget alone.
+  const commissionNum = Number(commissionRate);
+  const clearingNum = Number(clearingPeriod);
+  const feeArgs = useMemo(
+    () =>
+      isConnected &&
+      userAddress &&
+      isValidBudget &&
+      commissionNum > 0 &&
+      commissionNum <= 100 &&
+      Number.isInteger(clearingNum) &&
+      clearingNum > 0
+        ? {
+            advertiser: userAddress,
+            commissionRatePercent: commissionNum,
+            clearingPeriodSecs: clearingNum,
+            budgetStroops: parseUnitsToBigInt(
+              budget,
+              SUPPORTED_ESCROW_ASSETS[selectedAsset].decimals,
+            ),
+            audience: audienceType,
+          }
+        : null,
+    [
+      isConnected,
+      userAddress,
+      isValidBudget,
+      commissionNum,
+      clearingNum,
+      budget,
+      selectedAsset,
+      audienceType,
+    ],
+  );
+  const feeEstimate = useCreateCampaignFee(isRoleBlocked ? null : feeArgs);
+  const breakdown =
+    feeArgs && feeEstimate.status === "ready" && feeEstimate.feeStroops !== null && isReserveReady
+      ? fundingBreakdown({
+          budgetStroops: feeArgs.budgetStroops,
+          feeStroops: feeEstimate.feeStroops,
+          spendableXlm,
+          budgetIsXlm: isXlmBudget,
+        })
+      : null;
+  const isFeeBlocked = !!breakdown && !breakdown.sufficient;
+  const isLiveBlocked = isRoleBlocked || isFeeBlocked;
 
   // Max must never offer an amount that could break the real reserve, so it is
   // unavailable while live Horizon data is missing (subentries unknown).
@@ -271,7 +474,7 @@ export const CreateCampaignForm = () => {
       showNotification({
         type: "error",
         title: "Approval Failed",
-        message: error.message || "Failed to approve token allowance",
+        message: decodeSorobanContractError(error) || "Failed to approve token allowance",
       });
       setFlowStep("error");
     }
@@ -312,11 +515,42 @@ export const CreateCampaignForm = () => {
       return;
     }
 
+    // Tiered commissions: validate the tier table against the base rate
+    // before any wallet interaction, so a bad table never reaches signing.
+    const parsedTiers: CommissionTier[] = tiersEnabled
+      ? tierRows.map((row) => ({
+          minSales: Number(row.minSales),
+          ratePercent: Number(row.ratePercent),
+        }))
+      : [];
+    if (tiersEnabled) {
+      const tierErrors = validateCommissionTiers(Number(result.data.commissionRate), parsedTiers);
+      if (tierErrors.length > 0) {
+        setErrors({ commissionTiers: tierErrors[0] });
+        showNotification({
+          type: "error",
+          title: "Validation Error",
+          message: tierErrors[0],
+        });
+        return;
+      }
+    }
+
     if (!isConnected) {
       showNotification({
         type: "error",
         title: "Wallet Not Connected",
         message: "Please connect your Freighter wallet first",
+      });
+      return;
+    }
+
+    if (!isSigningWallet) {
+      showNotification({
+        type: "error",
+        title: "Signing Wallet Required",
+        message:
+          "Campaign creation requires a signing wallet (Freighter, Albedo, xBull, Ledger, or Passkey). Read-only and demo connections cannot create campaigns.",
       });
       return;
     }
@@ -340,6 +574,55 @@ export const CreateCampaignForm = () => {
       return;
     }
 
+    if (isRoleBlocked) {
+      showNotification({
+        type: "error",
+        title: "Advertiser Role Required",
+        message: `This wallet's on-chain role is ${onChainRole.role}. Ask a StormSale admin to grant the Advertiser role before creating a campaign.`,
+      });
+      return;
+    }
+
+    if (isFeeBlocked && breakdown) {
+      showNotification({
+        type: "error",
+        title: "Insufficient XLM for Budget + Fee",
+        message: `You need ${formatXlm(breakdown.shortfallXlm)} more spendable XLM to cover the budget and the estimated network fee.`,
+      });
+      return;
+    }
+
+    // Retain the tier schedule only after every pre-creation check above
+    // has passed (validation, wallet, reserve, role, fee), but before the
+    // escrow commits: if creation or the
+    // metadata save is interrupted, the pending record lets the advertiser
+    // restore the tiers against the confirmed campaign without funding a
+    // second escrow. If it cannot be retained, stop before signing.
+    let pendingTierRecord: PendingCommissionTiers | null = null;
+    if (tiersEnabled && parsedTiers.length > 0 && userAddress) {
+      try {
+        pendingTierRecord = savePendingCommissionTiers({
+          campaignId: null,
+          campaignName: result.data.campaignName,
+          advertiser: userAddress,
+          baseRatePercent: Number(result.data.commissionRate),
+          tiers: parsedTiers,
+          scope: tierScope,
+        });
+        mergePendingTiers([pendingTierRecord]);
+      } catch (pendingError: unknown) {
+        showNotification({
+          type: "error",
+          title: "Commission Tiers Could Not Be Retained",
+          message: `Your tier schedule could not be stored for recovery (${
+            pendingError instanceof Error ? pendingError.message : "unknown error"
+          }), so the campaign was not created. Fix storage access and try again, or disable tiers.`,
+        });
+        return;
+      }
+    }
+
+
     // Step 1: If allowance is insufficient, execute approval first
     if (!isAllowanceSufficient) {
       setFlowStep("approving");
@@ -361,10 +644,32 @@ export const CreateCampaignForm = () => {
         setFlowStep("approved");
       } catch (error: any) {
         console.error("Error during sequential approval step:", error);
+        // Definitive wallet rejection: no campaign will be created for
+        // this attempt, so its pending record must not linger. Unknown
+        // outcomes keep the record — the approval may have landed.
+        if (pendingTierRecord && isDefinitiveWalletRejection(error)) {
+          const rejectedAttemptId = pendingTierRecord.attemptId;
+          try {
+            clearPendingCommissionTiers(
+              pendingTierRecord.advertiser,
+              pendingTierRecord.scope,
+              rejectedAttemptId,
+            );
+          } catch {
+            // Cleanup failure must not leave approval stuck in "approving";
+            // the banner state below still drops the attempt.
+          }
+          setPendingTiers((previous) =>
+            previous.filter((record) => record.attemptId !== rejectedAttemptId),
+          );
+          pendingTierRecord = null;
+        }
         showNotification({
           type: "error",
           title: "Step 1 Failed (Approval)",
-          message: error.message || "Failed to approve token allowance. Sequence aborted.",
+          message:
+            decodeSorobanContractError(error) ||
+            "Failed to approve token allowance. Sequence aborted.",
         });
         setFlowStep("error");
         return;
@@ -380,34 +685,201 @@ export const CreateCampaignForm = () => {
         message: `Locking ${budgetNum} ${selectedAsset} budget and creating campaign on Stellar...`,
       });
 
-      const campaignResult = await createCampaignOnChain(
-        result.data.campaignName,
-        budgetNum,
-        Number(result.data.commissionRate),
-        parseInt(result.data.clearingPeriod, 10),
-        selectedAsset,
-      );
+      // Persist the creation tx hash the moment submission is accepted —
+      // before confirmation polling and every later await — so an
+      // interruption in that window cannot lose the recovery evidence.
+      const persistCreationEvidence = (txHash: string) => {
+        if (!pendingTierRecord || !txHash) return;
+        const evidenced: PendingCommissionTiers = {
+          ...pendingTierRecord,
+          creationTxHash: txHash.trim().toLowerCase(),
+        };
+        pendingTierRecord = evidenced;
+        try {
+          savePendingCommissionTiers(evidenced);
+        } catch {
+          // Keep the in-memory record; the banner merge below retains it.
+        }
+        mergePendingTiers([evidenced]);
+      };
+      const campaignResult =
+        audienceType === "B2B" && userAddress
+          ? await createTargetedCampaignContractCall(
+              userAddress,
+              Number(result.data.commissionRate),
+              parseInt(result.data.clearingPeriod, 10),
+              budgetNum,
+              audienceType,
+              connectorType || "freighter",
+              selectedAsset,
+              persistCreationEvidence,
+            )
+          : await createCampaignOnChain(
+              result.data.campaignName,
+              budgetNum,
+              Number(result.data.commissionRate),
+              parseInt(result.data.clearingPeriod, 10),
+              selectedAsset,
+              persistCreationEvidence,
+            );
+
+      // Bind recovery evidence immediately on receipt, before any further
+      // await (visibility/metadata saves) can be interrupted.
+      if (pendingTierRecord && (campaignResult.campaignId !== null || campaignResult.txHash)) {
+        const boundEarly: PendingCommissionTiers = {
+          ...pendingTierRecord,
+          campaignId:
+            campaignResult.campaignId === null
+              ? pendingTierRecord.campaignId
+              : String(campaignResult.campaignId),
+          creationTxHash: campaignResult.txHash
+            ? campaignResult.txHash.trim().toLowerCase()
+            : pendingTierRecord.creationTxHash,
+        };
+        pendingTierRecord = boundEarly;
+        try {
+          savePendingCommissionTiers(boundEarly);
+        } catch {
+          // In-memory record below still drives recovery.
+        }
+        mergePendingTiers([boundEarly]);
+      }
 
       // Record the access policy. This runs after the budget is already locked
       // in escrow, so a failure here must not be reported as a failed
       // creation: the campaign exists, and retrying would lock a second escrow.
       let visibilitySaved = true;
       try {
+        if (campaignResult.campaignId === null) {
+          throw new Error("the contract did not report the new campaign id");
+        }
         setCampaignVisibility(
           campaignResult.campaignId,
           userAddress ?? "",
           isPrivate ? "private" : "public",
         );
+        // #716: affiliates on other devices read the setting from the backend.
+        if (isLiveWallet) {
+          await publishCampaignPolicy(
+            campaignResult.campaignId,
+            userAddress ?? "",
+            isPrivate ? "private" : "public",
+          );
+        }
       } catch (visibilityError: any) {
         visibilitySaved = false;
         console.error("Campaign created, but its access setting was not saved:", visibilityError);
         showNotification({
           type: "warning",
           title: "Campaign Created — Access Setting Not Saved",
-          message: `Campaign #${campaignResult.campaignId} is live on-chain, but its ${
+          message: `Campaign ${campaignResult.campaignId === null ? "" : `#${campaignResult.campaignId} `}is live on-chain, but its ${
             isPrivate ? "private" : "public"
           } setting could not be saved: ${visibilityError?.message ?? "unknown error"}. Do not create it again.`,
         });
+      }
+
+      // Persist display metadata to the live backend keyed by
+      // (campaignId, txHash) so title/description survive across
+      // browsers/devices (#702). Non-fatal: the campaign is already live.
+      // For tiered campaigns this post is also the backend tier save, so
+      // the pending record below is only cleared once it has succeeded.
+      let tierMetadataSaved = !(tiersEnabled && parsedTiers.length > 0);
+      try {
+        if (
+          campaignResult.campaignId === null ||
+          !Number.isInteger(campaignResult.campaignId) ||
+          campaignResult.campaignId <= 0 ||
+          !/^[0-9a-f]{64}$/i.test(campaignResult.txHash ?? "")
+        ) {
+          throw new Error(
+            "No confirmed on-chain campaign ID/transaction hash; metadata was not saved.",
+          );
+        }
+        await postCampaignMetadata({
+          campaignId: campaignResult.campaignId,
+          txHash: campaignResult.txHash ?? "",
+          name: result.data.campaignName,
+          description: campaignDescription.trim() || undefined,
+          productUrl: productUrl.trim() || undefined,
+          brand: brand.trim() || undefined,
+          advertiserAddress: userAddress ?? undefined,
+          // Full tier mapping persisted with campaign metadata: the escrow
+          // contract has no tier entrypoint yet (base rate is on-chain),
+          // so this is backend persistence, not an on-chain tier write.
+          commissionTiers:
+            tiersEnabled && parsedTiers.length > 0
+              ? buildCommissionTierMetadata(Number(result.data.commissionRate), parsedTiers)
+              : undefined,
+        });
+        tierMetadataSaved = true;
+      } catch (metadataError) {
+        console.error("Campaign created, but metadata was not saved:", metadataError);
+        showNotification({
+          type: "warning",
+          title: "Campaign Created — Metadata Not Saved",
+          message:
+            campaignResult.campaignId === null
+              ? "The campaign is live on-chain, but the contract did not report its id, so its name/description could not be saved to the backend. Do not create it again."
+              : `Campaign #${campaignResult.campaignId} is live on-chain, but its name/description could not be saved to the backend and will show as "Campaign #${campaignResult.campaignId}" until saved. Do not create it again.`,
+        });
+      }
+
+      // Persist the tier table as campaign metadata (the contract takes the
+      // base rate on-chain; see lib/commissionTiers). Same non-blocking rule
+      // as visibility: the escrow exists, so a storage failure must not read
+      // as a failed creation. The pending record retained before creation is
+      // bound to the verified campaign id first, then restored save-only; on
+      // any failure it stays for recovery from the banner below. A live
+      // campaign whose id the receipt did not confirm (null) is never saved
+      // against a guessed id.
+      if (pendingTierRecord) {
+        // Bind this attempt to whatever the receipt confirmed — campaign id
+        // and/or creation tx hash — before trying the save, so recovery can
+        // verify the target campaign belongs to this attempt. The bound
+        // record is kept in memory even if storage reads/writes fail.
+        const boundRecord: PendingCommissionTiers = {
+          ...pendingTierRecord,
+          campaignId: campaignResult.campaignId === null ? null : String(campaignResult.campaignId),
+          creationTxHash: campaignResult.txHash
+            ? campaignResult.txHash.trim().toLowerCase()
+            : pendingTierRecord.creationTxHash,
+        };
+        try {
+          const bound = savePendingCommissionTiers(boundRecord);
+          if (!tierMetadataSaved) {
+            // Backend tier persistence failed above: keep the pending
+            // record for the save-only retry instead of clearing it on
+            // the local save alone.
+            throw new Error(
+              "the tier schedule was not saved to the backend yet; use the recovery banner to retry the save",
+            );
+          }
+          if (campaignResult.campaignId === null) {
+            throw new Error("the contract did not report the new campaign id");
+          }
+          restorePendingCommissionTiers(
+            bound,
+            campaignResult.campaignId,
+            campaignResult.txHash ?? null,
+          );
+          // Clear only this attempt from the banner list; other attempts'
+          // unresolved schedules stay.
+          setPendingTiers((previous) =>
+            previous.filter((record) => record.attemptId !== bound.attemptId),
+          );
+        } catch (tierError: unknown) {
+          console.error("Campaign created, but its commission tiers were not saved:", tierError);
+          mergePendingTiers([boundRecord]);
+          showNotification({
+            type: "warning",
+            title: "Campaign Created — Commission Tiers Not Saved",
+            message: `Campaign ${
+              campaignResult.campaignId === null ? "" : `#${campaignResult.campaignId} `
+            }is live on-chain at the base rate, but its tier table could not be saved: ${
+              tierError instanceof Error ? tierError.message : "unknown error"
+            }. Do not create it again — use the recovery banner to save the tiers against this campaign.`,
+          });
+        }
       }
 
       showNotification({
@@ -416,7 +888,7 @@ export const CreateCampaignForm = () => {
           isPrivate && visibilitySaved
             ? "Private Campaign Live on Stellar!"
             : "Campaign Escrow Live on Stellar!",
-        message: `Campaign #${campaignResult.campaignId} deployed with ${selectedAsset} escrow. Tx: ${
+        message: `Campaign ${campaignResult.campaignId === null ? "" : `#${campaignResult.campaignId} `}deployed with ${selectedAsset} escrow. Tx: ${
           campaignResult.txHash ? campaignResult.txHash.slice(0, 10) + "..." : "Confirmed"
         }`,
       });
@@ -424,7 +896,9 @@ export const CreateCampaignForm = () => {
       setLastCreatedCampaign({
         campaignId: campaignResult.campaignId,
         txHash: campaignResult.txHash,
+        asset: selectedAsset,
       });
+      announceCampaignsChanged();
 
       setFlowStep("success");
       // The escrow deposit just reduced the on-chain XLM balance; reload the
@@ -433,59 +907,258 @@ export const CreateCampaignForm = () => {
       setCommissionRate("");
       setClearingPeriod("");
       setCampaignName("");
+      setCampaignDescription("");
+      setProductUrl("");
+      setBrand("");
       setBudget("");
       setErrors({});
       setIsPrivate(false);
+      setTiersEnabled(false);
+      setTierRows([{ minSales: "100", ratePercent: "" }]);
     } catch (error: any) {
+      // Definitive signing rejection (including when allowance was already
+      // sufficient and approval was skipped): no campaign was created for
+      // this attempt, so clear its pending record. If a creation hash was
+      // already recorded, submission was accepted — keep the record, as
+      // with any unknown outcome.
+      if (
+        pendingTierRecord &&
+        !pendingTierRecord.creationTxHash &&
+        isDefinitiveWalletRejection(error)
+      ) {
+        const rejectedAttemptId = pendingTierRecord.attemptId;
+        try {
+          clearPendingCommissionTiers(
+            pendingTierRecord.advertiser,
+            pendingTierRecord.scope,
+            rejectedAttemptId,
+          );
+        } catch {
+          // Banner state still drops the attempt below.
+        }
+        setPendingTiers((previous) =>
+          previous.filter((record) => record.attemptId !== rejectedAttemptId),
+        );
+        pendingTierRecord = null;
+      }
       console.error("Error creating campaign:", error);
       showNotification({
         type: "error",
         title: "Failed to Create Campaign",
-        message: error.message || "An error occurred while creating the campaign on Stellar",
+        message:
+          decodeSorobanContractError(error) ||
+          "An error occurred while creating the campaign on Stellar",
       });
       setFlowStep("error");
     }
   };
 
+  // Save-only recovery for a retained tier schedule: writes the tiers
+  // against the already-created campaign. Never creates or funds anything.
+  // An unbound record must present the creation tx hash recorded for its
+  // attempt, so the schedule cannot be attached to the wrong campaign;
+  // only that attempt's record is cleared on success or discard.
+  const handleRestorePendingTiers = async (pending: PendingCommissionTiers) => {
+    const inputs = recoveryInputs[pending.attemptId] ?? { campaignId: "", txHash: "" };
+    const campaignId = pending.campaignId ?? inputs.campaignId.trim();
+    // Normalize once (trim + lowercase) and use the normalized form for
+    // comparison, on-chain verification, the backend POST and local
+    // restoration, so case/whitespace variants of the same hash match
+    // while a genuinely different hash is still rejected.
+    const enteredTxHash = normalizeTxHash(inputs.txHash);
+    const recordedTxHash = normalizeTxHash(pending.creationTxHash);
+    const evidenceTxHash = enteredTxHash ?? recordedTxHash;
+    try {
+      // A manually entered id must be the campaign the recorded creation
+      // tx actually created, verified on the deployment — matching the
+      // hash string alone does not prove the id belongs to this attempt.
+      if (
+        pending.scope.kind === "live" &&
+        (pending.campaignId === null || recordedTxHash === null)
+      ) {
+        if (
+          !evidenceTxHash ||
+          (recordedTxHash !== null && evidenceTxHash !== recordedTxHash)
+        ) {
+          throw new Error(
+            "Enter the creation transaction hash recorded for this attempt so the campaign can be verified before saving. The pending record was kept.",
+          );
+        }
+        const verified = await verifyCampaignCreationTx(evidenceTxHash);
+        if (!verified || String(verified.campaignId) !== String(Number(campaignId))) {
+          throw new Error(
+            `The creation transaction did not create campaign #${campaignId} on this deployment; refusing to attach the tiers to it. The pending record was kept.`,
+          );
+        }
+      }
+      // Backend tier save first (save-only retry): the pending record is
+      // cleared by the local restore below only after this succeeds.
+      if (pending.scope.kind === "live") {
+        if (!evidenceTxHash || !/^[0-9a-f]{64}$/i.test(evidenceTxHash)) {
+          throw new Error(
+            "A confirmed creation transaction hash is required to save the tiers to the backend. The pending record was kept.",
+          );
+        }
+        await postCampaignMetadata({
+          campaignId: Number(campaignId),
+          txHash: evidenceTxHash,
+          name: pending.campaignName ?? undefined,
+          advertiserAddress: pending.advertiser,
+          commissionTiers: buildCommissionTierMetadata(pending.baseRatePercent, pending.tiers),
+        });
+      }
+      const record = restorePendingCommissionTiers(pending, campaignId, evidenceTxHash);
+      setPendingTiers((previous) =>
+        previous.filter((entry) => entry.attemptId !== pending.attemptId),
+      );
+      setRecoveryInputs((previous) => {
+        const next = { ...previous };
+        delete next[pending.attemptId];
+        return next;
+      });
+      showNotification({
+        type: "success",
+        title: "Commission Tiers Saved",
+        message: `Tier table saved against campaign #${record.campaignId}. No new campaign was created.`,
+      });
+    } catch (restoreError: unknown) {
+      showNotification({
+        type: "error",
+        title: "Commission Tiers Still Not Saved",
+        message:
+          restoreError instanceof Error
+            ? restoreError.message
+            : "The tier table could not be saved. Check the campaign id and creation transaction hash and try again.",
+      });
+    }
+  };
+
+  const handleDiscardPendingTiers = (pending: PendingCommissionTiers) => {
+    try {
+      clearPendingCommissionTiers(pending.advertiser, pending.scope, pending.attemptId);
+    } catch {
+      // Storage cleanup failed; still drop the banner for this attempt.
+    }
+    setPendingTiers((previous) =>
+      previous.filter((entry) => entry.attemptId !== pending.attemptId),
+    );
+    setRecoveryInputs((previous) => {
+      const next = { ...previous };
+      delete next[pending.attemptId];
+      return next;
+    });
+  };
+
   const presetPeriods = [
+    { label: "Instant (0s — Testnet / Fast Payout)", value: "0" },
     { label: "1 Hour", value: "3600" },
     { label: "24 Hours", value: "86400" },
     { label: "7 Days", value: "604800" },
-    { label: "30 Days", value: "2592000" },
+    { label: "14 Days", value: "1209600" },
   ];
 
   return (
     <div className="max-w-4xl mx-auto space-y-8">
-      {/* Success Notification Banner for Newly Created Campaign */}
-      {lastCreatedCampaign && flowStep === "success" && (
-        <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 flex items-start justify-between">
-          <div className="flex items-start space-x-3">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-            <div>
-              <h5 className="font-bold text-sm text-emerald-950 dark:text-emerald-200">
-                Campaign #{lastCreatedCampaign.campaignId} Successfully Initialized
-              </h5>
-              <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-0.5">
-                On-chain escrow is funded and ready to record affiliate conversions in{" "}
-                {selectedAsset}.
-              </p>
-              {lastCreatedCampaign.txHash && (
-                <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400 block mt-1">
-                  Tx Hash: {lastCreatedCampaign.txHash}
-                </span>
+      {/* #698: the receipt stays until dismissed, even after the form is reused. */}
+      {lastCreatedCampaign && (
+        <CampaignReceiptCard
+          campaignId={lastCreatedCampaign.campaignId}
+          txHash={lastCreatedCampaign.txHash}
+          advertiser={userAddress}
+          asset={lastCreatedCampaign.asset}
+          onDismiss={() => setLastCreatedCampaign(null)}
+        />
+      )}
+
+      {pendingTiers.map((pending) => {
+        const inputs = recoveryInputs[pending.attemptId] ?? { campaignId: "", txHash: "" };
+        const canVerify = pending.campaignId !== null || pending.creationTxHash !== null;
+        return (
+          <div
+            key={pending.attemptId}
+            className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-3"
+            data-testid="pending-commission-tiers"
+            data-attempt-id={pending.attemptId}
+            role="alert"
+          >
+            <div className="flex items-start space-x-3">
+              <TriangleAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <h5 className="font-bold text-sm text-amber-950 dark:text-amber-200">
+                  Commission tiers waiting to be saved
+                  {pending.campaignId ? ` for campaign #${pending.campaignId}` : ""}
+                </h5>
+                <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
+                  Base {pending.baseRatePercent}% with{" "}
+                  {pending.tiers
+                    .map((tier) => `${tier.ratePercent}% at ${tier.minSales} sales`)
+                    .join(", ")}
+                  .{" "}
+                  {pending.campaignId
+                    ? "Save them against the existing campaign — do not create the campaign again."
+                    : pending.creationTxHash
+                      ? "If the campaign was created, enter its confirmed id and the creation transaction hash to save the tiers against it — the hash must match this attempt, so the tiers cannot land on the wrong campaign. Do not create it again. Discard this if no campaign was created."
+                      : "This schedule has no confirmed campaign id or creation transaction hash on record, so it cannot be verified against a campaign and cannot be attached manually. Discard it if no campaign was created for it."}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+              {(!pending.campaignId || !pending.creationTxHash) && canVerify && (
+                <>
+                  <Input
+                    type="number"
+                    min="1"
+                    step="1"
+                    aria-label="Confirmed campaign id for tier recovery"
+                    placeholder="Confirmed campaign id"
+                    value={inputs.campaignId}
+                    onChange={(e) =>
+                      setRecoveryInputs((previous) => ({
+                        ...previous,
+                        [pending.attemptId]: { ...inputs, campaignId: e.target.value },
+                      }))
+                    }
+                    className="h-10 sm:max-w-56 border-amber-200 dark:border-amber-800 rounded-xl bg-white dark:bg-zinc-900"
+                  />
+                  <Input
+                    type="text"
+                    aria-label="Creation transaction hash for tier recovery"
+                    placeholder="Creation transaction hash"
+                    value={inputs.txHash}
+                    onChange={(e) =>
+                      setRecoveryInputs((previous) => ({
+                        ...previous,
+                        [pending.attemptId]: { ...inputs, txHash: e.target.value },
+                      }))
+                    }
+                    className="h-10 sm:max-w-72 border-amber-200 dark:border-amber-800 rounded-xl bg-white dark:bg-zinc-900"
+                  />
+                </>
               )}
+              {canVerify && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => handleRestorePendingTiers(pending)}
+                  disabled={
+                    !pending.campaignId && (!inputs.campaignId.trim() || !inputs.txHash.trim())
+                  }
+                >
+                  Save tiers to existing campaign
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => handleDiscardPendingTiers(pending)}
+              >
+                Discard
+              </Button>
             </div>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setLastCreatedCampaign(null)}
-            className="text-xs text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40"
-          >
-            Dismiss
-          </Button>
-        </div>
-      )}
+        );
+      })}
 
       <Card className="border-0 shadow-xl bg-white/80 dark:bg-zinc-900/80 backdrop-blur-md rounded-3xl overflow-hidden">
         <CardHeader className="p-8 border-b border-slate-100 dark:border-zinc-800/80">
@@ -542,6 +1215,75 @@ export const CreateCampaignForm = () => {
                   className="h-12 border-slate-200 dark:border-zinc-800 focus:ring-indigo-600 dark:focus:ring-indigo-500 rounded-xl bg-slate-50 dark:bg-zinc-950"
                 />
               </InputField>
+
+              <InputField
+                label="Campaign Audience Mode"
+                description="Choose between B2C Creator referrals or B2B Partner enterprise distribution"
+                required
+              >
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setAudienceType("B2C")}
+                    className={`h-12 px-4 rounded-xl border text-sm font-semibold transition-all ${
+                      audienceType === "B2C"
+                        ? "border-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300"
+                        : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400"
+                    }`}
+                  >
+                    B2C Creator
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAudienceType("B2B")}
+                    className={`h-12 px-4 rounded-xl border text-sm font-semibold transition-all ${
+                      audienceType === "B2B"
+                        ? "border-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300"
+                        : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400"
+                    }`}
+                  >
+                    B2B Partner
+                  </button>
+                </div>
+              </InputField>
+
+              <InputField
+                label="Campaign Description"
+                htmlFor="campaign-description"
+                description="Shown to affiliates; saved to the backend after on-chain confirmation"
+              >
+                <Input
+                  id="campaign-description"
+                  aria-label="Campaign Description"
+                  value={campaignDescription}
+                  onChange={(e) => setCampaignDescription(e.target.value)}
+                  placeholder="e.g., 20% commission on premium subscriptions"
+                  className="h-12 border-slate-200 dark:border-zinc-800 focus:ring-indigo-600 dark:focus:ring-indigo-500 rounded-xl bg-slate-50 dark:bg-zinc-950"
+                />
+              </InputField>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                <InputField label="Product URL" htmlFor="campaign-product-url" description="Landing page affiliates promote">
+                  <Input
+                    id="campaign-product-url"
+                    aria-label="Product URL"
+                    value={productUrl}
+                    onChange={(e) => setProductUrl(e.target.value)}
+                    placeholder="https://example.com/product"
+                    className="h-12 border-slate-200 dark:border-zinc-800 focus:ring-indigo-600 dark:focus:ring-indigo-500 rounded-xl bg-slate-50 dark:bg-zinc-950"
+                  />
+                </InputField>
+                <InputField label="Brand" htmlFor="campaign-brand" description="Brand name shown with the campaign">
+                  <Input
+                    id="campaign-brand"
+                    aria-label="Brand"
+                    value={brand}
+                    onChange={(e) => setBrand(e.target.value)}
+                    placeholder="e.g., Acme"
+                    className="h-12 border-slate-200 dark:border-zinc-800 focus:ring-indigo-600 dark:focus:ring-indigo-500 rounded-xl bg-slate-50 dark:bg-zinc-950"
+                  />
+                </InputField>
+              </div>
 
               <InputField
                 label="Escrow Settlement Currency"
@@ -720,6 +1462,151 @@ export const CreateCampaignForm = () => {
                 </InputField>
               </div>
 
+              {/* Tiered multi-level commission structure (#102) */}
+              <div className="p-5 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p
+                      id="commission-tiers-label"
+                      className="font-bold text-zinc-900 dark:text-white"
+                    >
+                      Tiered Commissions
+                    </p>
+                    <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
+                      Configure higher rates for sales milestones — e.g. base{" "}
+                      {commissionRate || "10"}%, then 15% once an affiliate passes 100 sales.
+                      Tiers are configuration only for now: they are saved with the campaign
+                      but do not affect payouts yet, so affiliates are still paid at the base
+                      rate set on-chain until tier enforcement ships.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={tiersEnabled}
+                    aria-labelledby="commission-tiers-label"
+                    data-testid="toggle-commission-tiers"
+                    onClick={() => {
+                      setTiersEnabled((v) => !v);
+                      if (errors.commissionTiers)
+                        setErrors((prev) => ({ ...prev, commissionTiers: "" }));
+                    }}
+                    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                      tiersEnabled ? "bg-indigo-600" : "bg-slate-300 dark:bg-zinc-700"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                        tiersEnabled ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {tiersEnabled && (
+                  <div className="space-y-3">
+                    {tierRows.map((row, index) => (
+                      <div
+                        key={index}
+                        className="flex flex-col sm:flex-row sm:items-center gap-3"
+                        data-testid={`commission-tier-row-${index}`}
+                      >
+                        <span className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 sm:w-16 shrink-0">
+                          Tier {index + 1}
+                        </span>
+                        <div className="relative flex-1">
+                          <Input
+                            type="number"
+                            min="1"
+                            step="1"
+                            aria-label={`Tier ${index + 1} sales threshold`}
+                            value={row.minSales}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              setTierRows((prev) =>
+                                prev.map((r, i) => (i === index ? { ...r, minSales: value } : r)),
+                              );
+                              if (errors.commissionTiers)
+                                setErrors((prev) => ({ ...prev, commissionTiers: "" }));
+                            }}
+                            placeholder="e.g., 100"
+                            className="h-11 pr-20 border-slate-200 dark:border-zinc-800 focus:ring-indigo-600 dark:focus:ring-indigo-500 rounded-xl bg-white dark:bg-zinc-900"
+                          />
+                          <div className="absolute right-4 top-1/2 transform -translate-y-1/2 text-zinc-400 font-medium text-xs">
+                            sales
+                          </div>
+                        </div>
+                        <div className="relative flex-1">
+                          <Input
+                            type="number"
+                            min="1"
+                            max="50"
+                            aria-label={`Tier ${index + 1} commission rate percent`}
+                            value={row.ratePercent}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              setTierRows((prev) =>
+                                prev.map((r, i) =>
+                                  i === index ? { ...r, ratePercent: value } : r,
+                                ),
+                              );
+                              if (errors.commissionTiers)
+                                setErrors((prev) => ({ ...prev, commissionTiers: "" }));
+                            }}
+                            placeholder="e.g., 15"
+                            className="h-11 pr-10 border-slate-200 dark:border-zinc-800 focus:ring-indigo-600 dark:focus:ring-indigo-500 rounded-xl bg-white dark:bg-zinc-900"
+                          />
+                          <div className="absolute right-4 top-1/2 transform -translate-y-1/2 text-zinc-400 font-medium">
+                            %
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label={`Remove tier ${index + 1}`}
+                          disabled={tierRows.length <= 1}
+                          onClick={() => setTierRows((prev) => prev.filter((_, i) => i !== index))}
+                          className="h-11 rounded-xl px-3 text-xs font-bold border-slate-200 dark:border-zinc-700"
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    ))}
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={tierRows.length >= MAX_COMMISSION_TIERS}
+                        onClick={() =>
+                          setTierRows((prev) => [...prev, { minSales: "", ratePercent: "" }])
+                        }
+                        className="h-10 rounded-xl px-4 text-xs font-bold border-slate-200 dark:border-zinc-700 text-indigo-600 dark:text-indigo-400"
+                      >
+                        Add tier
+                      </Button>
+                      <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        Thresholds must increase and each tier must pay at least the level below it
+                        (max {MAX_COMMISSION_TIERS} tiers).
+                      </p>
+                    </div>
+
+                    {errors.commissionTiers && (
+                      <p
+                        className="text-xs font-medium text-red-600 dark:text-red-400 flex items-start gap-1.5"
+                        role="alert"
+                        data-testid="commission-tiers-error"
+                      >
+                        <TriangleAlert className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                        <span>{errors.commissionTiers}</span>
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {/* Reserve & spendable balance awareness */}
               <div className="rounded-2xl border border-slate-100 dark:border-zinc-800/50 bg-slate-50 dark:bg-zinc-950/50 p-5 space-y-4">
                 <div className="flex items-center justify-between gap-3">
@@ -800,12 +1687,12 @@ export const CreateCampaignForm = () => {
                     <TerminologyTooltip term="clearing_period" iconOnly />
                   </span>
                 }
-                description="Time before affiliates can claim commissions (min 1 hour)"
+                description="Time before affiliates can claim commissions (0s for instant payout)"
                 error={errors.clearingPeriod}
                 required
               >
                 <div className="space-y-4">
-                  <div className="flex gap-3">
+                  <div className="flex flex-wrap gap-3">
                     {presetPeriods.map((period) => (
                       <Button
                         key={period.value}
@@ -1226,6 +2113,21 @@ export const CreateCampaignForm = () => {
 
               {/* ACTION BUTTONS: Sequential 1-Click vs Step-by-Step */}
               <div className="space-y-3 pt-2">
+                {userAddress && (
+                  <AdvertiserRoleBanner
+                    address={userAddress}
+                    status={onChainRole.status}
+                    role={onChainRole.role}
+                    error={onChainRole.error}
+                    onRetry={onChainRole.retry}
+                  />
+                )}
+                <FundingBreakdownPanel
+                  asset={selectedAsset}
+                  status={feeEstimate.status}
+                  breakdown={breakdown}
+                  error={feeEstimate.error}
+                />
                 {isMultiSigAccount && (
                   <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-between text-xs text-amber-800 dark:text-amber-300">
                     <div className="flex items-center space-x-2">
@@ -1250,7 +2152,9 @@ export const CreateCampaignForm = () => {
                       type="submit"
                       loading={isExecuting}
                       cooldown
-                      disabled={isExecuting || !canCreateCampaign || isReserveBlocked}
+                      disabled={
+                        isExecuting || !canCreateCampaign || isReserveBlocked || isLiveBlocked
+                      }
                       title={
                         exceedsSpendable
                           ? `Budget exceeds your spendable balance of ${formatXlm(spendableXlm)} XLM`
@@ -1305,7 +2209,9 @@ export const CreateCampaignForm = () => {
                     type="submit"
                     loading={isExecuting}
                     cooldown
-                    disabled={isExecuting || !canCreateCampaign || isReserveBlocked}
+                    disabled={
+                      isExecuting || !canCreateCampaign || isReserveBlocked || isLiveBlocked
+                    }
                     title={
                       exceedsSpendable
                         ? `Budget exceeds your spendable balance of ${formatXlm(spendableXlm)} XLM`

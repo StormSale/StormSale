@@ -105,6 +105,46 @@ describe("[Web3] Account Sequence Desynchronization Recovery & In-Flight Tx Queu
     });
   });
 
+  describe("Fresh sequence refresh per submission (#713)", () => {
+    it("fetches the authoritative sequence before every queued transaction", async () => {
+      let fetchCount = 0;
+      let serverSequence = 2000n;
+      queueManager.sequenceFetcher = async () => {
+        fetchCount++;
+        return (serverSequence++).toString();
+      };
+
+      const seqs: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        await queueManager.enqueue("log_sale", `Sale ${i + 1}`, async (seq) => {
+          seqs.push(seq);
+          return seq;
+        });
+      }
+
+      expect(fetchCount).toBe(3);
+      expect(seqs).toEqual(["2000", "2001", "2002"]);
+    });
+
+    it("never fabricates a sequence when the refresh fails", async () => {
+      queueManager.sequenceFetcher = async () => {
+        throw new Error("RPC unavailable");
+      };
+      await expect(queueManager.resyncSequenceFromHorizon("GABC")).rejects.toThrow(
+        "RPC unavailable",
+      );
+
+      let seenSequence: string | null = null;
+      const result = await queueManager.enqueue("log_sale", "Sale", async (seq) => {
+        seenSequence = seq;
+        return "done";
+      });
+      expect(result).toBe("done");
+      expect(seenSequence).toBe("");
+      expect(queueManager.getStatus().currentOptimisticSequence).toBeNull();
+    });
+  });
+
   describe("Queue Status Observer & Telemetry", () => {
     it("notifies subscribers of queue state changes", async () => {
       const snapshots: TxQueueStatusSummary[] = [];
