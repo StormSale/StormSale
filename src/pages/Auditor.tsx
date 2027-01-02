@@ -1,3 +1,4 @@
+import { BalancePlate } from "../features/funds/BalancePlate";
 import { Component, Suspense, lazy, useState, type ErrorInfo, type ReactNode } from "react";
 import { AuditorOverview } from "../components/auditor/AuditorOverview";
 import { Sidebar } from "../components/shared/Sidebar";
@@ -312,7 +313,12 @@ const AuditorContent: React.FC<AuditorProps> = ({ onBack }) => {
         return <Soc2EvidenceExport />;
 
       case "overview":
-        return <AuditorOverview onTabChange={handleTabChange} />;
+        return (
+          <div className="space-y-6">
+            <BalancePlate role="auditor" />
+            <AuditorOverview onTabChange={handleTabChange} />
+          </div>
+        );
 
       case "privacy":
         return <PrivacyVerification />;

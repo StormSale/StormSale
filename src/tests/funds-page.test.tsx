@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 const USER = "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H";
 
 const mockWeb3 = { userAddress: USER as string | null, connectorType: "passkey" as string | null };
-vi.mock("../hooks/useWeb3", () => ({ useWeb3: () => mockWeb3 }));
+vi.mock("../hooks/useWeb3", () => ({ useWeb3: () => mockWeb3, useSafeWeb3: () => mockWeb3 }));
 
 const session = vi.hoisted(() => ({
   current: null as null | { token: string; address: string; isAdmin: boolean },

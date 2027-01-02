@@ -11,6 +11,12 @@ vi.mock("framer-motion", () => {
   return {
     motion: new Proxy({}, { get: () => MotionComponent }),
     AnimatePresence: ({ children }: any) => React.createElement(React.Fragment, null, children),
+    // Balance card plate (tilt/sheen) hooks.
+    useReducedMotion: () => true,
+    useMotionValue: (v: unknown) => ({ set: () => {}, get: () => v }),
+    useSpring: (v: unknown) => v,
+    useTransform: () => 0,
+    useMotionTemplate: () => "",
   };
 });
 
