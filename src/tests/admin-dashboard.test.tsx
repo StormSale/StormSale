@@ -13,7 +13,7 @@ const mockWeb3 = {
   refreshContractPaused: vi.fn(async () => {}),
 };
 
-vi.mock("../hooks/useWeb3", () => ({ useWeb3: () => mockWeb3 }));
+vi.mock("../hooks/useWeb3", () => ({ useWeb3: () => mockWeb3, useSafeWeb3: () => mockWeb3 }));
 vi.mock("../config/stellar", async (orig) => {
   const actual = await orig<typeof import("../config/stellar")>();
   return {
