@@ -95,7 +95,7 @@ export function FundsPage({ onBack }: { onBack?: () => void }) {
           </span>
         </header>
 
-        <div className="grid gap-6 lg:grid-cols-[22rem_minmax(0,1fr)] lg:items-start">
+        <div className="grid gap-6 lg:grid-cols-[24rem_minmax(0,1fr)] lg:items-start">
           <aside className="lg:sticky lg:top-6">
             <BalancePlate compact />
           </aside>

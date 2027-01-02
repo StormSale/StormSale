@@ -39,7 +39,7 @@ function formatAmount(value: string | undefined, digits = 2): string {
 
 /** G ABCD •••• •••• WXYZ, grouped like a card number. */
 function plateNumber(address: string): string {
-  return `${address.slice(0, 4)}  ••••  ••••  ${address.slice(-4)}`;
+  return `${address.slice(0, 4)} •••• ${address.slice(-4)}`;
 }
 
 interface CardPlateProps {
@@ -81,7 +81,7 @@ export function CardPlate({ address, xlm, assets, theme, hidden, network }: Card
         data-testid="balance-plate"
         style={reduceMotion ? undefined : { rotateX, rotateY, transformStyle: "preserve-3d" }}
         className={cn(
-          "relative isolate aspect-[1.586/1] w-full overflow-hidden rounded-[1.75rem] p-5 text-white shadow-2xl shadow-black/25 ring-1 ring-white/15 sm:p-6",
+          "@container relative isolate aspect-[1.586/1] w-full overflow-hidden rounded-[1.75rem] p-5 text-white shadow-2xl shadow-black/25 ring-1 ring-white/15 sm:p-6",
           theme.plate,
         )}
       >
@@ -116,19 +116,19 @@ export function CardPlate({ address, xlm, assets, theme, hidden, network }: Card
 
         <div className="relative flex h-full flex-col justify-between">
           <div className="flex items-start justify-between">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/70">
+            <div className="min-w-0">
+              <p className="truncate text-[10px] font-semibold uppercase tracking-[0.18em] text-white/70 @xs:text-[11px]">
                 StormSale · {theme.label}
               </p>
               <p className="mt-1 text-xs font-medium text-white/60">Available balance</p>
             </div>
-            <span className="rounded-full bg-white/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider backdrop-blur">
+            <span className="shrink-0 rounded-full bg-white/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider backdrop-blur">
               {network}
             </span>
           </div>
 
           <div className="flex items-end gap-2" aria-live="polite">
-            <span className="text-3xl font-black tracking-tight tabular-nums sm:text-4xl">
+            <span className="text-2xl font-black tracking-tight tabular-nums @xs:text-3xl @sm:text-4xl">
               {mask(formatAmount(xlm))}
             </span>
             <span className="pb-1 text-sm font-bold text-white/75">XLM</span>
@@ -156,7 +156,7 @@ export function CardPlate({ address, xlm, assets, theme, hidden, network }: Card
               <Nfc className="h-5 w-5 text-white/70" aria-hidden="true" />
             </div>
             <p
-              className="font-mono text-sm tracking-widest text-white/85"
+              className="whitespace-nowrap font-mono text-xs tracking-widest text-white/85 @xs:text-sm"
               title={address}
               aria-label={`Account ${address}`}
             >
