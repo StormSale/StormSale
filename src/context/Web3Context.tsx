@@ -121,7 +121,14 @@ export function Web3Provider({
   const [isAccountDataLoading, setIsAccountDataLoading] = useState<boolean>(false);
   const [balanceDataError, setBalanceDataError] = useState<string | null>(null);
   const [roleDataError, setRoleDataError] = useState<string | null>(null);
-  const accountDataError = [balanceDataError, roleDataError].filter(Boolean).join(" · ") || null;
+  // Auxiliary account queries (multi-sig info, token allowance) keep their own
+  // error slots so a balance-only refresh can't clear an unresolved failure.
+  const [multiSigDataError, setMultiSigDataError] = useState<string | null>(null);
+  const [allowanceDataError, setAllowanceDataError] = useState<string | null>(null);
+  const accountDataError =
+    [balanceDataError, roleDataError, multiSigDataError, allowanceDataError]
+      .filter(Boolean)
+      .join(" · ") || null;
   const [sep10AuthRequired, setSep10AuthRequired] = useState<boolean>(false);
   const activeFundingRunRef = useRef<number>(0);
   // Race guards. activeSessionTokenRef invalidates in-flight balance/allowance/
@@ -361,6 +368,7 @@ export function Web3Provider({
           return 0;
         }
         setTokenAllowance(allowance);
+        setAllowanceDataError(null);
         return allowance;
       } catch (err) {
         console.warn("Could not fetch token allowance:", err);
@@ -716,6 +724,8 @@ export function Web3Provider({
       setIsAccountDataLoading(false);
       setBalanceDataError(null);
       setRoleDataError(null);
+      setMultiSigDataError(null);
+      setAllowanceDataError(null);
 
       setIsFundingTestnet(false);
       setUserAddress(address);
@@ -855,6 +865,8 @@ export function Web3Provider({
       setSep10AuthRequired(false);
       setBalanceDataError(null);
       setRoleDataError(null);
+      setMultiSigDataError(null);
+      setAllowanceDataError(null);
       setIsAccountDataLoading(true);
 
       savePersistedWalletSession({
@@ -964,40 +976,36 @@ export function Web3Provider({
         void runFriendbotFunding(stellarAddress, "passkey", sessionToken);
       }
 
-      const auxiliaryErrors: string[] = [];
+      let multiSigError: string | null = null;
       try {
         await multiSigState.refreshMultiSigInfo(stellarAddress, isCurrent, {
           throwOnError: true,
         });
       } catch (auxErr) {
-        auxiliaryErrors.push(
-          auxErr instanceof Error ? auxErr.message : "Failed to inspect multi-sig account info.",
-        );
+        multiSigError =
+          auxErr instanceof Error ? auxErr.message : "Failed to inspect multi-sig account info.";
       }
       if (!isCurrent()) {
         return { refreshed: false, superseded: true, error: null };
       }
+      setMultiSigDataError(multiSigError);
 
+      let allowanceError: string | null = null;
       try {
         await refreshTokenAllowance(undefined, "XLM", stellarAddress, sessionToken, {
           throwOnError: true,
         });
       } catch (auxErr) {
-        auxiliaryErrors.push(
-          auxErr instanceof Error ? auxErr.message : "Failed to query token allowance.",
-        );
+        allowanceError =
+          auxErr instanceof Error ? auxErr.message : "Failed to query token allowance.";
       }
       if (!isCurrent()) {
         return { refreshed: false, superseded: true, error: null };
       }
+      setAllowanceDataError(allowanceError);
 
-      if (auxiliaryErrors.length > 0) {
-        const mergedError = [combinedError, ...auxiliaryErrors].filter(Boolean).join(" · ");
-        combinedError = mergedError;
-        setBalanceDataError(
-          (prev: string | null) => [prev, ...auxiliaryErrors].filter(Boolean).join(" · ") || null,
-        );
-      }
+      combinedError =
+        [combinedError, multiSigError, allowanceError].filter(Boolean).join(" · ") || null;
 
       return {
         refreshed: combinedError === null,
@@ -1031,6 +1039,8 @@ export function Web3Provider({
     setIsAccountDataLoading(false);
     setBalanceDataError(null);
     setRoleDataError(null);
+    setMultiSigDataError(null);
+    setAllowanceDataError(null);
     setXlmBalance("0.00");
     setAssetBalances({
       XLM: "0.00",

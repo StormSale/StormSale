@@ -83,7 +83,7 @@ describe("[State] Optimistic UI & Revert Logic Suite (#68)", () => {
     <Web3Provider>{children}</Web3Provider>
   );
 
-  it("applies instant UI state update (<50ms) before on-chain confirmation", async () => {
+  it("applies the optimistic UI state update synchronously, before on-chain confirmation", async () => {
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
     // Connect wallet
