@@ -280,6 +280,9 @@ export function Web3Provider({
               : "active";
         horizonAccountStateRef.current = state;
         setHorizonAccountState(state);
+        setBalanceDataError(
+          state === "offline" ? "Horizon is unreachable; balances may be stale." : null,
+        );
         setXlmBalance(xlmResult.balance);
         setAssetBalances(assetResult.balances);
         if (state === "active" && hasPositiveXlmBalance(xlmResult.balance)) {
@@ -291,6 +294,9 @@ export function Web3Provider({
         console.warn("Could not fetch balance:", err);
         horizonAccountStateRef.current = "offline";
         setHorizonAccountState("offline");
+        setBalanceDataError(
+          err instanceof Error ? err.message : "Failed to fetch Horizon balances.",
+        );
         return undefined;
       } finally {
         if (isCurrent()) {
@@ -545,7 +551,7 @@ export function Web3Provider({
       }
 
       if (!isHydrationCurrent()) return;
-      await multiSigState.refreshMultiSigInfo(persisted.userAddress);
+      await multiSigState.refreshMultiSigInfo(persisted.userAddress, isHydrationCurrent);
       if (!isHydrationCurrent()) return;
       if (persisted.connectorType !== "demo" && persisted.connectorType !== "mock") {
         await refreshBalance(persisted.userAddress, persisted.connectorType, hydrationToken);
@@ -751,11 +757,13 @@ export function Web3Provider({
         connectorType: type,
         userAddress: address,
         network: resolvedNetwork,
-        userRole,
+        // A different account or sign-in method must not inherit the
+        // previous identity's role; the backend sync below restores it.
+        userRole: isIdentityChange ? null : userRole,
         persistedAt: Date.now(),
       });
 
-      await multiSigState.refreshMultiSigInfo(address);
+      await multiSigState.refreshMultiSigInfo(address, isCommittedSessionCurrent);
       if (
         walletSessionRef.current !== connectSession ||
         activeWalletAddressRef.current !== address
@@ -810,7 +818,7 @@ export function Web3Provider({
       const admissionToken = ++admissionAttemptTokenRef.current;
       const isAdmissionCurrent = () => admissionToken === admissionAttemptTokenRef.current;
 
-      await assertNotSanctioned(stellarAddress, "wallet-switch:passkey");
+      await assertNotSanctioned(stellarAddress, "account-switch:passkey");
 
       if (!isAdmissionCurrent()) {
         return { refreshed: false, superseded: true, error: null };
