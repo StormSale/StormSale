@@ -1,5 +1,61 @@
 # Changelog
 
+# [1.15.0](https://github.com/StormSale/StormSale/compare/v1.14.0...v1.15.0) (2027-01-02)
+
+
+### Bug Fixes
+
+* **affiliate:** route SalesList web3 hook through mockable useWeb3 module ([#719](https://github.com/StormSale/StormSale/issues/719)) ([41ab10b](https://github.com/StormSale/StormSale/commit/41ab10b2a228872bfed0313e17a1ecb39b9937e4))
+* **auth:** address PR [#829](https://github.com/StormSale/StormSale/issues/829) CodeRabbit review findings and harden multi-account switching ([16f7f74](https://github.com/StormSale/StormSale/commit/16f7f74e37c2a0e591a31ba8591f56c904ae5576))
+* **auth:** address PR [#838](https://github.com/StormSale/StormSale/issues/838) review findings on Horizon states, Friendbot timeout, and focus ([af0c13f](https://github.com/StormSale/StormSale/commit/af0c13fbb1d0a2507a282fed81c30af842ea0290))
+* **auth:** decouple Ledger signing prompt from bridge bundle and fix CI/review issues ([c73cbd8](https://github.com/StormSale/StormSale/commit/c73cbd862a052c8562465c944ecc02790271a6dc))
+* **auth:** guard refresh races and reconcile Friendbot timeouts ([b64aca6](https://github.com/StormSale/StormSale/commit/b64aca647d984f51734851df04554ae922e45bf6))
+* **auth:** import Buffer and address PR [#827](https://github.com/StormSale/StormSale/issues/827) review findings ([#646](https://github.com/StormSale/StormSale/issues/646)) ([abdea2e](https://github.com/StormSale/StormSale/commit/abdea2e4258f4b8d530b2a6a4c670944c45dc492))
+* **auth:** merge upstream/dev, resolve UserMenu conflicts, and address PR [#824](https://github.com/StormSale/StormSale/issues/824) CodeRabbit reviews ([c8fd29b](https://github.com/StormSale/StormSale/commit/c8fd29ba9eb75c7927cf98a363f01cab1edf7ac1))
+* **auth:** scope persisted hydration and reconcile all Friendbot failures ([0f15d1d](https://github.com/StormSale/StormSale/commit/0f15d1d2647d5fa2da9d51cef400a2c50d0e3484))
+* **auth:** treat ok Horizon responses without status as active ([e48acdd](https://github.com/StormSale/StormSale/commit/e48acddf777f2cbf12c01222b4af6bd750d904ad))
+* **ci:** make dev green: preview workflow, inherited unit failures, E2E specs ([1fc28e0](https://github.com/StormSale/StormSale/commit/1fc28e05a7ab9a1f6cfa55da6162da9aff27b438)), closes [#838](https://github.com/StormSale/StormSale/issues/838)
+* **ci:** merge dev, resolve all CI failures, and implement CodeRabbit reviews on PR [#829](https://github.com/StormSale/StormSale/issues/829) ([15f22f0](https://github.com/StormSale/StormSale/commit/15f22f0c185a3a6e293e6ec27ab8e6072b560c9f))
+* **ci:** resolve all unit, E2E, and CodeRabbit review issues on PR [#824](https://github.com/StormSale/StormSale/issues/824) ([0ecb393](https://github.com/StormSale/StormSale/commit/0ecb393d9a48b87f94fa76ac3cd078a3335bff41))
+* **e2e:** repair wallet journey tests ([06ed390](https://github.com/StormSale/StormSale/commit/06ed3905bb398019fb0e33bfff6543719e780784))
+* **infra:** address PR [#807](https://github.com/StormSale/StormSale/issues/807) review findings (StrKey checksums, error boundaries, env defaults) ([c69a42e](https://github.com/StormSale/StormSale/commit/c69a42e276e22490bc662770294b8b2353cfe7d0))
+* keep multi-sig/allowance errors separate from balance refresh errors ([f80d464](https://github.com/StormSale/StormSale/commit/f80d4649f092348a61999be318b68338cafb566f))
+* reconcile merged dev features and test expectations ([54d4763](https://github.com/StormSale/StormSale/commit/54d4763641fb515de18c00ae4f7e82bef61531ed))
+* repair stale E2E specs and demo split pay flows ([f0e7a51](https://github.com/StormSale/StormSale/commit/f0e7a514e6512541b09673041686496c8aeb1ba1))
+* repair stale E2E specs and demo split pay flows ([deac838](https://github.com/StormSale/StormSale/commit/deac83899768f751e4bcce10033c16356d2628da))
+* resolve build errors and test failures ([241a6c5](https://github.com/StormSale/StormSale/commit/241a6c595d711fc294b9ffd8ee5f86ffe7e25d23))
+* **split,auth:** restore shared wallet modules and route Split Pay navigation ([2457036](https://github.com/StormSale/StormSale/commit/2457036c49930b0651745b4a90f3caed6e1d6e3b))
+* **wallet:** singleton EthereumProvider ref and standardized User Cancelled toast ([71d552f](https://github.com/StormSale/StormSale/commit/71d552fd099cfe9388c758a37b5895961a8a6d2f))
+* **web3:** restore admin role calls and auditSaleOnChain lost in a merge ([bef683c](https://github.com/StormSale/StormSale/commit/bef683c672507cdf57422863c30bb258153af91e)), closes [#778](https://github.com/StormSale/StormSale/issues/778) [#798](https://github.com/StormSale/StormSale/issues/798)
+* **web3:** restore admin role calls and auditSaleOnChain lost in a merge ([f0de975](https://github.com/StormSale/StormSale/commit/f0de9755124adcddfa3f6ec7268314a36bef2a0b)), closes [#778](https://github.com/StormSale/StormSale/issues/778) [#798](https://github.com/StormSale/StormSale/issues/798)
+
+
+### Features
+
+* **advertiser:** add tiered multi-level commission structure ([c21f7d8](https://github.com/StormSale/StormSale/commit/c21f7d8294152322deca3673114bb4c977519803))
+* **affiliate:** live get_sale refresh and ledger-time clearing countdown ([#719](https://github.com/StormSale/StormSale/issues/719)) ([3e9abe1](https://github.com/StormSale/StormSale/commit/3e9abe189459b2d4e40239e549a46c55c931c6e0))
+* **affiliate:** rank live leaderboard by claimed on-chain payout volume ([#714](https://github.com/StormSale/StormSale/issues/714)) ([5069314](https://github.com/StormSale/StormSale/commit/5069314ff3a93639bc371bd601ff01216a1342e2))
+* **auditor:** implement live auditSaleContractCall and Approve Sale On-Chain action ([b5fb41c](https://github.com/StormSale/StormSale/commit/b5fb41cf25c06227a6909474404f48fb546193c5))
+* **auth:** add live Ledger hardware wallet Soroban auth signing verification ([d0f3f75](https://github.com/StormSale/StormSale/commit/d0f3f7551dc27be6cdbc2c4149e6edbc4533d70c))
+* **auth:** gate Instant Demo Account behind Demo Sandbox badge and live Testnet link ([5b2e45f](https://github.com/StormSale/StormSale/commit/5b2e45feea3895ff0c0e88824d11da67f71a75b2))
+* **auth:** live Friendbot funding, encrypted vault backup, SEP-10 auth, and session persistence ([#647](https://github.com/StormSale/StormSale/issues/647), [#648](https://github.com/StormSale/StormSale/issues/648), [#649](https://github.com/StormSale/StormSale/issues/649), [#650](https://github.com/StormSale/StormSale/issues/650)) ([26a7017](https://github.com/StormSale/StormSale/commit/26a7017f3d024e96acfa5d6e8583af3d5679b208))
+* **auth:** replace mock XLM balance fallback on Horizon 404 with explicit Unfunded Account state ([87c9e6e](https://github.com/StormSale/StormSale/commit/87c9e6e6736296c3d4d6ff9c2a1e4385ad55e590))
+* **auth:** support switching between multiple saved Passkey accounts ([fb860a0](https://github.com/StormSale/StormSale/commit/fb860a0be27c413c26b13cda4e1ad5c108f45c98))
+* **auth:** validate network mismatch between Freighter wallet and configured Stellar network ([1136281](https://github.com/StormSale/StormSale/commit/1136281f6596f9522a72401c197bbdbc1cf0e031))
+* **auth:** verify live WebAuthn passkey XDR signatures ([#646](https://github.com/StormSale/StormSale/issues/646)) ([bf038d4](https://github.com/StormSale/StormSale/commit/bf038d4b71195b4e01a3d9727d2331b36e37b10f))
+* **campaigns:** simpler Create Campaign form and reachable Add money ([b76b2ff](https://github.com/StormSale/StormSale/commit/b76b2ffb3c0b12e73239f09d2aebe3c4ba2b7b8a))
+* **dashboard:** Add money on the role page; Sign out label ([37ed323](https://github.com/StormSale/StormSale/commit/37ed323b1c9a8c4e75defe882c645fa5b84c5452))
+* **infra:** add automatic sequence refresh retry on tx_bad_seq ([28ae63a](https://github.com/StormSale/StormSale/commit/28ae63accb5ce65ad2dfd4aeb085aa8fa23c613e))
+* **infra:** configure live .env.example, runtime validator, and Vite bundle splitting ([#747](https://github.com/StormSale/StormSale/issues/747), [#748](https://github.com/StormSale/StormSale/issues/748)) ([a342025](https://github.com/StormSale/StormSale/commit/a34202513b7f0dac1001e487ef4fffd995703ccf))
+* passkey backend sessions and verified Admin dashboard ([ec08001](https://github.com/StormSale/StormSale/commit/ec0800151969198b2b80e67019b23f9c611ac940))
+* **payments:** Funds page with card top-ups, anchor ramps and live swaps ([4522485](https://github.com/StormSale/StormSale/commit/4522485d0e41a4720bdfb323d9c3ee3a30c665ea))
+* **split,auth:** add Split Pay workspace and remove external wallet connectors ([#677](https://github.com/StormSale/StormSale/issues/677), [#690](https://github.com/StormSale/StormSale/issues/690), [#766](https://github.com/StormSale/StormSale/issues/766), [#767](https://github.com/StormSale/StormSale/issues/767)) ([e8c18fc](https://github.com/StormSale/StormSale/commit/e8c18fcef2e4135695386e9f34592749c16147f9))
+* **split:** add payer balance and trustline pre-check ([f035daa](https://github.com/StormSale/StormSale/commit/f035daae19be54ae50bc4c1e9c85a14cf51f4fbe))
+* **split:** add pre-flight simulation fee and stroop dust preview ([32b27ef](https://github.com/StormSale/StormSale/commit/32b27ef595d64fa7b4affc99304ba4a3f90662b2))
+* **split:** implement executeSplitContractCall and getSplitContractQuery ([03203c5](https://github.com/StormSale/StormSale/commit/03203c521353fda9328b1d77d33184e435072b23))
+* **telegram:** browse live active Soroban campaigns with wallet-bound links ([#715](https://github.com/StormSale/StormSale/issues/715)) ([51c8e16](https://github.com/StormSale/StormSale/commit/51c8e16dd29b981cd91351c642568d69b746b590))
+* **testing,security:** cover [#759](https://github.com/StormSale/StormSale/issues/759) [#761](https://github.com/StormSale/StormSale/issues/761) [#762](https://github.com/StormSale/StormSale/issues/762) [#763](https://github.com/StormSale/StormSale/issues/763) and enforce isContractPaused UI guards ([4f0faab](https://github.com/StormSale/StormSale/commit/4f0faab3bd08ec675d370f67fb4bae62d8e1a676))
+
 # [1.14.0](https://github.com/StormSale/StormSale/compare/v1.13.0...v1.14.0) (2026-12-24)
 
 
