@@ -1,3 +1,4 @@
+import { BalancePlate } from "../funds/BalancePlate";
 import React, { useState } from "react";
 import {
   Activity,
@@ -200,7 +201,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBack }) => {
           </div>
         </nav>
 
-        <main className="min-w-0">
+        <main className="min-w-0 space-y-6">
+          {active === "overview" && <BalancePlate role="admin" />}
           <Section access={access} userAddress={userAddress} signer={signer} />
         </main>
       </div>

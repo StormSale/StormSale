@@ -1,3 +1,4 @@
+import { BalancePlate } from "../features/funds/BalancePlate";
 import { Sidebar } from "../components/shared/Sidebar";
 import { ThemeToggle } from "../components/shared/ThemeToggle";
 import { JoinCampaignButton } from "../components/affiliate/JoinCampaignButton";
@@ -162,6 +163,7 @@ const AffiliateContent: React.FC<AffiliateProps> = ({ onBack, initialTab = "over
       default:
         return (
           <div className="space-y-6">
+            <BalancePlate role="affiliate" />
             <EmptyState
               role="affiliate"
               onAction={(destination) => setActiveTab(destination as AffiliateTab)}

@@ -1,3 +1,4 @@
+import { BalancePlate } from "../features/funds/BalancePlate";
 import { useState, useEffect } from "react";
 import { Button } from "../components/ui/button";
 import { Sidebar } from "../components/shared/Sidebar";
@@ -206,6 +207,7 @@ const AdvertiserOverview: React.FC<AdvertiserOverviewProps> = ({ onTabChange }) 
 
   return (
     <div className="space-y-8 pb-12">
+      <BalancePlate role="advertiser" />
       <EmptyState role="advertiser" onAction={onTabChange} />
       {liveAdvertiser && <LiveDisputeQueue advertiser={liveAdvertiser} />}
       {/* Dispute Resolution & SLA Section (mock-connector sandbox) */}
