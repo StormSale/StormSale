@@ -242,7 +242,7 @@ describe("UserMenu — Demo Sandbox badge & live Testnet link (#651)", () => {
     mockUseWeb3.mockReturnValue(
       buildWeb3State({
         userAddress: LIVE_ADDRESS,
-        connectorType: "freighter",
+        connectorType: "passkey",
         network: "PUBLIC",
       }),
     );

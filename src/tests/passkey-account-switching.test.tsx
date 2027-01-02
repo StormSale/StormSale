@@ -5,7 +5,16 @@ globalThis.Buffer = Buffer;
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, renderHook, act } from "@testing-library/react";
-import { Keypair, StrKey, TransactionBuilder, Account, Operation, Networks, rpc, xdr } from "@stellar/stellar-sdk";
+import {
+  Keypair,
+  StrKey,
+  TransactionBuilder,
+  Account,
+  Operation,
+  Networks,
+  rpc,
+  xdr,
+} from "@stellar/stellar-sdk";
 import { Web3Provider, useWeb3 } from "../context/Web3Context";
 import { CryptoAuthModal } from "../components/shared/CryptoAuthModal";
 import {
@@ -591,7 +600,11 @@ describe("Multi-account Passkey switching (#653)", () => {
       const { result } = renderHook(() => useWeb3(), { wrapper });
 
       // Start switching to Account A (in-flight)
-      let switchAPromise!: Promise<{ refreshed: boolean; superseded?: boolean; error: string | null }>;
+      let switchAPromise!: Promise<{
+        refreshed: boolean;
+        superseded?: boolean;
+        error: string | null;
+      }>;
       act(() => {
         switchAPromise = result.current.switchPasskeyAccount(addrA);
       });
@@ -604,7 +617,11 @@ describe("Multi-account Passkey switching (#653)", () => {
       });
 
       // Quickly switch to Account B before Account A resolves
-      let switchBPromise!: Promise<{ refreshed: boolean; superseded?: boolean; error: string | null }>;
+      let switchBPromise!: Promise<{
+        refreshed: boolean;
+        superseded?: boolean;
+        error: string | null;
+      }>;
       act(() => {
         switchBPromise = result.current.switchPasskeyAccount(addrB);
       });
@@ -766,7 +783,9 @@ describe("Multi-account Passkey switching (#653)", () => {
       await waitFor(
         () => {
           expect(
-            screen.getByRole("tab", { name: /Recover with Passphrase/i }).getAttribute("aria-selected"),
+            screen
+              .getByRole("tab", { name: /Recover with Passphrase/i })
+              .getAttribute("aria-selected"),
           ).toBe("true");
         },
         { timeout: 5000 },
@@ -881,14 +900,16 @@ describe("Multi-account Passkey switching (#653)", () => {
       );
 
       const origSetItem = Storage.prototype.setItem;
-      const setItemSpy = vi
-        .spyOn(Storage.prototype, "setItem")
-        .mockImplementation(function (this: Storage, key: string, value: string) {
-          if (key === VAULT_STORAGE_KEY) {
-            throw new Error("QuotaExceededError");
-          }
-          return origSetItem.call(this, key, value);
-        });
+      const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+        this: Storage,
+        key: string,
+        value: string,
+      ) {
+        if (key === VAULT_STORAGE_KEY) {
+          throw new Error("QuotaExceededError");
+        }
+        return origSetItem.call(this, key, value);
+      });
       vi.spyOn(console, "warn").mockImplementation(() => {});
 
       const loaded = await loadEncryptedPasskeyVault();
@@ -1036,11 +1057,7 @@ describe("Multi-account Passkey switching (#653)", () => {
         configurable: true,
       });
 
-      const signedXdr = await signWalletTransaction(
-        preparedXdr,
-        "passkey",
-        second.stellarAddress,
-      );
+      const signedXdr = await signWalletTransaction(preparedXdr, "passkey", second.stellarAddress);
       expect(seenAllowIds).toEqual([second.credentialId]);
       expect(() =>
         verifyTransactionSignature(signedXdr, Networks.TESTNET, second.stellarAddress),
@@ -1083,12 +1100,12 @@ describe("Multi-account Passkey switching (#653)", () => {
         .mockResolvedValueOnce(new Response("Service Unavailable", { status: 503 }))
         .mockResolvedValueOnce(new Response("Not Found", { status: 404 }));
 
-      await expect(
-        actualStellar.fetchXlmBalance(addr, { throwOnError: true }),
-      ).rejects.toThrow(/HTTP 503/);
-      await expect(
-        actualStellar.fetchXlmBalance(addr, { throwOnError: true }),
-      ).resolves.toBe("0.0000000 (Unfunded)");
+      await expect(actualStellar.fetchXlmBalance(addr, { throwOnError: true })).rejects.toThrow(
+        /HTTP 503/,
+      );
+      await expect(actualStellar.fetchXlmBalance(addr, { throwOnError: true })).resolves.toBe(
+        "0.0000000 (Unfunded)",
+      );
       horizonSpy.mockRestore();
 
       // 2. Real fetchAssetBalances: HTTP 500 throws when throwOnError is true, 404 returns zeroes
@@ -1097,12 +1114,12 @@ describe("Multi-account Passkey switching (#653)", () => {
         .mockResolvedValueOnce(new Response("Internal Error", { status: 500 }))
         .mockResolvedValueOnce(new Response("Not Found", { status: 404 }));
 
-      await expect(
-        actualStellar.fetchAssetBalances(addr, { throwOnError: true }),
-      ).rejects.toThrow(/HTTP 500/);
-      await expect(
-        actualStellar.fetchAssetBalances(addr, { throwOnError: true }),
-      ).resolves.toEqual({ XLM: "0.00", USDC: "0.00", EURC: "0.00" });
+      await expect(actualStellar.fetchAssetBalances(addr, { throwOnError: true })).rejects.toThrow(
+        /HTTP 500/,
+      );
+      await expect(actualStellar.fetchAssetBalances(addr, { throwOnError: true })).resolves.toEqual(
+        { XLM: "0.00", USDC: "0.00", EURC: "0.00" },
+      );
       fetchSpy.mockRestore();
 
       // 3. Real getRoleContractQuery: failed simulation throws when throwOnError is true, absent role returns null
@@ -1229,7 +1246,11 @@ describe("Multi-account Passkey switching (#653)", () => {
 
       // Switch to B while A's hydration and role update are still pending
       mockFetchXlmBalance.mockResolvedValueOnce("300.0000");
-      mockFetchAssetBalances.mockResolvedValueOnce({ XLM: "300.0000", USDC: "20.00", EURC: "0.00" });
+      mockFetchAssetBalances.mockResolvedValueOnce({
+        XLM: "300.0000",
+        USDC: "20.00",
+        EURC: "0.00",
+      });
       mockGetRoleContractQuery.mockResolvedValueOnce("AFFILIATE");
 
       await act(async () => {
@@ -1294,7 +1315,11 @@ describe("Multi-account Passkey switching (#653)", () => {
 
       // 2. Stale optimistic rollback on account A must not overwrite account B's balances
       mockFetchXlmBalance.mockResolvedValueOnce("100.0000");
-      mockFetchAssetBalances.mockResolvedValueOnce({ XLM: "100.0000", USDC: "10.00", EURC: "0.00" });
+      mockFetchAssetBalances.mockResolvedValueOnce({
+        XLM: "100.0000",
+        USDC: "10.00",
+        EURC: "0.00",
+      });
       mockGetRoleContractQuery.mockResolvedValueOnce("ADVERTISER");
 
       await act(async () => {
@@ -1307,7 +1332,13 @@ describe("Multi-account Passkey switching (#653)", () => {
 
       let pendingCampaign!: Promise<unknown>;
       act(() => {
-        pendingCampaign = result.current.createCampaignOnChain("Race Campaign", 25, 10, 3600, "XLM");
+        pendingCampaign = result.current.createCampaignOnChain(
+          "Race Campaign",
+          25,
+          10,
+          3600,
+          "XLM",
+        );
       });
 
       await waitFor(() => {
@@ -1316,7 +1347,11 @@ describe("Multi-account Passkey switching (#653)", () => {
 
       // Switch to B while A's campaign tx is still in flight
       mockFetchXlmBalance.mockResolvedValueOnce("500.0000");
-      mockFetchAssetBalances.mockResolvedValueOnce({ XLM: "500.0000", USDC: "80.00", EURC: "0.00" });
+      mockFetchAssetBalances.mockResolvedValueOnce({
+        XLM: "500.0000",
+        USDC: "80.00",
+        EURC: "0.00",
+      });
       mockGetRoleContractQuery.mockResolvedValueOnce("AFFILIATE");
 
       await act(async () => {

@@ -110,7 +110,7 @@ describe("Multi-Asset Escrow Support for Stellar USDC & EURC Suite", () => {
       10, // 10% commission
       604800, // 7 days
       500, // 500 USDC
-      "freighter",
+      "passkey",
       "USDC",
     );
 
@@ -142,7 +142,7 @@ describe("Multi-Asset Escrow Support for Stellar USDC & EURC Suite", () => {
       15, // 15% commission
       1209600, // 14 days
       750, // 750 EURC
-      "freighter",
+      "passkey",
       "EURC",
     );
 
@@ -193,7 +193,10 @@ describe("Multi-Asset Escrow Support for Stellar USDC & EURC Suite", () => {
     const signSpy = vi
       .spyOn(passkeySigner, "signXdrWithPasskey")
       .mockImplementation(async (xdrStr: string, passphrase?: string) => {
-        const tx = TransactionBuilder.fromXDR(xdrStr, passphrase ?? STELLAR_CONFIG.networkPassphrase);
+        const tx = TransactionBuilder.fromXDR(
+          xdrStr,
+          passphrase ?? STELLAR_CONFIG.networkPassphrase,
+        );
         tx.sign(affKp);
         return tx.toXDR();
       });
@@ -249,7 +252,10 @@ describe("Multi-Asset Escrow Support for Stellar USDC & EURC Suite", () => {
     const signSpy = vi
       .spyOn(passkeySigner, "signXdrWithPasskey")
       .mockImplementation(async (xdrStr: string, passphrase?: string) => {
-        const tx = TransactionBuilder.fromXDR(xdrStr, passphrase ?? STELLAR_CONFIG.networkPassphrase);
+        const tx = TransactionBuilder.fromXDR(
+          xdrStr,
+          passphrase ?? STELLAR_CONFIG.networkPassphrase,
+        );
         tx.sign(affKp);
         return tx.toXDR();
       });
@@ -293,7 +299,7 @@ describe("Multi-Asset Escrow Support for Stellar USDC & EURC Suite", () => {
       SUPPORTED_ESCROW_ASSETS.USDC.contractAddress,
       spenderEscrow,
       1000,
-      "freighter",
+      "passkey",
       7,
     );
 
@@ -306,7 +312,7 @@ describe("Multi-Asset Escrow Support for Stellar USDC & EURC Suite", () => {
       advertiserWallet,
       "approve",
       expect.any(Array),
-      "freighter",
+      "passkey",
       SUPPORTED_ESCROW_ASSETS.USDC.contractAddress,
     );
 

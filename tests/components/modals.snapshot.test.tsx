@@ -82,7 +82,7 @@ const mockWeb3State = vi.hoisted(() => ({
   isMultiSigModalOpen: true,
   closeMultiSigModal: vi.fn(),
   userAddress: "GBZXN7PIRZGNMHGA728RGRYA7XPO5CFSGSJAA5T6Q5WWC62MWFPZ4ES2",
-  connectorType: "freighter",
+  connectorType: "passkey",
   multiSigInfo: {
     address: "GBZXN7PIRZGNMHGA728RGRYA7XPO5CFSGSJAA5T6Q5WWC62MWFPZ4ES2",
     thresholds: { low: 1, medium: 2, high: 2 },
@@ -111,10 +111,6 @@ const mockWeb3State = vi.hoisted(() => ({
 
 vi.mock("../../src/hooks/useWeb3", () => ({
   useWeb3: () => mockWeb3State,
-}));
-
-vi.mock("../../src/context/WalletConnectContext", () => ({
-  useWalletConnect: () => ({ connect: vi.fn() }),
 }));
 
 vi.mock("../../src/context/NotificationContext", () => ({
@@ -146,7 +142,6 @@ vi.mock("framer-motion", () => {
 
 import { RpcStatusModal } from "../../src/components/shared/RpcStatusModal";
 import { MultiSigApprovalModal } from "../../src/components/shared/MultiSigApprovalModal";
-import { ConnectWalletModal } from "../../src/components/shared/ConnectWalletModal";
 import { AutoRefillConfigModal } from "../../src/components/advertiser/AutoRefillConfigModal";
 
 describe("[Snapshot] UI Modal & Dialog Primitives (#90)", () => {
@@ -215,11 +210,6 @@ describe("[Snapshot] UI Modal & Dialog Primitives (#90)", () => {
 
     it("matches snapshot for MultiSigApprovalModal with signers and pending transaction", () => {
       const html = renderToString(<MultiSigApprovalModal />);
-      expect(html).toMatchSnapshot();
-    });
-
-    it("matches snapshot for ConnectWalletModal with supported connectors", () => {
-      const html = renderToString(<ConnectWalletModal />);
       expect(html).toMatchSnapshot();
     });
 

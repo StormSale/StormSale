@@ -86,7 +86,7 @@ const AffiliateLinkGenerator = () => {
     setShareUrl("");
     setQrDataUrl("");
     if (!affiliateAddress.trim() || !campaignId.trim()) {
-      setMessage("Enter an affiliate wallet and campaign ID to create a link.");
+      setMessage("Enter an affiliate account address and campaign ID to create a link.");
       return;
     }
     setIsGenerating(true);
@@ -148,7 +148,7 @@ const AffiliateLinkGenerator = () => {
                 id="affiliate-wallet"
                 value={affiliateAddress}
                 onChange={(event) => setAffiliateOverride(event.target.value)}
-                placeholder="G... wallet address"
+                placeholder="G... account address"
                 className="w-full h-11 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 text-sm text-zinc-900 dark:text-white outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
               />
             </div>

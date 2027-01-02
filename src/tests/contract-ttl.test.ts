@@ -109,7 +109,7 @@ describe("Soroban Contract State Archival & TTL Restorer (#132)", () => {
         contractId,
         callerAddress: caller,
         extendToLedgers: DEFAULT_EXTEND_LEDGERS,
-        walletType: "freighter",
+        walletType: "passkey",
         server: server as never,
         signTransaction: async (xdr) => xdr,
         pollIntervalMs: 0,
@@ -127,7 +127,7 @@ describe("Soroban Contract State Archival & TTL Restorer (#132)", () => {
       const result = await extendContractInstanceTTL({
         contractId,
         callerAddress: caller,
-        walletType: "freighter",
+        walletType: "passkey",
         server: server as never,
         signTransaction: async (xdr) => xdr,
         pollIntervalMs: 0,
@@ -141,7 +141,7 @@ describe("Soroban Contract State Archival & TTL Restorer (#132)", () => {
           walletType: "mock",
           server: server as never,
         }),
-      ).rejects.toThrow("real wallet signature");
+      ).rejects.toThrow("needs a real signature");
     });
   });
 });

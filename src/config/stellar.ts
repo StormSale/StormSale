@@ -109,7 +109,12 @@ export function validateStellarRuntimeEnv(
 
   const rawNetwork = readTrimmed(env.VITE_STELLAR_NETWORK).toUpperCase();
   const network = normalizeStellarNetwork(rawNetwork);
-  if (rawNetwork && rawNetwork !== "TESTNET" && rawNetwork !== "PUBLIC" && rawNetwork !== "MAINNET") {
+  if (
+    rawNetwork &&
+    rawNetwork !== "TESTNET" &&
+    rawNetwork !== "PUBLIC" &&
+    rawNetwork !== "MAINNET"
+  ) {
     warnings.push({
       variable: "VITE_STELLAR_NETWORK",
       code: "INVALID_NETWORK",

@@ -135,20 +135,20 @@ describe("BulkSaleLogModal Component Suite (#133)", () => {
       <BulkSaleLogModal defaultCampaignId={101} initialSalesList={dummySalesList} />,
     );
 
-    expect(html).toContain("Sign in with Passkey to Execute Bulk Log");
+    expect(html).toContain("Sign In to Execute Bulk Log");
     expect(html).toContain("disabled");
   });
 
   it("should enable execution button when sales list has items and wallet is connected", () => {
     mockUserAddress = "GB2P34VNCNL6A5T3L2B2FVMOHR4J7XJ3N5KQLXGZ72K66B4TUP27H5O3";
-    mockConnectorType = "freighter";
+    mockConnectorType = "passkey";
 
     const html = renderToString(
       <BulkSaleLogModal defaultCampaignId={101} initialSalesList={dummySalesList} />,
     );
 
     expect(html).toMatch(/Execute Bulk Log.*2.*Sales in.*1.*Envelopes/);
-    expect(html).not.toContain("Sign in with Passkey to Execute Bulk Log");
+    expect(html).not.toContain("Sign In to Execute Bulk Log");
   });
 
   it("should render queue edit form controls inside fieldset", () => {
@@ -170,7 +170,7 @@ describe("BulkSaleLogModal Component Suite (#133)", () => {
 
   it("should render active sales table and remove buttons when sales are present", () => {
     mockUserAddress = "GB2P34VNCNL6A5T3L2B2FVMOHR4J7XJ3N5KQLXGZ72K66B4TUP27H5O3";
-    mockConnectorType = "freighter";
+    mockConnectorType = "passkey";
 
     const html = renderToString(
       <BulkSaleLogModal defaultCampaignId={101} initialSalesList={dummySalesList} />,
@@ -184,7 +184,7 @@ describe("BulkSaleLogModal Component Suite (#133)", () => {
 
   it("should render receipt with verified ledger title, txHash, copy/explorer aria-labels and href upon success", () => {
     mockUserAddress = "GB2P34VNCNL6A5T3L2B2FVMOHR4J7XJ3N5KQLXGZ72K66B4TUP27H5O3";
-    mockConnectorType = "freighter";
+    mockConnectorType = "passkey";
 
     const dummyHash = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
     const dummyReceipt: BatchSaleSummaryReceipt = {
@@ -318,9 +318,15 @@ describe("BulkSaleLogModal Component Suite (#133)", () => {
     it("handles adding a valid sale item", async () => {
       const c = await renderComponent();
       const kp = Keypair.random();
-      const addrInput = c.querySelector('input[aria-label="Affiliate Stellar public address"]') as HTMLInputElement;
-      const amtInput = c.querySelector('input[aria-label="Sale amount in XLM"]') as HTMLInputElement;
-      const refInput = c.querySelector('input[aria-label="Customer order reference"]') as HTMLInputElement;
+      const addrInput = c.querySelector(
+        'input[aria-label="Affiliate Stellar public address"]',
+      ) as HTMLInputElement;
+      const amtInput = c.querySelector(
+        'input[aria-label="Sale amount in XLM"]',
+      ) as HTMLInputElement;
+      const refInput = c.querySelector(
+        'input[aria-label="Customer order reference"]',
+      ) as HTMLInputElement;
 
       setInput(addrInput, kp.publicKey());
       setInput(amtInput, "75.50");
@@ -333,8 +339,12 @@ describe("BulkSaleLogModal Component Suite (#133)", () => {
 
     it("shows notifications for invalid inputs when adding a sale item", async () => {
       const c = await renderComponent();
-      const addrInput = c.querySelector('input[aria-label="Affiliate Stellar public address"]') as HTMLInputElement;
-      const amtInput = c.querySelector('input[aria-label="Sale amount in XLM"]') as HTMLInputElement;
+      const addrInput = c.querySelector(
+        'input[aria-label="Affiliate Stellar public address"]',
+      ) as HTMLInputElement;
+      const amtInput = c.querySelector(
+        'input[aria-label="Sale amount in XLM"]',
+      ) as HTMLInputElement;
 
       // 1. Missing address
       submitForm(c);
@@ -416,7 +426,9 @@ describe("BulkSaleLogModal Component Suite (#133)", () => {
       const c = await renderComponent({ initialSalesList: dummySalesList });
       expect(c.textContent).toContain("SALE_001");
 
-      const removeBtn = c.querySelector('button[aria-label="Remove sale SALE_001"]') as HTMLButtonElement;
+      const removeBtn = c.querySelector(
+        'button[aria-label="Remove sale SALE_001"]',
+      ) as HTMLButtonElement;
       clickButton(removeBtn);
 
       expect(c.textContent).not.toContain("SALE_001");
@@ -425,7 +437,7 @@ describe("BulkSaleLogModal Component Suite (#133)", () => {
 
     it("executes bulk batch logging when wallet is connected", async () => {
       mockUserAddress = "GB2P34VNCNL6A5T3L2B2FVMOHR4J7XJ3N5KQLXGZ72K66B4TUP27H5O3";
-      mockConnectorType = "freighter";
+      mockConnectorType = "passkey";
 
       const dummyHash = "e".repeat(64);
       const mockReceipt: BatchSaleSummaryReceipt = {
@@ -462,7 +474,9 @@ describe("BulkSaleLogModal Component Suite (#133)", () => {
         },
       };
 
-      vi.spyOn(batchSaleLoggingModule, "executeBatchSaleLogging").mockResolvedValueOnce(mockReceipt);
+      vi.spyOn(batchSaleLoggingModule, "executeBatchSaleLogging").mockResolvedValueOnce(
+        mockReceipt,
+      );
 
       const c = await renderComponent({ initialSalesList: dummySalesList });
       const execBtn = Array.from(c.querySelectorAll("button")).find((b) =>

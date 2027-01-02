@@ -26,10 +26,7 @@ export function resolveManualChunk(id: string): string | undefined {
   ) {
     return "vendor-canvg";
   }
-  if (
-    normalized.includes("/node_modules/jspdf/") ||
-    normalized.includes("/node_modules/fflate/")
-  ) {
+  if (normalized.includes("/node_modules/jspdf/") || normalized.includes("/node_modules/fflate/")) {
     return "vendor-pdf";
   }
 
@@ -47,7 +44,7 @@ export function resolveManualChunk(id: string): string | undefined {
     return "vendor-zip";
   }
 
-  // Stellar SDK split: isolate XDR codecs & crypto primitives from Stellar SDK & Freighter
+  // Stellar SDK split: isolate XDR codecs & crypto primitives from the Stellar SDK
   if (
     normalized.includes("/node_modules/@stellar/js-xdr/") ||
     normalized.includes("/node_modules/tweetnacl/") ||
@@ -56,10 +53,7 @@ export function resolveManualChunk(id: string): string | undefined {
   ) {
     return "vendor-stellar-xdr";
   }
-  if (
-    normalized.includes("/node_modules/@stellar/stellar-sdk/") ||
-    normalized.includes("/node_modules/@stellar/freighter-api/")
-  ) {
+  if (normalized.includes("/node_modules/@stellar/stellar-sdk/")) {
     return "vendor-stellar-sdk";
   }
 

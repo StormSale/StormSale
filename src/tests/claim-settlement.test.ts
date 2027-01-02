@@ -50,15 +50,15 @@ describe("Secure Claim Settlement Validation (#49)", () => {
   });
 
   it("rejects invalid affiliate addresses", async () => {
-    await expect(executeBatchCommissionClaim("not-an-address", [maturedItem()], "mock")).rejects.toThrow(
-      "Invalid affiliate address",
-    );
+    await expect(
+      executeBatchCommissionClaim("not-an-address", [maturedItem()], "mock"),
+    ).rejects.toThrow("Invalid affiliate address");
   });
 
   it("rejects readonly wallets instead of faking a receipt", async () => {
     await expect(
       executeBatchCommissionClaim(MOCK_AFFILIATE, [maturedItem()], "readonly"),
-    ).rejects.toThrow("Readonly wallet cannot sign");
+    ).rejects.toThrow("Watch-only sessions cannot sign");
   });
 
   it("rejects negative totals in aggregation", () => {

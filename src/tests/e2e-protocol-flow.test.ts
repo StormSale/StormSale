@@ -95,16 +95,18 @@ describe("StormSale End-to-End Protocol Flow Integration Suite", () => {
     });
 
     it("creates the campaign on-chain and reserves its escrow ID", async () => {
-      const invoke = vi
-        .spyOn(stellarOperations, "invokeSorobanMethod")
-        .mockResolvedValue({ success: true, txHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", resultValue: 4242 });
+      const invoke = vi.spyOn(stellarOperations, "invokeSorobanMethod").mockResolvedValue({
+        success: true,
+        txHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        resultValue: 4242,
+      });
       try {
         const result = await createCampaignContractCall(
           advertiserWallet,
           commissionRatePercent,
           clearingPeriodSeconds,
           initialBudgetXlm,
-          "freighter",
+          "passkey",
         );
         expect(result.success).toBe(true);
         expect(result.campaignId).toBe(4242);
@@ -186,7 +188,10 @@ describe("StormSale End-to-End Protocol Flow Integration Suite", () => {
       const signSpy = vi
         .spyOn(passkeySigner, "signXdrWithPasskey")
         .mockImplementation(async (xdrStr: string, passphrase?: string) => {
-          const tx = TransactionBuilder.fromXDR(xdrStr, passphrase ?? STELLAR_CONFIG.networkPassphrase);
+          const tx = TransactionBuilder.fromXDR(
+            xdrStr,
+            passphrase ?? STELLAR_CONFIG.networkPassphrase,
+          );
           tx.sign(advKp);
           return tx.toXDR();
         });
@@ -260,7 +265,10 @@ describe("StormSale End-to-End Protocol Flow Integration Suite", () => {
       const signSpy = vi
         .spyOn(passkeySigner, "signXdrWithPasskey")
         .mockImplementation(async (xdrStr: string, passphrase?: string) => {
-          const tx = TransactionBuilder.fromXDR(xdrStr, passphrase ?? STELLAR_CONFIG.networkPassphrase);
+          const tx = TransactionBuilder.fromXDR(
+            xdrStr,
+            passphrase ?? STELLAR_CONFIG.networkPassphrase,
+          );
           tx.sign(affKp);
           return tx.toXDR();
         });

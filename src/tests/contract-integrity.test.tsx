@@ -37,7 +37,7 @@ vi.mock("../hooks/useWeb3", () => ({
     },
     openRpcModal: vi.fn(),
     network: "TESTNET",
-    connectorType: "freighter",
+    connectorType: "passkey",
   }),
 }));
 
@@ -47,14 +47,6 @@ vi.mock("../hooks/useTelegram", () => ({
     isTelegram: false,
     user: null,
     platform: "desktop",
-  }),
-}));
-
-// Mock network verification
-vi.mock("../lib/networkVerification", () => ({
-  verifyFreighterNetwork: vi.fn().mockResolvedValue({
-    network: "TESTNET",
-    isStellarNetwork: true,
   }),
 }));
 

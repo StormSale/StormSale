@@ -33,7 +33,7 @@ describe("Issue #722: auditSaleContractCall & Auditor Dashboard Approval", () =>
         VALID_AUDITOR,
         42,
         VALID_AFFILIATE,
-        "freighter",
+        "passkey",
       );
 
       expect(res).toEqual({ success: true, txHash: "abc123livetxhash" });
@@ -41,7 +41,7 @@ describe("Issue #722: auditSaleContractCall & Auditor Dashboard Approval", () =>
       const [caller, method, args, wallet] = invokeSpy.mock.calls[0];
       expect(caller).toBe(VALID_AUDITOR);
       expect(method).toBe("audit_sale");
-      expect(wallet).toBe("freighter");
+      expect(wallet).toBe("passkey");
       expect(args).toHaveLength(3);
       expect(scValToNative(args[0])).toBe(VALID_AUDITOR);
       expect(scValToNative(args[1])).toBe(42);
@@ -54,45 +54,34 @@ describe("Issue #722: auditSaleContractCall & Auditor Dashboard Approval", () =>
       );
 
       await expect(
-        stellar.auditSaleContractCall(VALID_AUDITOR, 7, VALID_AFFILIATE, "freighter"),
+        stellar.auditSaleContractCall(VALID_AUDITOR, 7, VALID_AFFILIATE, "passkey"),
       ).rejects.toThrow("Soroban simulation failed");
     });
 
     it("validates auditor address, affiliate address, and positive campaignId", async () => {
       await expect(
-        stellar.auditSaleContractCall("invalid", 1, VALID_AFFILIATE, "freighter"),
+        stellar.auditSaleContractCall("invalid", 1, VALID_AFFILIATE, "passkey"),
       ).rejects.toThrow("Invalid auditor Stellar address.");
 
       await expect(
-        stellar.auditSaleContractCall(VALID_AUDITOR, 1, "invalid", "freighter"),
+        stellar.auditSaleContractCall(VALID_AUDITOR, 1, "invalid", "passkey"),
       ).rejects.toThrow("Invalid affiliate Stellar address.");
 
       await expect(
-        stellar.auditSaleContractCall(VALID_AUDITOR, 0, VALID_AFFILIATE, "freighter"),
+        stellar.auditSaleContractCall(VALID_AUDITOR, 0, VALID_AFFILIATE, "passkey"),
       ).rejects.toThrow("Campaign ID must be a positive integer.");
     });
 
     it("returns a simulated hash only when walletType is 'mock'", async () => {
       const invokeSpy = vi.spyOn(stellar.stellarOperations, "invokeSorobanMethod");
-      const res = await stellar.auditSaleContractCall(
-        AUDITOR_ADDR,
-        1,
-        AFFILIATE_ADDR,
-        "mock",
-      );
+      const res = await stellar.auditSaleContractCall(AUDITOR_ADDR, 1, AFFILIATE_ADDR, "mock");
       expect(res.success).toBe(true);
       expect(res.txHash).toMatch(/^0x[0-9a-f]{64}$/);
       expect(invokeSpy).not.toHaveBeenCalled();
     });
 
     it("preserves legacy 5-arg auditSaleContractCall overload for demo mode", async () => {
-      const res = await stellar.auditSaleContractCall(
-        VALID_AUDITOR,
-        1,
-        "sale-1042",
-        true,
-        "demo",
-      );
+      const res = await stellar.auditSaleContractCall(VALID_AUDITOR, 1, "sale-1042", true, "demo");
       expect(res.success).toBe(true);
       expect(res.txHash).toMatch(/^0x[0-9a-f]{64}$/);
     });
@@ -120,7 +109,7 @@ describe("Issue #722: auditSaleContractCall & Auditor Dashboard Approval", () =>
         userAddress: VALID_AUDITOR,
         network: "TESTNET",
         userRole: "affiliate",
-        connectorType: "freighter",
+        connectorType: "passkey",
       } as any);
 
       vi.spyOn(advertiserLive, "fetchOnChainRole").mockResolvedValue("Affiliate");
@@ -143,7 +132,7 @@ describe("Issue #722: auditSaleContractCall & Auditor Dashboard Approval", () =>
         userAddress: VALID_AUDITOR,
         network: "TESTNET",
         userRole: "auditor",
-        connectorType: "freighter",
+        connectorType: "passkey",
       } as any);
 
       vi.spyOn(advertiserLive, "fetchOnChainRole").mockResolvedValue("Auditor");
@@ -157,12 +146,7 @@ describe("Issue #722: auditSaleContractCall & Auditor Dashboard Approval", () =>
       fireEvent.click(screen.getByRole("button", { name: /Approve Sale On-Chain/i }));
 
       await waitFor(() => {
-        expect(auditSpy).toHaveBeenCalledWith(
-          VALID_AUDITOR,
-          1,
-          VALID_AUDITOR,
-          "freighter",
-        );
+        expect(auditSpy).toHaveBeenCalledWith(VALID_AUDITOR, 1, VALID_AUDITOR, "passkey");
       });
 
       await waitFor(() => {
@@ -186,7 +170,9 @@ describe("Issue #722: auditSaleContractCall & Auditor Dashboard Approval", () =>
       const { unmount } = renderVerifyAccess();
       fireEvent.click(screen.getByRole("button", { name: /Approve Sale On-Chain/i }));
       await waitFor(() => {
-        expect(screen.getAllByText(/Connect an Auditor or Admin wallet/i).length).toBeGreaterThanOrEqual(1);
+        expect(
+          screen.getAllByText(/Connect an Auditor or Admin wallet/i).length,
+        ).toBeGreaterThanOrEqual(1);
       });
       unmount();
 
@@ -205,7 +191,9 @@ describe("Issue #722: auditSaleContractCall & Auditor Dashboard Approval", () =>
       fireEvent.change(campaignInput, { target: { value: "0" } });
       fireEvent.click(screen.getByRole("button", { name: /Approve Sale On-Chain/i }));
       await waitFor(() => {
-        expect(screen.getAllByText(/Enter a valid positive Campaign ID/i).length).toBeGreaterThanOrEqual(1);
+        expect(
+          screen.getAllByText(/Enter a valid positive Campaign ID/i).length,
+        ).toBeGreaterThanOrEqual(1);
       });
 
       // Valid campaign ID, invalid affiliate address
@@ -213,7 +201,9 @@ describe("Issue #722: auditSaleContractCall & Auditor Dashboard Approval", () =>
       fireEvent.change(affiliateInput, { target: { value: "INVALID" } });
       fireEvent.click(screen.getByRole("button", { name: /Approve Sale On-Chain/i }));
       await waitFor(() => {
-        expect(screen.getAllByText(/Enter a valid Stellar affiliate public key/i).length).toBeGreaterThanOrEqual(1);
+        expect(
+          screen.getAllByText(/Enter a valid Stellar affiliate public key/i).length,
+        ).toBeGreaterThanOrEqual(1);
       });
 
       // Valid inputs with mock wallet
@@ -244,7 +234,7 @@ describe("Issue #722: auditSaleContractCall & Auditor Dashboard Approval", () =>
         userAddress: VALID_AUDITOR,
         network: "TESTNET",
         userRole: "auditor",
-        connectorType: "freighter",
+        connectorType: "passkey",
       } as any);
       vi.spyOn(advertiserLive, "fetchOnChainRole").mockResolvedValue("Admin");
       vi.spyOn(stellar, "auditSaleContractCall").mockRejectedValue(new Error("RPC timeout"));

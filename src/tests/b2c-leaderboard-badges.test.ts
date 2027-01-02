@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../context/Web3Context", () => ({
-  useWeb3: () => ({ userAddress: mocks.userAddress, connectorType: "freighter" }),
+  useWeb3: () => ({ userAddress: mocks.userAddress, connectorType: "passkey" }),
   Web3Provider: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("../context/NotificationContext", () => ({

@@ -130,7 +130,7 @@ describe("JoinCampaignButton — live enrollment (#711)", () => {
 
     await waitFor(() =>
       expect(notify).toHaveBeenCalledWith(
-        expect.objectContaining({ type: "error", title: "Wallet Not Connected" }),
+        expect.objectContaining({ type: "error", title: "Not Signed In" }),
       ),
     );
     expect(lookupCampaign).not.toHaveBeenCalled();

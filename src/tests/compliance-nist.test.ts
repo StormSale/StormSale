@@ -251,9 +251,9 @@ describe("NIST SP 800-53 Automated Security Control Scorecard", () => {
   });
 
   describe("generateCompliancePackJson", () => {
-    it("should default to Unattributed (Wallet Not Connected) when no auditor address is passed", async () => {
+    it("should default to Unattributed (Not Signed In) when no auditor address is passed", async () => {
       const pack = await generateCompliancePackJson();
-      expect(pack.auditorAddress).toBe("Unattributed (Wallet Not Connected)");
+      expect(pack.auditorAddress).toBe("Unattributed (Not Signed In)");
     });
 
     it("should generate a complete, valid NIST compliance pack JSON structure", async () => {

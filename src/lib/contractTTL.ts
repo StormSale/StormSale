@@ -187,7 +187,7 @@ export async function extendContractInstanceTTL({
   pollIntervalMs = 1500,
 }: ExtendTTLParams): Promise<ExtendTTLResult> {
   if (!callerAddress) {
-    throw new Error("Connect your wallet before extending contract TTL.");
+    throw new Error("Sign in before extending contract TTL.");
   }
   // Upstream renamed the simulated wallet to "demo"; legacy "mock"/"readonly"
   // values arriving via casts are rejected too, never simulated as success.
@@ -197,7 +197,7 @@ export async function extendContractInstanceTTL({
     (walletType as string) === "readonly"
   ) {
     throw new Error(
-      "TTL extension requires a real wallet signature. Connect with Passkey or Passphrase and retry.",
+      "TTL extension needs a real signature. Sign in with your passkey or recovery passphrase and retry.",
     );
   }
   const rpcServer = server || getSorobanRpcServer();
@@ -282,7 +282,7 @@ export async function simulateExtendContractTTL(
       estimatedFeeXlm: "0",
       costLedgers: extendToLedgers,
       simulatedLiveUntil: null,
-      error: "Connect your wallet before simulating a TTL extension.",
+      error: "Sign in before simulating a TTL extension.",
     };
   }
   const rpcServer = server || getSorobanRpcServer();

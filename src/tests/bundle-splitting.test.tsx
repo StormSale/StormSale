@@ -44,10 +44,7 @@ describe("Vite production bundle code-splitting (#748)", () => {
     expect(resolveManualChunk("/app/node_modules/tweetnacl/nacl-fast.js")).toBe(
       "vendor-stellar-xdr",
     );
-    expect(
-      resolveManualChunk("/app/node_modules/@stellar/stellar-sdk/lib/esm/rpc/server.js"),
-    ).toBe("vendor-stellar-sdk");
-    expect(resolveManualChunk("/app/node_modules/@stellar/freighter-api/build/index.js")).toBe(
+    expect(resolveManualChunk("/app/node_modules/@stellar/stellar-sdk/lib/esm/rpc/server.js")).toBe(
       "vendor-stellar-sdk",
     );
 

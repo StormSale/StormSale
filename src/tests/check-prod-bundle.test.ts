@@ -191,7 +191,10 @@ describe("Production Bundle Leak Checker (#765)", () => {
     const leaked = checkProdBundle({ assetsDir });
     expect(leaked.passed).toBe(false);
     expect(leaked.violations.map((v: { match: string }) => v.match)).toEqual(
-      expect.arrayContaining(["On-chain deposit falling back to sandbox", "MOCK_TELEGRAM_CAMPAIGNS"]),
+      expect.arrayContaining([
+        "On-chain deposit falling back to sandbox",
+        "MOCK_TELEGRAM_CAMPAIGNS",
+      ]),
     );
   });
 });

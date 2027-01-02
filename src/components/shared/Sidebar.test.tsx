@@ -66,9 +66,7 @@ describe("Sidebar — Demo Sandbox badge & live Testnet link (#651)", () => {
       network: "TESTNET",
     });
 
-    render(
-      <Sidebar activeTab="overview" onTabChange={vi.fn()} tabs={TABS} roleName="Affiliate" />,
-    );
+    render(<Sidebar activeTab="overview" onTabChange={vi.fn()} tabs={TABS} roleName="Affiliate" />);
 
     expect(screen.getByTestId("sidebar-sandbox-badge").textContent).toContain("Demo Sandbox");
 

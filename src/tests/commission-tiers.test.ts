@@ -419,12 +419,20 @@ describe("legacy pending migration race", () => {
     localStorage.clear();
     const key = `${PENDING_COMMISSION_TIERS_KEY_PREFIX}:mock:GADVERTISER`;
     const stale = JSON.stringify({
-      campaignId: "7", advertiser: "GADVERTISER", baseRatePercent: 10,
-      tiers: TIERS, scope: { kind: "mock" }, createdAt: 5,
+      campaignId: "7",
+      advertiser: "GADVERTISER",
+      baseRatePercent: 10,
+      tiers: TIERS,
+      scope: { kind: "mock" },
+      createdAt: 5,
     });
     const newer = JSON.stringify({
-      campaignId: "9", advertiser: "GADVERTISER", baseRatePercent: 12,
-      tiers: [{ minSales: 50, ratePercent: 18 }], scope: { kind: "mock" }, createdAt: 6,
+      campaignId: "9",
+      advertiser: "GADVERTISER",
+      baseRatePercent: 12,
+      tiers: [{ minSales: 50, ratePercent: 18 }],
+      scope: { kind: "mock" },
+      createdAt: 6,
     });
     localStorage.setItem(key, stale);
     const realGet = localStorage.getItem.bind(localStorage);
@@ -457,8 +465,12 @@ describe("legacy pending clear guard", () => {
     localStorage.clear();
     const key = `${PENDING_COMMISSION_TIERS_KEY_PREFIX}:mock:GADVERTISER`;
     const newer = JSON.stringify({
-      campaignId: "9", advertiser: "GADVERTISER", baseRatePercent: 12,
-      tiers: TIERS, scope: { kind: "mock" }, createdAt: 6,
+      campaignId: "9",
+      advertiser: "GADVERTISER",
+      baseRatePercent: 12,
+      tiers: TIERS,
+      scope: { kind: "mock" },
+      createdAt: 6,
     });
     localStorage.setItem(key, newer);
     // Clearing the older attempt must not delete the newer record.

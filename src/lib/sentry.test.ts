@@ -19,12 +19,12 @@ describe("Sentry Web3 Context Tagging & Secret/JWT Scrubbing (#745)", () => {
   it("attaches stellar_network, connector_type, and contract_id tags and records a breadcrumb", () => {
     setWeb3SentryContext({
       stellarNetwork: "TESTNET",
-      connectorType: "freighter",
+      connectorType: "passkey",
       contractId: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
     });
 
     expect(Sentry.setTag).toHaveBeenCalledWith("stellar_network", "TESTNET");
-    expect(Sentry.setTag).toHaveBeenCalledWith("connector_type", "freighter");
+    expect(Sentry.setTag).toHaveBeenCalledWith("connector_type", "passkey");
     expect(Sentry.setTag).toHaveBeenCalledWith(
       "contract_id",
       "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
@@ -35,7 +35,7 @@ describe("Sentry Web3 Context Tagging & Secret/JWT Scrubbing (#745)", () => {
         level: "info",
         data: {
           stellar_network: "TESTNET",
-          connector_type: "freighter",
+          connector_type: "passkey",
           contract_id: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
         },
       }),

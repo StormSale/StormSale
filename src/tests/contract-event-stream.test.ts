@@ -207,7 +207,10 @@ describe("Soroban contract event streaming (#424)", () => {
   });
 
   describe("optimistic update reconciliation", () => {
-    const event = (value: Record<string, unknown>, topicName = "claim_payout"): SorobanStreamEvent => ({
+    const event = (
+      value: Record<string, unknown>,
+      topicName = "claim_payout",
+    ): SorobanStreamEvent => ({
       id: "ev",
       type: "contract",
       ledger: 10,

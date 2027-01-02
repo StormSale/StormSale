@@ -14,6 +14,7 @@ import {
   Shield,
   CheckCircle2,
   ShieldAlert,
+  PlusCircle,
   Loader2,
   RefreshCw,
 } from "lucide-react";
@@ -192,13 +193,25 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
 
           <div className="flex items-center space-x-2 sm:space-x-3">
             <ThemeToggle />
+            {isConnected && (
+              <Button
+                onClick={() => onNavigate("funds")}
+                size="sm"
+                data-testid="dashboard-add-money"
+                className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs"
+              >
+                <PlusCircle className="w-3.5 h-3.5 sm:mr-1.5" />
+                <span className="hidden sm:inline">Add money</span>
+                <span className="sr-only sm:hidden">Add money</span>
+              </Button>
+            )}
             {isConnected && <UserMenu onNavigate={onNavigate} />}
             {isConnected && (
               <Button
                 onClick={() => disconnectWallet()}
                 variant="outline"
                 size="sm"
-                aria-label="Disconnect"
+                aria-label="Sign Out"
                 className="h-9 px-3 rounded-xl font-semibold text-xs"
               >
                 Sign Out
@@ -221,9 +234,15 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
           >
             <div className="flex items-center gap-2.5 min-w-0">
               {isFundingTestnet ? (
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                <Loader2
+                  className="h-4 w-4 shrink-0 animate-spin text-indigo-600 dark:text-indigo-400"
+                  aria-hidden="true"
+                />
               ) : (
-                <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <ShieldAlert
+                  className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+                  aria-hidden="true"
+                />
               )}
               <span className="font-medium">
                 {isFundingTestnet

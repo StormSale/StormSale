@@ -154,7 +154,7 @@ describe("Escrow Auto-Refill Triggers & Low-Balance Thresholds (#139)", () => {
           campaignId: "7",
           amountXlm: 100,
           callerAddress: "",
-          walletType: "freighter",
+          walletType: "passkey",
         }),
       ).rejects.toThrow("Connected wallet address is required");
     });

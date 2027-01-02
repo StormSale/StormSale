@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   web3: {
     userAddress: null as string | null,
     isConnected: true,
-    connectorType: "freighter" as string | null,
+    connectorType: "passkey" as string | null,
     xlmBalance: "50",
   },
   copyReferralLink: vi.fn(async (_url: string) => true),
@@ -79,7 +79,7 @@ beforeEach(() => {
   mocks.web3 = {
     userAddress: AFFILIATE,
     isConnected: true,
-    connectorType: "freighter",
+    connectorType: "passkey",
     xlmBalance: "50",
   };
   mocks.copyReferralLink.mockClear();

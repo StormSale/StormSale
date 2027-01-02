@@ -105,8 +105,8 @@ describe("CSP Compliance and Zero-Eval Test Suite (#508)", () => {
       expect(STRICT_CSP_DIRECTIVES["connect-src"]).toContain("https://soroban-testnet.stellar.org");
     });
 
-    it("connect-src includes Albedo wallet", () => {
-      expect(STRICT_CSP_DIRECTIVES["connect-src"]).toContain("https://albedo.link");
+    it("connect-src no longer allows the Albedo wallet", () => {
+      expect(STRICT_CSP_DIRECTIVES["connect-src"]).not.toContain("https://albedo.link");
     });
 
     it("connect-src includes Stellar Expert explorer", () => {
@@ -150,9 +150,9 @@ describe("CSP Compliance and Zero-Eval Test Suite (#508)", () => {
       expect(auditedDomains).toContain("https://api.coingecko.com");
       expect(auditedDomains).toContain("https://hermes.pyth.network");
       expect(auditedDomains).toContain("https://public.chainalysis.com");
-      expect(auditedDomains).toContain("https://albedo.link");
+      expect(auditedDomains).not.toContain("https://albedo.link");
       expect(auditedDomains).toContain("https://stellar.expert");
-      expect(auditedDomains).toContain("https://xbull.app");
+      expect(auditedDomains).not.toContain("https://xbull.app");
       expect(auditedDomains).toContain("https://images.unsplash.com");
       expect(auditedDomains).toContain("https://i.pravatar.cc");
     });

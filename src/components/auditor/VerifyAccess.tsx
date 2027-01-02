@@ -146,7 +146,11 @@ export const VerifyAccess: React.FC = () => {
     }
 
     const trimmedAffiliate = affiliateAddress.trim();
-    if (!trimmedAffiliate || !isValidStellarAddress(trimmedAffiliate) || !trimmedAffiliate.startsWith("G")) {
+    if (
+      !trimmedAffiliate ||
+      !isValidStellarAddress(trimmedAffiliate) ||
+      !trimmedAffiliate.startsWith("G")
+    ) {
       const msg = "Enter a valid Stellar affiliate public key (G...).";
       setErrors((prev) => ({ ...prev, affiliateAddress: msg }));
       setAuditError(msg);
@@ -155,7 +159,7 @@ export const VerifyAccess: React.FC = () => {
 
     setIsApprovingOnChain(true);
     try {
-      const walletType = connectorType || "freighter";
+      const walletType = connectorType || "passkey";
 
       // Verify RoleType::Auditor or RoleType::Admin before prompting wallet signature
       if (walletType === "mock") {
@@ -680,8 +684,7 @@ export const VerifyAccess: React.FC = () => {
                     <div className="flex items-center gap-2 text-xs font-bold text-zinc-900 dark:text-white">
                       <Shield className="w-4 h-4 text-indigo-500" />
                       <span>
-                        Logged to tamper-evident access ledger · Entry #
-                        {lastLedgerEntry.sequence}
+                        Logged to tamper-evident access ledger · Entry #{lastLedgerEntry.sequence}
                       </span>
                     </div>
                     <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800">
@@ -756,46 +759,46 @@ export const VerifyAccess: React.FC = () => {
                   auditedSales[`${item.campaignId}:${item.affiliateAddress}`],
                 );
                 return (
-                <button
-                  key={item.saleId}
-                  onClick={() => handleQuickSelect(item)}
-                  className="w-full p-3.5 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950/50 hover:border-indigo-500 dark:hover:border-indigo-500/50 text-left transition-all group flex items-center justify-between"
-                >
-                  <div className="min-w-0 flex-1 mr-3">
-                    <div className="flex items-center space-x-2">
-                      <span className="font-bold text-xs sm:text-sm text-zinc-900 dark:text-white">
-                        Sale #{item.saleId}
-                      </span>
-                      <span className="text-xs text-zinc-400">·</span>
-                      <span className="text-xs text-zinc-600 dark:text-zinc-300 font-medium truncate">
-                        {item.campaign}
-                      </span>
+                  <button
+                    key={item.saleId}
+                    onClick={() => handleQuickSelect(item)}
+                    className="w-full p-3.5 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950/50 hover:border-indigo-500 dark:hover:border-indigo-500/50 text-left transition-all group flex items-center justify-between"
+                  >
+                    <div className="min-w-0 flex-1 mr-3">
+                      <div className="flex items-center space-x-2">
+                        <span className="font-bold text-xs sm:text-sm text-zinc-900 dark:text-white">
+                          Sale #{item.saleId}
+                        </span>
+                        <span className="text-xs text-zinc-400">·</span>
+                        <span className="text-xs text-zinc-600 dark:text-zinc-300 font-medium truncate">
+                          {item.campaign}
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500 mt-1 truncate">
+                        Contract: {item.campaignAddress.slice(0, 14)}...
+                      </div>
                     </div>
-                    <div className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500 mt-1 truncate">
-                      Contract: {item.campaignAddress.slice(0, 14)}...
+                    <div className="flex items-center space-x-2 shrink-0">
+                      {isAudited ? (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md uppercase bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400">
+                          Audited
+                        </span>
+                      ) : (
+                        <span
+                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md uppercase ${
+                            item.urgency === "High"
+                              ? "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-400"
+                              : item.urgency === "Medium"
+                                ? "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-400"
+                                : "bg-slate-200 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300"
+                          }`}
+                        >
+                          {item.urgency}
+                        </span>
+                      )}
+                      <ArrowRight className="w-3.5 h-3.5 text-zinc-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 group-hover:translate-x-0.5 transition-all" />
                     </div>
-                  </div>
-                  <div className="flex items-center space-x-2 shrink-0">
-                    {isAudited ? (
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md uppercase bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400">
-                        Audited
-                      </span>
-                    ) : (
-                      <span
-                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md uppercase ${
-                          item.urgency === "High"
-                            ? "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-400"
-                            : item.urgency === "Medium"
-                              ? "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-400"
-                              : "bg-slate-200 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300"
-                        }`}
-                      >
-                        {item.urgency}
-                      </span>
-                    )}
-                    <ArrowRight className="w-3.5 h-3.5 text-zinc-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 group-hover:translate-x-0.5 transition-all" />
-                  </div>
-                </button>
+                  </button>
                 );
               })}
             </CardContent>

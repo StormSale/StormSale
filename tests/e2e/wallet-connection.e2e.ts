@@ -7,7 +7,9 @@ import {
   visible,
 } from "./helpers";
 
-test.describe("Journey: wallet connection", () => {
+// Sign-in is passkey + recovery passphrase + demo account only; external
+// wallets (Freighter, Albedo, xBull, Ledger, WalletConnect) were removed.
+test.describe("Journey: sign-in session", () => {
   test.beforeEach(async ({ page }) => {
     await installVirtualWebAuthn(page);
     await mockBackend(page);
@@ -27,11 +29,20 @@ test.describe("Journey: wallet connection", () => {
 
   test("visitor connects with the demo account and disconnects", async ({ page }) => {
     await connectWithDemoAccount(page);
-    await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign Out" })).toBeVisible();
 
-    await page.getByRole("button", { name: "Disconnect" }).click();
+    await page.getByRole("button", { name: "Sign Out" }).click();
     await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeHidden();
     await expect(visible(page.getByRole("button", { name: /Sign Up \/ Log In/i }))).toBeVisible();
+  });
+
+  test("the sign-in dialog offers no external wallets", async ({ page }) => {
+    await page.goto("/");
+    await visible(page.getByRole("button", { name: /Sign Up \/ Log In|Sign In/i })).click();
+    await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeVisible();
+    for (const name of ["Freighter", "Albedo", "xBull", "Ledger", "WalletConnect"]) {
+      await expect(page.getByText(name, { exact: true })).toHaveCount(0);
+    }
   });
 
   test("passphrase recovery rejects a malformed passphrase", async ({ page }) => {
@@ -43,7 +54,9 @@ test.describe("Journey: wallet connection", () => {
 
     const alert = page.getByRole("dialog").getByRole("alert");
     await expect(alert).toBeVisible();
-    await expect(alert).toContainText(/Passphrase must contain exactly 12 words|Unrecognized recovery word/i);
+    await expect(alert).toContainText(
+      /Passphrase must contain exactly 12 words|Unrecognized recovery word/i,
+    );
     await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeHidden();
   });
 
@@ -57,6 +70,6 @@ test.describe("Journey: wallet connection", () => {
     await page.getByRole("button", { name: /Restore Identity & Bind Passkey/i }).click();
 
     await expect(page.getByRole("heading", { name: "Select Your Role" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign Out" })).toBeVisible();
   });
 });

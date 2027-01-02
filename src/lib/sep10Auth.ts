@@ -3,7 +3,7 @@
  *
  * Implements the Stellar Ecosystem Proposal 10 (SEP-0010) authentication standard:
  * 1. Generates cryptographically compliant challenge transactions signed by server keypair.
- * 2. Prompts user to sign the challenge transaction via Freighter wallet extension.
+ * 2. Signs the challenge transaction with the account's device key (passkey).
  * 3. Verifies client signature, time bounds, and nonce integrity.
  * 4. Issues role-scoped JWT session token for authenticated backend API operations.
  */
@@ -289,9 +289,7 @@ export interface LiveSep10ChallengeResponse {
 
 export function resolveSep10ApiBase(apiBaseUrl?: string): string {
   const configured =
-    apiBaseUrl !== undefined
-      ? apiBaseUrl
-      : (import.meta.env.VITE_API_URL as string | undefined);
+    apiBaseUrl !== undefined ? apiBaseUrl : (import.meta.env.VITE_API_URL as string | undefined);
   return normalizeApiBase(configured);
 }
 
@@ -349,117 +347,20 @@ export async function fetchLiveSep10Challenge(
 }
 
 /**
- * Signs a SEP-0010 challenge transaction XDR with the active wallet connector
- * (Passkey, Passphrase, Freighter, Albedo, xBull, or Ledger).
+ * Signs a SEP-0010 challenge transaction XDR with the on-device key
+ * (passkey or recovery passphrase). No other sign-in method can sign.
  */
 export async function signSep10ChallengeWithConnector(
   challengeXdr: string,
   connectorType: WalletType = "passkey",
-  networkPassphrase: string = STELLAR_CONFIG.networkPassphrase || Networks.TESTNET,
+  _networkPassphrase: string = STELLAR_CONFIG.networkPassphrase || Networks.TESTNET,
   clientAddress?: string,
 ): Promise<string> {
   if (connectorType === "passkey" || connectorType === "passphrase") {
     return signWalletTransaction(challengeXdr, connectorType, clientAddress);
   }
 
-  if (connectorType === "freighter") {
-    const stellarMod = (await import("./stellar")) as Record<string, unknown>;
-    if (
-      "signFreighterTransaction" in stellarMod &&
-      typeof stellarMod.signFreighterTransaction === "function"
-    ) {
-      return (
-        stellarMod.signFreighterTransaction as (
-          xdr: string,
-          opts: { networkPassphrase: string },
-        ) => Promise<string>
-      )(challengeXdr, { networkPassphrase });
-    }
-    const freighterApi = await import("@stellar/freighter-api");
-    const signed = await freighterApi.signTransaction(challengeXdr, { networkPassphrase });
-    if (typeof signed === "string") return signed;
-    if (signed && typeof signed === "object" && "signedTxXdr" in signed) {
-      const result = signed as { signedTxXdr?: string; error?: string };
-      if (result.error) throw new Error(result.error);
-      if (result.signedTxXdr) return result.signedTxXdr;
-    }
-    throw new Error("Freighter did not return a signed SEP-10 challenge XDR.");
-  }
-
-  if (connectorType === "albedo") {
-    const stellarMod = (await import("./stellar")) as Record<string, unknown>;
-    if (
-      "signAlbedoTransaction" in stellarMod &&
-      typeof stellarMod.signAlbedoTransaction === "function"
-    ) {
-      return (
-        stellarMod.signAlbedoTransaction as (
-          xdr: string,
-          opts?: { networkPassphrase: string },
-        ) => Promise<string>
-      )(challengeXdr, { networkPassphrase });
-    }
-    const albedoGlobal = (
-      globalThis as unknown as {
-        albedo?: {
-          tx: (opts: { xdr: string; network?: string }) => Promise<{ signed_envelope_xdr: string }>;
-        };
-      }
-    ).albedo;
-    if (albedoGlobal && typeof albedoGlobal.tx === "function") {
-      const res = await albedoGlobal.tx({
-        xdr: challengeXdr,
-        network: networkPassphrase === Networks.PUBLIC ? "public" : "testnet",
-      });
-      if (res?.signed_envelope_xdr) return res.signed_envelope_xdr;
-    }
-    throw new Error("Albedo wallet is unavailable to sign the SEP-10 challenge.");
-  }
-
-  if (connectorType === "xbull") {
-    const stellarMod = (await import("./stellar")) as Record<string, unknown>;
-    if (
-      "signXbullTransaction" in stellarMod &&
-      typeof stellarMod.signXbullTransaction === "function"
-    ) {
-      return (
-        stellarMod.signXbullTransaction as (
-          xdr: string,
-          opts?: { networkPassphrase: string },
-        ) => Promise<string>
-      )(challengeXdr, { networkPassphrase });
-    }
-    const xbullGlobal = (
-      globalThis as unknown as {
-        xBullSDK?: {
-          sign: (opts: { xdr: string; network?: string }) => Promise<string>;
-        };
-      }
-    ).xBullSDK;
-    if (xbullGlobal && typeof xbullGlobal.sign === "function") {
-      return xbullGlobal.sign({
-        xdr: challengeXdr,
-        network: networkPassphrase,
-      });
-    }
-    throw new Error("xBull wallet is unavailable to sign the SEP-10 challenge.");
-  }
-
-  if (connectorType === "ledger") {
-    const ledgerMod = (await import("./ledgerBridge")) as unknown as {
-      signTransactionWithLedger?: (xdr: string, networkPassphrase?: string) => Promise<string>;
-      signWithLedger?: (xdr: string, networkPassphrase?: string) => Promise<string>;
-    };
-    if (typeof ledgerMod.signTransactionWithLedger === "function") {
-      return ledgerMod.signTransactionWithLedger(challengeXdr, networkPassphrase);
-    }
-    if (typeof ledgerMod.signWithLedger === "function") {
-      return ledgerMod.signWithLedger(challengeXdr, networkPassphrase);
-    }
-    throw new Error("Ledger hardware signer is unavailable for SEP-10 challenge signing.");
-  }
-
-  throw new Error(`Connector "${connectorType}" cannot sign a live SEP-10 challenge.`);
+  throw new Error(`Sign-in method "${connectorType}" cannot sign a live SEP-10 challenge.`);
 }
 
 /**
@@ -526,8 +427,7 @@ export async function submitSep10SignedChallenge(
   }
 
   const role = typeof inner?.role === "string" ? inner.role : options?.role;
-  const expiresAt =
-    decodeJwtExpiryMs(token) ?? Date.now() + SEP10_JWT_EXPIRATION_SECONDS * 1000;
+  const expiresAt = decodeJwtExpiryMs(token) ?? Date.now() + SEP10_JWT_EXPIRATION_SECONDS * 1000;
 
   return { token, role, expiresAt };
 }
@@ -536,8 +436,9 @@ export async function submitSep10SignedChallenge(
  * Complete SEP-0010 Authentication Flow:
  * 1. In demo/mock mode, issues a local sandbox JWT.
  * 2. In live mode, fetches a live SEP-10 challenge XDR from
- *    `VITE_API_URL/api/auth/challenge?account=<G...>`, signs with the active connector
- *    (Passkey, Freighter, Albedo, xBull, Ledger, or Passphrase), and POSTs to `/api/auth/token`.
+ *    `VITE_API_URL/api/auth/challenge?account=<G...>`, signs it with the
+ *    on-device account key (passkey or recovery passphrase), and POSTs to
+ *    `/api/auth/token`.
  * Zero hardcoded mock fallbacks are triggered during live execution.
  */
 export async function authenticateWithSep10(

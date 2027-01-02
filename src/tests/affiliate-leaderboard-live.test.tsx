@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   web3: {
     userAddress: null as string | null,
     isConnected: true,
-    connectorType: "freighter" as string | null,
+    connectorType: "passkey" as string | null,
   },
 }));
 
@@ -47,7 +47,7 @@ let fetchSpy: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   localStorage.clear();
-  mocks.web3 = { userAddress: null, isConnected: true, connectorType: "freighter" };
+  mocks.web3 = { userAddress: null, isConnected: true, connectorType: "passkey" };
   fetchSpy = vi.spyOn(globalThis, "fetch");
 });
 afterEach(() => {

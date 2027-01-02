@@ -14,8 +14,7 @@ vi.mock("../context/Web3Context", () => ({
 }));
 
 vi.mock("../lib/stellar", () => ({
-  decodeSorobanContractError: (err: unknown) =>
-    err instanceof Error ? err.message : String(err),
+  decodeSorobanContractError: (err: unknown) => (err instanceof Error ? err.message : String(err)),
   executeSplitContractCall: executeSplitMock,
   isPausedContractQuery: isPausedMock,
 }));
@@ -26,7 +25,7 @@ describe("SplitPay page", () => {
     isPausedMock.mockResolvedValue(false);
     useWeb3Mock.mockReturnValue({
       userAddress: "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777",
-      connectorType: "freighter",
+      connectorType: "passkey",
       isConnected: true,
     });
   });

@@ -147,7 +147,7 @@ beforeEach(() => {
     createCampaignOnChain: vi.fn().mockResolvedValue({ campaignId: 7, txHash: "a".repeat(64) }),
     isConnected: true,
     userAddress: ADDRESS,
-    connectorType: "freighter",
+    connectorType: "passkey",
     xlmBalance: "100",
     tokenAllowance: 100,
     refreshTokenAllowance: vi.fn().mockResolvedValue(100),
@@ -252,7 +252,10 @@ describe("CreateCampaignForm tiered commissions (#102)", () => {
   it("discloses tiers are configuration-only and recovers them save-only", async () => {
     // Live receipt could not confirm the campaign id: tiers must be retained
     // for recovery, never saved against a guessed id.
-    web3.current.createCampaignOnChain.mockResolvedValue({ campaignId: null, txHash: "b".repeat(64) });
+    web3.current.createCampaignOnChain.mockResolvedValue({
+      campaignId: null,
+      txHash: "b".repeat(64),
+    });
     await renderForm();
     fillValidForm();
     await click(container.querySelector('[data-testid="toggle-commission-tiers"]')!);
@@ -355,7 +358,14 @@ describe("CreateCampaignForm tiered commissions (#102)", () => {
   it("persists creation-hash evidence at submission, before confirmation resolves", async () => {
     let hashAtSubmit: string | null = null;
     web3.current.createCampaignOnChain.mockImplementation(
-      async (_n: string, _b: number, _r: number, _c: number, _a: string, onSubmitted?: (h: string) => void) => {
+      async (
+        _n: string,
+        _b: number,
+        _r: number,
+        _c: number,
+        _a: string,
+        onSubmitted?: (h: string) => void,
+      ) => {
         onSubmitted?.("0xsubmitted");
         // Evidence must already be in storage during the polling window,
         // not only after the receipt returns.
@@ -403,14 +413,23 @@ describe("CreateCampaignForm tiered commissions (#102)", () => {
 
   it("scopes recovery banners to the current advertiser", async () => {
     savePendingCommissionTiers({
-      campaignId: "7", advertiser: ADDRESS, baseRatePercent: 10,
-      tiers: [{ minSales: 100, ratePercent: 15 }], scope: LIVE_SCOPE, createdAt: 1,
+      campaignId: "7",
+      advertiser: ADDRESS,
+      baseRatePercent: 10,
+      tiers: [{ minSales: 100, ratePercent: 15 }],
+      scope: LIVE_SCOPE,
+      createdAt: 1,
     });
     await renderForm();
     expect(container.querySelectorAll('[data-testid="pending-commission-tiers"]')).toHaveLength(1);
     // Wallet switches to a different advertiser: previous banners must go.
-    web3.current = { ...web3.current, userAddress: "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB" };
-    await act(async () => { root.render(<CreateCampaignForm />); });
+    web3.current = {
+      ...web3.current,
+      userAddress: "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+    };
+    await act(async () => {
+      root.render(<CreateCampaignForm />);
+    });
     expect(container.querySelectorAll('[data-testid="pending-commission-tiers"]')).toHaveLength(0);
   });
 
@@ -449,7 +468,10 @@ describe("CreateCampaignForm tiered commissions (#102)", () => {
 
   it("refuses manual recovery when creation tx created a different campaign", async () => {
     stellarMock.verifyCampaignCreationTx.mockResolvedValue({ campaignId: 9 });
-    web3.current.createCampaignOnChain.mockResolvedValue({ campaignId: null, txHash: "c".repeat(64) });
+    web3.current.createCampaignOnChain.mockResolvedValue({
+      campaignId: null,
+      txHash: "c".repeat(64),
+    });
     await renderForm();
     fillValidForm();
     await click(container.querySelector('[data-testid="toggle-commission-tiers"]')!);
@@ -477,10 +499,7 @@ describe("CreateCampaignForm tiered commissions (#102)", () => {
     setInput(inputByLabel("Tier 1 commission rate percent"), "15");
     await submitForm();
     setInput(inputByLabel("Confirmed campaign id for tier recovery"), "7");
-    setInput(
-      inputByLabel("Creation transaction hash for tier recovery"),
-      `  ${"D".repeat(64)}  `,
-    );
+    setInput(inputByLabel("Creation transaction hash for tier recovery"), `  ${"D".repeat(64)}  `);
     const saveButton = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Save tiers to existing campaign"),
     )!;

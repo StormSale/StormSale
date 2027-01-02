@@ -15,8 +15,9 @@ import {
   TransactionBuilder,
   Account,
   BASE_FEE,
+  Horizon,
 } from "@stellar/stellar-sdk";
-import { ISSUERS } from "../config/stellar";
+import { ISSUERS, STELLAR_CONFIG } from "../config/stellar";
 
 export interface PathPaymentQuote {
   sourceAsset: "XLM" | "USDC" | "EURC";
@@ -40,9 +41,11 @@ export interface PathPaymentExecutionReceipt {
   advertiserEscrow: string;
   timestamp: string;
   status: "SUCCESS" | "FAILED";
+  /** True for demo-mode receipts: nothing was submitted to the network. */
+  simulated?: boolean;
 }
 
-/** Standard conversion rates for testing & local quote computation */
+/** Fixed demo rates: used only in demo mode (live mode quotes the Stellar DEX). */
 export const MOCK_PATH_RATES: Record<string, number> = {
   "XLM-USDC": 0.125, // 1 XLM = 0.125 USDC -> 50 USDC = 400 XLM
   "USDC-XLM": 8.0,
@@ -218,6 +221,7 @@ export async function executePathPaymentCheckout(params: {
   }
 
   return {
+    simulated: true,
     txHash: `tx_${hex}`,
     envelopeType: "pathPaymentStrictSend",
     sourceAsset,
@@ -227,5 +231,187 @@ export async function executePathPaymentCheckout(params: {
     advertiserEscrow,
     timestamp: new Date().toISOString(),
     status: "SUCCESS",
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Live mode: quotes from the Stellar DEX and real, signed path payments        */
+/* -------------------------------------------------------------------------- */
+
+export type SwapAssetCode = "XLM" | "USDC" | "EURC";
+
+export interface LivePathQuote {
+  mode: "strict-send" | "strict-receive";
+  sourceAsset: SwapAssetCode;
+  destAsset: SwapAssetCode;
+  /** Exact amount sent (strict-send) or best estimate (strict-receive). */
+  sourceAmount: string;
+  /** Exact amount delivered (strict-receive) or best estimate (strict-send). */
+  destAmount: string;
+  /** Slippage-protected bound: max sent (strict-receive) or min delivered (strict-send). */
+  limit: string;
+  slippageBps: number;
+  /** Destination units per source unit. */
+  rate: number;
+  path: Asset[];
+  quotedAt: number;
+}
+
+const horizonServer = () =>
+  new Horizon.Server(STELLAR_CONFIG.horizonUrl, {
+    allowHttp: STELLAR_CONFIG.horizonUrl.startsWith("http://"),
+  });
+
+const networkName = (): "TESTNET" | "PUBLIC" =>
+  STELLAR_CONFIG.networkPassphrase === Networks.PUBLIC ? "PUBLIC" : "TESTNET";
+
+const toAsset = (record: { asset_type: string; asset_code?: string; asset_issuer?: string }) =>
+  record.asset_type === "native"
+    ? Asset.native()
+    : new Asset(record.asset_code!, record.asset_issuer!);
+
+/** Rounds to 7 decimals in the safe direction for a limit (up for maxima, down for minima). */
+function stroopAmount(value: number, direction: "up" | "down"): string {
+  const stroops = direction === "up" ? Math.ceil(value * 1e7) : Math.floor(value * 1e7);
+  return (stroops / 1e7).toFixed(7);
+}
+
+function assertAmount(amount: string, label: string) {
+  if (!/^\d+(\.\d{1,7})?$/.test(amount) || Number(amount) <= 0) {
+    throw new Error(`${label} must be a positive amount with at most 7 decimals`);
+  }
+}
+
+/**
+ * Best live path from the Stellar DEX (Horizon /paths).
+ *  - strict-send: sell exactly `amount` of the source asset.
+ *  - strict-receive: deliver exactly `amount` of the destination asset.
+ */
+export async function fetchLivePathQuote(params: {
+  sourceAsset: SwapAssetCode;
+  destAsset: SwapAssetCode;
+  amount: string;
+  mode: "strict-send" | "strict-receive";
+  slippageBps?: number;
+}): Promise<LivePathQuote> {
+  const { sourceAsset, destAsset, amount, mode, slippageBps = 50 } = params;
+  assertAmount(amount, "Amount");
+  if (sourceAsset === destAsset) throw new Error("Choose two different assets");
+  if (slippageBps < 0 || slippageBps > 1000) throw new Error("Slippage must be between 0% and 10%");
+  const net = networkName();
+  const source = resolveStellarAsset(sourceAsset, net);
+  const dest = resolveStellarAsset(destAsset, net);
+  const server = horizonServer();
+
+  if (mode === "strict-send") {
+    const { records } = await server.strictSendPaths(source, amount, [dest]).call();
+    if (records.length === 0)
+      throw new Error(`No ${sourceAsset}→${destAsset} liquidity on the DEX right now`);
+    const best = records.reduce((a, b) =>
+      Number(b.destination_amount) > Number(a.destination_amount) ? b : a,
+    );
+    const destAmount = Number(best.destination_amount);
+    return {
+      mode,
+      sourceAsset,
+      destAsset,
+      sourceAmount: Number(amount).toFixed(7),
+      destAmount: destAmount.toFixed(7),
+      limit: stroopAmount(destAmount * (1 - slippageBps / 10_000), "down"),
+      slippageBps,
+      rate: destAmount / Number(amount),
+      path: best.path.map(toAsset),
+      quotedAt: Date.now(),
+    };
+  }
+
+  const { records } = await server.strictReceivePaths([source], dest, amount).call();
+  if (records.length === 0)
+    throw new Error(`No ${sourceAsset}→${destAsset} liquidity on the DEX right now`);
+  const best = records.reduce((a, b) =>
+    Number(b.source_amount) < Number(a.source_amount) ? b : a,
+  );
+  const sourceAmount = Number(best.source_amount);
+  return {
+    mode,
+    sourceAsset,
+    destAsset,
+    sourceAmount: sourceAmount.toFixed(7),
+    destAmount: Number(amount).toFixed(7),
+    limit: stroopAmount(sourceAmount * (1 + slippageBps / 10_000), "up"),
+    slippageBps,
+    rate: Number(amount) / sourceAmount,
+    path: best.path.map(toAsset),
+    quotedAt: Date.now(),
+  };
+}
+
+/** Builds the path-payment operation for a live quote (pure; exported for tests). */
+export function buildLivePathOperation(quote: LivePathQuote, destination: string) {
+  const net = networkName();
+  const sendAsset = resolveStellarAsset(quote.sourceAsset, net);
+  const destAsset = resolveStellarAsset(quote.destAsset, net);
+  return quote.mode === "strict-send"
+    ? Operation.pathPaymentStrictSend({
+        sendAsset,
+        sendAmount: quote.sourceAmount,
+        destination,
+        destAsset,
+        destMin: quote.limit,
+        path: quote.path,
+      })
+    : Operation.pathPaymentStrictReceive({
+        sendAsset,
+        sendMax: quote.limit,
+        destination,
+        destAsset,
+        destAmount: quote.destAmount,
+        path: quote.path,
+      });
+}
+
+/** Quotes older than this are refused at submission time. */
+export const LIVE_QUOTE_TTL_MS = 30_000;
+
+/**
+ * Submits a live path payment signed by the user's account key. The
+ * slippage limit in the quote is enforced on-chain: the network rejects the
+ * payment rather than fill at a worse price.
+ */
+export async function executeLivePathPayment(params: {
+  account: string;
+  destination: string;
+  quote: LivePathQuote;
+  sign: (xdr: string) => Promise<string>;
+}): Promise<PathPaymentExecutionReceipt> {
+  const { account, destination, quote, sign } = params;
+  if (Date.now() - quote.quotedAt > LIVE_QUOTE_TTL_MS)
+    throw new Error("The quote expired; refresh it and try again");
+  const server = horizonServer();
+  const source = await server.loadAccount(account);
+  const tx = new TransactionBuilder(source, {
+    fee: BASE_FEE,
+    networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+  })
+    .addOperation(buildLivePathOperation(quote, destination))
+    .setTimeout(60)
+    .build();
+  const signed = TransactionBuilder.fromXDR(
+    await sign(tx.toXDR()),
+    STELLAR_CONFIG.networkPassphrase,
+  );
+  const result = await server.submitTransaction(signed);
+  return {
+    txHash: result.hash,
+    envelopeType:
+      quote.mode === "strict-send" ? "pathPaymentStrictSend" : "pathPaymentStrictReceive",
+    sourceAsset: quote.sourceAsset,
+    paidAmount: `${quote.mode === "strict-send" ? quote.sourceAmount : `≤ ${quote.limit}`} ${quote.sourceAsset}`,
+    destAsset: quote.destAsset,
+    deliveredAmount: `${quote.mode === "strict-receive" ? quote.destAmount : `≥ ${quote.limit}`} ${quote.destAsset}`,
+    advertiserEscrow: destination,
+    timestamp: new Date().toISOString(),
+    status: "SUCCESS",
+    simulated: false,
   };
 }

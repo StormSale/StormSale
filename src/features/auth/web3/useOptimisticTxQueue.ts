@@ -173,13 +173,7 @@ export function useOptimisticTxQueue({
         }
       })();
     },
-    [
-      announceTransaction,
-      getAccountGeneration,
-      setAssetBalances,
-      setTokenAllowance,
-      setXlmBalance,
-    ],
+    [announceTransaction, getAccountGeneration, setAssetBalances, setTokenAllowance, setXlmBalance],
   );
 
   const clearQueueState = useCallback(() => {

@@ -35,16 +35,12 @@ import {
 } from "../lib/sep10Auth";
 import { Web3Provider, useWeb3 } from "../context/Web3Context";
 
-const mockSignFreighter = vi.fn();
+const mockSignDevice = vi.fn();
 vi.mock("../lib/stellar", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/stellar")>();
   return {
     ...actual,
-    checkFreighterInstalled: vi.fn().mockResolvedValue(true),
-    connectFreighterWallet: vi
-      .fn()
-      .mockResolvedValue("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
-    signFreighterTransaction: (xdr: string, opts: any) => mockSignFreighter(xdr, opts),
+    signWalletTransaction: (xdr: string, walletType: string) => mockSignDevice(xdr, walletType),
   };
 });
 
@@ -242,7 +238,7 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
   });
 
   /* =========================================================================
-     4. FREIGHTER CHALLENGE AUTHENTICATION WORKFLOW
+     4. DEVICE-KEY (PASSKEY) CHALLENGE AUTHENTICATION WORKFLOW
      ========================================================================= */
 
   describe("End-to-End SEP-0010 Authentication Flow", () => {
@@ -258,7 +254,7 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
       expect(stored?.token).toBe(res.token);
     });
 
-    it("completes Freighter SEP-0010 authentication flow when signed against live backend", async () => {
+    it("completes passkey SEP-0010 authentication flow when signed against live backend", async () => {
       const challenge = buildSep10ChallengeTransaction(clientAddress, SEP10_DEFAULT_HOME_DOMAIN);
       const issuedJwt = issueRoleScopedJwt(clientAddress, "affiliate", SEP10_DEFAULT_HOME_DOMAIN);
       const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -278,8 +274,8 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
         });
       });
 
-      mockSignFreighter.mockImplementationOnce(async (xdr: string, opts: any) => {
-        const tx = new Transaction(xdr, opts.networkPassphrase);
+      mockSignDevice.mockImplementationOnce(async (xdr: string) => {
+        const tx = new Transaction(xdr, challenge.networkPassphrase);
         tx.sign(testClient);
         return tx.toXDR();
       });
@@ -290,7 +286,7 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
         false,
         SEP10_DEFAULT_HOME_DOMAIN,
         {
-          connectorType: "freighter",
+          connectorType: "passkey",
           fetchFn: mockFetch as unknown as typeof fetch,
           apiBaseUrl: "https://api.stormsale.test",
         },
@@ -299,7 +295,7 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
       expect(res.success).toBe(true);
       expect(res.token).toBe(issuedJwt);
       expect(res.session?.address).toBe(clientAddress);
-      expect(mockSignFreighter).toHaveBeenCalled();
+      expect(mockSignDevice).toHaveBeenCalledWith(expect.any(String), "passkey");
       expect(mockFetch).toHaveBeenCalledWith(
         `https://api.stormsale.test/api/auth/challenge?account=${encodeURIComponent(clientAddress)}`,
         expect.objectContaining({ method: "GET" }),
@@ -310,7 +306,7 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
       );
     });
 
-    it("handles Freighter rejection gracefully without mock fallback", async () => {
+    it("handles a cancelled passkey prompt gracefully without mock fallback", async () => {
       const challenge = buildSep10ChallengeTransaction(clientAddress, SEP10_DEFAULT_HOME_DOMAIN);
       const mockFetch = vi.fn().mockResolvedValueOnce(
         new Response(
@@ -322,7 +318,7 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
         ),
       );
 
-      mockSignFreighter.mockRejectedValueOnce(new Error("User rejected Freighter signing"));
+      mockSignDevice.mockRejectedValueOnce(new Error("User cancelled the passkey prompt"));
 
       const res = await authenticateWithSep10(
         clientAddress,
@@ -330,20 +326,22 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
         false,
         SEP10_DEFAULT_HOME_DOMAIN,
         {
-          connectorType: "freighter",
+          connectorType: "passkey",
           fetchFn: mockFetch as unknown as typeof fetch,
           apiBaseUrl: "https://api.stormsale.test",
         },
       );
 
       expect(res.success).toBe(false);
-      expect(res.error).toContain("User rejected Freighter signing");
+      expect(res.error).toContain("User cancelled the passkey prompt");
     });
 
     it("fails cleanly when backend challenge or token endpoint returns an HTTP error", async () => {
-      const errFetch = vi.fn().mockResolvedValueOnce(
-        new Response(JSON.stringify({ error: "Account not allowed" }), { status: 403 }),
-      );
+      const errFetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: "Account not allowed" }), { status: 403 }),
+        );
       await expect(
         fetchLiveSep10Challenge(clientAddress, {
           fetchFn: errFetch as unknown as typeof fetch,
@@ -351,9 +349,11 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
         }),
       ).rejects.toThrow("Account not allowed");
 
-      const tokenErrFetch = vi.fn().mockResolvedValueOnce(
-        new Response(JSON.stringify({ error: "Invalid challenge signature" }), { status: 401 }),
-      );
+      const tokenErrFetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: "Invalid challenge signature" }), { status: 401 }),
+        );
       await expect(
         submitSep10SignedChallenge("AAAA", {
           fetchFn: tokenErrFetch as unknown as typeof fetch,
@@ -362,36 +362,13 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
       ).rejects.toThrow("Invalid challenge signature");
     });
 
-    it("signs SEP-10 challenges with Albedo and xBull globals when present and rejects unavailable connectors", async () => {
+    it("rejects SEP-10 signing for sign-in methods without an on-device key", async () => {
       const challenge = buildSep10ChallengeTransaction(clientAddress, SEP10_DEFAULT_HOME_DOMAIN);
-      (globalThis as any).albedo = {
-        tx: vi.fn().mockResolvedValue({ signed_envelope_xdr: "SIGNED_ALBEDO_XDR" }),
-      };
-      (globalThis as any).xBullSDK = {
-        sign: vi.fn().mockResolvedValue("SIGNED_XBULL_XDR"),
-      };
-      try {
-        const albedoSigned = await signSep10ChallengeWithConnector(
-          challenge.transactionXdr,
-          "albedo",
-          challenge.networkPassphrase,
-        );
-        expect(albedoSigned).toBe("SIGNED_ALBEDO_XDR");
-
-        const xbullSigned = await signSep10ChallengeWithConnector(
-          challenge.transactionXdr,
-          "xbull",
-          challenge.networkPassphrase,
-        );
-        expect(xbullSigned).toBe("SIGNED_XBULL_XDR");
-      } finally {
-        delete (globalThis as any).albedo;
-        delete (globalThis as any).xBullSDK;
+      for (const method of ["readonly", "demo", "mock"] as const) {
+        await expect(
+          signSep10ChallengeWithConnector(challenge.transactionXdr, method),
+        ).rejects.toThrow(/cannot sign a live SEP-10 challenge/);
       }
-
-      await expect(
-        signSep10ChallengeWithConnector(challenge.transactionXdr, "readonly"),
-      ).rejects.toThrow(/cannot sign a live SEP-10 challenge/);
     });
 
     it("attaches Bearer JWT headers and retries once on 401 via authenticatedFetch", async () => {

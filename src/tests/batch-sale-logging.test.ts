@@ -400,7 +400,9 @@ describe("Soroban Footprint Optimization & Multi-Operation Batches (#133)", () =
       const sales = generateSalesList(5);
       const dummyAccount = new Account(dummyMerchant, "100");
       const dupKey = xdr.LedgerKey.account(
-        new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(dummyMerchant).xdrPublicKey() }),
+        new xdr.LedgerKeyAccount({
+          accountId: Keypair.fromPublicKey(dummyMerchant).xdrPublicKey(),
+        }),
       );
       const simData = new SorobanDataBuilder().setReadOnly([dupKey, dupKey]);
       const mockServer = {
@@ -459,7 +461,7 @@ describe("Soroban Footprint Optimization & Multi-Operation Batches (#133)", () =
     it("should reject batch execution when wallet is readonly", async () => {
       const sales = generateSalesList(2);
       await expect(executeBatchSaleLogging(dummyMerchant, sales, "readonly")).rejects.toThrow(
-        /Read-only wallet cannot sign/,
+        /Watch-only sessions cannot sign/,
       );
     });
 
@@ -470,7 +472,7 @@ describe("Soroban Footprint Optimization & Multi-Operation Batches (#133)", () =
         throw new Error("RPC Server Offline");
       });
 
-      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "freighter");
+      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "passkey");
       expect(receipt.success).toBe(false);
       expect(receipt.failedCount).toBe(3);
       expect(receipt.confirmedCount).toBe(0);
@@ -504,7 +506,7 @@ describe("Soroban Footprint Optimization & Multi-Operation Batches (#133)", () =
       vi.spyOn(stellarLib, "getSorobanRpcServer").mockReturnValue(mockServer as any);
       vi.spyOn(stellarLib, "signWalletTransaction").mockImplementation(async (xdrStr) => xdrStr);
 
-      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "freighter");
+      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "passkey");
       expect(receipt.success).toBe(true);
       expect(receipt.confirmedCount).toBe(1);
       expect(receipt.transactionHashes).toContain(mockTxHash);
@@ -549,7 +551,7 @@ describe("Soroban Footprint Optimization & Multi-Operation Batches (#133)", () =
       vi.spyOn(stellarLib, "getSorobanRpcServer").mockReturnValue(mockServer as any);
       vi.spyOn(stellarLib, "signWalletTransaction").mockImplementation(async (xdrStr) => xdrStr);
 
-      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "freighter");
+      const receipt = await executeBatchSaleLogging(dummyMerchant, sales, "passkey");
       expect(receipt.success).toBe(true);
       expect(receipt.confirmedCount).toBe(1);
       expect(receipt.failedCount).toBe(1);

@@ -67,7 +67,8 @@ export async function fetchFeeStats(
 /** Turns raw fee stats into a recommended per-operation fee and a surge flag. */
 export function estimateFee(stats: FeeStats): FeeEstimate {
   const isSurging =
-    stats.ledgerCapacityUsage >= SURGE_CAPACITY_THRESHOLD || stats.p90Stroops > stats.baseFeeStroops;
+    stats.ledgerCapacityUsage >= SURGE_CAPACITY_THRESHOLD ||
+    stats.p90Stroops > stats.baseFeeStroops;
   const recommended = isSurging
     ? Math.max(stats.baseFeeStroops, stats.p90Stroops)
     : stats.baseFeeStroops;
@@ -102,7 +103,10 @@ export function resolveCustomFeeBump(
     return { ok: false, error: "Fee must be a whole number of stroops." };
   }
   if (customStroops <= currentFeeStroops) {
-    return { ok: false, error: `Fee must be higher than the current ${currentFeeStroops} stroops.` };
+    return {
+      ok: false,
+      error: `Fee must be higher than the current ${currentFeeStroops} stroops.`,
+    };
   }
   if (customStroops > MAX_FEE_STROOPS) {
     return { ok: false, error: `Fee cannot exceed ${MAX_FEE_STROOPS} stroops.` };

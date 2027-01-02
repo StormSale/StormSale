@@ -24,9 +24,9 @@ describe("testnet-smoke-test.mjs (#761)", () => {
   });
 
   it("refuses placeholder or invalid contract IDs and non-Testnet passphrases", () => {
-    expect(() =>
-      resolveSmokeTestConfig({ SOROBAN_CONTRACT_ID: PLACEHOLDER_CONTRACT_ID }),
-    ).toThrow(/placeholder contract ID/i);
+    expect(() => resolveSmokeTestConfig({ SOROBAN_CONTRACT_ID: PLACEHOLDER_CONTRACT_ID })).toThrow(
+      /placeholder contract ID/i,
+    );
 
     expect(() => resolveSmokeTestConfig({ SOROBAN_CONTRACT_ID: "not-a-contract" })).toThrow(
       /deployed Testnet Soroban contract ID/i,

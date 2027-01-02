@@ -66,9 +66,6 @@ export function getLiveNetworkLabel(network?: string | null): string {
 /**
  * Builds a direct Stellar Expert account URL for the connected Stellar address.
  */
-export function getLiveAccountExplorerUrl(
-  userAddress: string,
-  network?: string | null,
-): string {
+export function getLiveAccountExplorerUrl(userAddress: string, network?: string | null): string {
   return getStellarExpertUrl("account", userAddress, resolveStellarExpertNetwork(network));
 }

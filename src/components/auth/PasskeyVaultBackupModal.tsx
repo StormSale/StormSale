@@ -1,13 +1,5 @@
 import React, { useState } from "react";
-import {
-  CheckCircle2,
-  Download,
-  FileKey2,
-  Lock,
-  ShieldAlert,
-  Upload,
-  X,
-} from "lucide-react";
+import { CheckCircle2, Download, FileKey2, Lock, ShieldAlert, Upload, X } from "lucide-react";
 import { Button } from "../ui/button";
 import {
   PASSKEY_BACKUP_EXTENSION,
@@ -167,7 +159,11 @@ export const PasskeyVaultBackupModal: React.FC<PasskeyVaultBackupModalProps> = (
         </div>
 
         {allowExport && (
-          <div role="tablist" aria-label="Vault backup action" className="px-6 pt-4 grid grid-cols-2 gap-2">
+          <div
+            role="tablist"
+            aria-label="Vault backup action"
+            className="px-6 pt-4 grid grid-cols-2 gap-2"
+          >
             <button
               type="button"
               role="tab"

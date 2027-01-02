@@ -26,7 +26,7 @@ export interface LiveKpiState {
 /** Where the figures come from, shown under the cards. */
 function sourceNote(state: LiveKpiState): string {
   if (state.status === "idle") {
-    return "Live figures appear once a Stellar wallet is connected to the deployed StormSale contract.";
+    return "Live figures appear once you're signed in and the StormSale contract is deployed.";
   }
   if (state.status === "loading" && !state.kpis) return "Reading campaigns from Stellar Testnet…";
   if (state.status === "error") {

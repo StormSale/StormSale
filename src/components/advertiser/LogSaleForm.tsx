@@ -121,7 +121,7 @@ type SalePreviewState =
   | { status: "loaded"; key: string; existingUnpaidStroops: bigint | null }
   | { status: "error"; key: string; message: string };
 
-const LIVE_WALLET_TYPES = ["freighter", "albedo", "xbull", "ledger", "passkey"];
+const LIVE_WALLET_TYPES = ["passkey", "passphrase"];
 /** Builds the encrypted sale record payload (module scope: impure clock reads stay out of render). */
 function buildSalePayload(input: {
   customerData?: string;
@@ -433,8 +433,8 @@ export const LogSaleForm = () => {
     if (!userAddress) {
       showNotification({
         type: "error",
-        title: "Wallet Not Connected",
-        message: "Connect your wallet before logging a sale.",
+        title: "Not Signed In",
+        message: "Sign in before logging a sale.",
       });
       return;
     }
@@ -457,9 +457,8 @@ export const LogSaleForm = () => {
     if (!isMockWallet && !isLiveWallet) {
       showNotification({
         type: "error",
-        title: "Live Wallet Required",
-        message:
-          "Connect a signing wallet (Freighter, Albedo, xBull, Ledger or passkey) to log a sale on-chain.",
+        title: "Passkey Sign-In Required",
+        message: "Sign in with your passkey or recovery passphrase to log a sale on-chain.",
       });
       return;
     }
@@ -831,7 +830,7 @@ export const LogSaleForm = () => {
                 label="Campaign"
                 description={
                   isMockWallet
-                    ? "Demo campaigns for the mock wallet — connect a live wallet to log sales on-chain"
+                    ? "Demo campaigns — sign in with your passkey to log sales on-chain"
                     : "Your live on-chain campaigns where you are Advertiser or Operator"
                 }
                 error={errors.campaignAddress}
@@ -852,12 +851,12 @@ export const LogSaleForm = () => {
                   {campaignOptions.length === 0 && (
                     <option value="">
                       {!userAddress
-                        ? "Connect your wallet to load campaigns"
+                        ? "Sign in to load campaigns"
                         : campaignsLoading
                           ? "Loading your on-chain campaigns…"
                           : campaignsError
                             ? "Could not load campaigns"
-                            : "No live campaigns for this wallet"}
+                            : "No live campaigns for this account"}
                     </option>
                   )}
                   {campaignOptions.map((option) => (

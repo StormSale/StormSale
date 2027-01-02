@@ -197,10 +197,7 @@ export async function enrollInCampaign(
 ): Promise<CampaignEnrollment> {
   const userAddress = input.userAddress?.trim();
   if (!userAddress) {
-    throw new CampaignEnrollmentError(
-      "wallet_not_connected",
-      "Connect your Stellar wallet before joining a campaign.",
-    );
+    throw new CampaignEnrollmentError("wallet_not_connected", "Sign in before joining a campaign.");
   }
 
   let campaignId: number;

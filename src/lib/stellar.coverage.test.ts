@@ -30,16 +30,6 @@ vi.mock("@stellar/stellar-sdk", async (importOriginal) => {
 });
 
 const mocks = vi.hoisted(() => ({
-  freighter: {
-    isConnected: vi.fn(),
-    isAllowed: vi.fn(),
-    setAllowed: vi.fn(),
-    requestAccess: vi.fn(),
-    getAddress: vi.fn(),
-    getNetwork: vi.fn(),
-    signTransaction: vi.fn(),
-  },
-  ledger: { signLedgerTransaction: vi.fn() },
   signer: {
     authenticateWithPasskey: vi.fn(),
     signXdrWithPasskey: vi.fn(async (xdr: string) => xdr),
@@ -49,8 +39,6 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@stellar/freighter-api", () => mocks.freighter);
-vi.mock("./ledgerBridge", () => mocks.ledger);
 vi.mock("./passkeySigner", () => mocks.signer);
 
 import * as stellar from "./stellar";
@@ -111,18 +99,14 @@ beforeEach(() => {
   vi.clearAllMocks();
   server = createServer();
   sdk.serverRef.current = server;
-  mocks.freighter.signTransaction.mockImplementation(async (xdr: string) => xdr);
-  mocks.ledger.signLedgerTransaction.mockResolvedValue("ledger-signed");
   mocks.signer.authenticateWithPasskey.mockResolvedValue(undefined);
-  mocks.signer.verifyTransactionSignature.mockImplementation(
-    (xdr: string, passphrase: string) => TransactionBuilder.fromXDR(xdr, passphrase),
+  mocks.signer.verifyTransactionSignature.mockImplementation((xdr: string, passphrase: string) =>
+    TransactionBuilder.fromXDR(xdr, passphrase),
   );
   sdk.assemble.mockImplementation((tx: any) => ({ build: () => tx }));
   sdk.isSimulationError.mockReturnValue(false);
   sdk.isSimulationSuccess.mockReturnValue(true);
   (STELLAR_CONFIG as any).contractId = CONTRACT;
-  (window as any).xbull = undefined;
-  (window as any).xBullSDK = undefined;
 });
 
 afterEach(() => {
@@ -130,8 +114,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   (STELLAR_CONFIG as any).contractId = ORIGINAL_CONTRACT_ID;
-  delete (window as any).xbull;
-  delete (window as any).xBullSDK;
 });
 
 describe("balances and amount helpers", () => {
@@ -388,12 +370,12 @@ describe("contract call wrappers", () => {
   it("rejects simulated campaign creation and creates through the live path", async () => {
     // A simulated/mock invocation returns no on-chain campaign id; inventing
     // one would bind live metadata to a campaign that does not exist.
+    await expect(stellar.createCampaignContractCall(PUBKEY, 10, 3600, 100, "mock")).rejects.toThrow(
+      /signing in with your passkey|did not return a numeric campaign ID/,
+    );
     await expect(
-      stellar.createCampaignContractCall(PUBKEY, 10, 3600, 100, "mock"),
-    ).rejects.toThrow(/signing wallet|did not return a numeric campaign ID/);
-    await expect(
-      stellar.createCampaignContractCall("GASTORMSALE7DEMO", 10, 3600, 100, "freighter", "USDC"),
-    ).rejects.toThrow(/signing wallet|did not return a numeric campaign ID/);
+      stellar.createCampaignContractCall("GASTORMSALE7DEMO", 10, 3600, 100, "passkey", "USDC"),
+    ).rejects.toThrow(/signing in with your passkey|did not return a numeric campaign ID/);
 
     const invoke = vi
       .spyOn(stellar.stellarOperations, "invokeSorobanMethod")
@@ -401,12 +383,12 @@ describe("contract call wrappers", () => {
       .mockResolvedValueOnce({ success: true, txHash: "hash" });
 
     await expect(
-      stellar.createCampaignContractCall(PUBKEY, 10, 3600, 100, "freighter"),
+      stellar.createCampaignContractCall(PUBKEY, 10, 3600, 100, "passkey"),
     ).resolves.toMatchObject({ campaignId: 42 });
 
     // No readable result: the id is reported unknown, never invented (#698).
     await expect(
-      stellar.createCampaignContractCall(PUBKEY, 10, 3600, 100, "freighter"),
+      stellar.createCampaignContractCall(PUBKEY, 10, 3600, 100, "passkey"),
     ).resolves.toMatchObject({ success: true, campaignId: null });
     invoke.mockRestore();
   });
@@ -418,14 +400,14 @@ describe("contract call wrappers", () => {
       .mockResolvedValueOnce({ success: true, txHash: "hash", resultValue: "garbage" });
 
     await expect(
-      stellar.createTargetedCampaignContractCall(PUBKEY, 10, 3600, 100, "B2B", "freighter"),
+      stellar.createTargetedCampaignContractCall(PUBKEY, 10, 3600, 100, "B2B", "passkey"),
     ).resolves.toMatchObject({ campaignId: 9, audience: "B2B" });
     const args = invoke.mock.calls[0][2];
     expect(invoke.mock.calls[0][1]).toBe("create_targeted_campaign");
     expect(args).toHaveLength(5);
 
     await expect(
-      stellar.createTargetedCampaignContractCall(PUBKEY, 10, 3600, 100, "B2C", "freighter"),
+      stellar.createTargetedCampaignContractCall(PUBKEY, 10, 3600, 100, "B2C", "passkey"),
     ).resolves.toMatchObject({ campaignId: null, audience: "B2C" });
     invoke.mockRestore();
   });
@@ -556,7 +538,7 @@ describe("contract call wrappers", () => {
   });
 
   it("approves SAC token contracts with validation", async () => {
-    await expect(stellar.approveTokenContractCall("", 1)).rejects.toThrow(/not connected/);
+    await expect(stellar.approveTokenContractCall("", 1)).rejects.toThrow(/Not signed in/);
     await expect(stellar.approveTokenContractCall(PUBKEY, 0)).rejects.toThrow(/greater than zero/);
 
     const mocked = await stellar.approveTokenContractCall(PUBKEY, 10, SPENDER, "mock");
@@ -571,7 +553,7 @@ describe("contract call wrappers", () => {
         .mockResolvedValue({ success: true, txHash: "hash" });
 
       await expect(
-        stellar.approveTokenContractCall(PUBKEY, 5, SPENDER, "freighter"),
+        stellar.approveTokenContractCall(PUBKEY, 5, SPENDER, "passkey"),
       ).resolves.toMatchObject({ txHash: "hash", allowance: 5 });
 
       invoke.mockRestore();

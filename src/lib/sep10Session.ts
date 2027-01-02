@@ -55,9 +55,12 @@ export function scheduleSep10Refresh(
   now: number = Date.now(),
   leadMs: number = SEP10_REFRESH_LEAD_MS,
 ): () => void {
-  const timer = setTimeout(() => {
-    void refresh();
-  }, getSep10RefreshDelayMs(session, now, leadMs));
+  const timer = setTimeout(
+    () => {
+      void refresh();
+    },
+    getSep10RefreshDelayMs(session, now, leadMs),
+  );
   return () => clearTimeout(timer);
 }
 

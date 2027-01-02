@@ -93,7 +93,6 @@ vi.mock("../lib/fraudRiskEngine", async (importOriginal) => {
   };
 });
 
-import { CreateCampaignWizard } from "../components/advertiser/CreateCampaignWizard";
 import { LogSaleForm } from "../components/advertiser/LogSaleForm";
 import { ClaimPayouts } from "../components/affiliate/ClaimPayouts";
 import { SplitPay } from "../pages/SplitPay";
@@ -113,7 +112,7 @@ describe("Emergency pause UI enforcement (#763)", () => {
       userRole: "ADMIN",
       isConnected: true,
       isContractPaused: true,
-      connectorType: "freighter",
+      connectorType: "passkey",
       xlmBalance: "1000",
       assetBalances: { XLM: "1000", USDC: "1000", EURC: "1000" },
       tokenAllowance: 1000,
@@ -128,15 +127,6 @@ describe("Emergency pause UI enforcement (#763)", () => {
 
   afterEach(() => {
     cleanup();
-  });
-
-  it("disables Create Campaign escrow signing when isContractPaused is true", async () => {
-    render(<CreateCampaignWizard />);
-    fireEvent.click(screen.getByTestId("wizard-next-step-1"));
-    fireEvent.click(screen.getByTestId("wizard-next-step-2"));
-    const signBtn = (await screen.findByTestId("wizard-sign-escrow")) as HTMLButtonElement;
-    expect(signBtn.disabled).toBe(true);
-    expect(signBtn.textContent).toMatch(/Paused/i);
   });
 
   it("disables Log Sale submission when isContractPaused is true", async () => {

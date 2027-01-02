@@ -82,7 +82,10 @@ describe("Soroban affiliate distributor claim_payout invocation", () => {
     );
     vi.spyOn(passkeySigner, "signXdrWithPasskey").mockImplementation(
       async (xdrStr: string, passphrase?: string) => {
-        const tx = TransactionBuilder.fromXDR(xdrStr, passphrase ?? STELLAR_CONFIG.networkPassphrase);
+        const tx = TransactionBuilder.fromXDR(
+          xdrStr,
+          passphrase ?? STELLAR_CONFIG.networkPassphrase,
+        );
         tx.sign(kp);
         return tx.toXDR();
       },
@@ -226,9 +229,7 @@ describe("ClaimPayouts instant claim & micro-payout UI", () => {
       })),
       sendTransaction: vi.fn(async () => ({ status: "PENDING", hash: "0x" + "c".repeat(64) })),
     };
-    const rpcSpy = vi
-      .spyOn(stellarMod, "getSorobanRpcServer")
-      .mockReturnValue(fakeServer as never);
+    const rpcSpy = vi.spyOn(stellarMod, "getSorobanRpcServer").mockReturnValue(fakeServer as never);
     const signSpy = vi
       .spyOn(stellarMod, "signWalletTransaction")
       .mockImplementation(async (xdrStr: string) => {

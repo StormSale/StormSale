@@ -56,9 +56,7 @@ test.describe("E2E Automated Smoke Tests: Passkey-Only Auth, Passphrase Backup &
 
     // Advance to 3-word verification check
     await page.getByRole("button", { name: /I've Saved It — Verify 3 Words/i }).click();
-    await expect(
-      page.getByRole("heading", { name: "Verify 3 Words to Confirm" }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Verify 3 Words to Confirm" })).toBeVisible();
 
     const inputs = page.locator('input[id^="verify-word-"]');
     const count = await inputs.count();

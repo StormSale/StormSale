@@ -13,7 +13,9 @@ import {
   Menu,
   X,
   Layers,
+  PlusCircle,
 } from "lucide-react";
+import { navigateTo } from "../../lib/appNavigation";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { usePreference } from "../../hooks/usePreference";
 import { ThemeToggle } from "./ThemeToggle";
@@ -121,6 +123,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <div className="flex items-center space-x-2">
             <ThemeToggle />
+            {isConnected && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => navigateTo("funds")}
+                aria-label="Add money"
+                className="h-8 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+              >
+                <PlusCircle className="w-3.5 h-3.5 sm:mr-1" />
+                <span className="hidden sm:inline">Add money</span>
+              </Button>
+            )}
             {isConnected && <UserMenu />}
 
             <Button
@@ -223,7 +237,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/20"
                 >
                   <LogOut className="w-3.5 h-3.5 mr-1" />
-                  Disconnect
+                  Sign Out
                 </Button>
               </div>
             </motion.div>
@@ -357,6 +371,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <div className="p-4 border-t border-slate-200 dark:border-zinc-800 flex flex-col gap-3">
+          {isConnected && (
+            <Button
+              type="button"
+              onClick={() => navigateTo("funds")}
+              data-testid="sidebar-add-money"
+              title="Add money, cash out or swap"
+              className={cn(
+                "w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center",
+                isCollapsed ? "justify-center px-0" : "justify-start px-4",
+              )}
+            >
+              <PlusCircle className={cn("w-5 h-5 shrink-0", !isCollapsed && "mr-3")} />
+              {!isCollapsed && <span className="truncate">Add money</span>}
+            </Button>
+          )}
           {isConnected && !isCollapsed && (
             <div className="flex items-center justify-between gap-2">
               <UserMenu />

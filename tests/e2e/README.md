@@ -34,7 +34,7 @@ npx playwright test --project=firefox
 npx playwright show-report
 ```
 
-The backend and Horizon are stubbed (`mockBackend` in `helpers.ts`), so the journeys need no API or network. Wallets that need an extension or hardware (Freighter, Ledger, passkey) are not driven; the 1-tap demo account and read-only mode cover the connect flow.
+The backend and Horizon are stubbed (`mockBackend` in `helpers.ts`), so the journeys need no API or network. Passkey sign-in needs a platform authenticator and is not driven; the 1-tap demo account and read-only mode cover the connect flow. External wallets (Freighter, Albedo, xBull, Ledger, WalletConnect) are no longer supported.
 
 ## Visual proof
 

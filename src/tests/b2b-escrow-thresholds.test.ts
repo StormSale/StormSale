@@ -351,7 +351,7 @@ describe("[B2B Enterprise] Escrow Auto-Replenishment Thresholds & Pre-Authorizat
         ADVERTISER,
         4242,
         1500,
-        "freighter",
+        "passkey",
         "XLM",
       );
 
@@ -365,7 +365,7 @@ describe("[B2B Enterprise] Escrow Auto-Replenishment Thresholds & Pre-Authorizat
       const [caller, method, args, walletType] = invokeSpy.mock.calls[0];
       expect(caller).toBe(ADVERTISER);
       expect(method).toBe("top_up_escrow");
-      expect(walletType).toBe("freighter");
+      expect(walletType).toBe("passkey");
       expect(args).toHaveLength(3);
       expect(scValToNative(args[0])).toBe(ADVERTISER);
       expect(scValToNative(args[1])).toBe(4242);
@@ -378,7 +378,7 @@ describe("[B2B Enterprise] Escrow Auto-Replenishment Thresholds & Pre-Authorizat
         .spyOn(stellarModule.stellarOperations, "invokeSorobanMethod")
         .mockResolvedValue({ success: true, txHash: SUCCESS_HASH });
 
-      await topUpCampaignEscrowContractCall(ADVERTISER, 99, 250.5, "freighter", "USDC");
+      await topUpCampaignEscrowContractCall(ADVERTISER, 99, 250.5, "passkey", "USDC");
 
       const [, method, args] = invokeSpy.mock.calls[0];
       expect(method).toBe("top_up_escrow");
@@ -401,7 +401,7 @@ describe("[B2B Enterprise] Escrow Auto-Replenishment Thresholds & Pre-Authorizat
         campaignId: 77,
         amount: 3000,
         assetCode: "USDC",
-        walletType: "freighter",
+        walletType: "passkey",
         currentAllowance: 500,
       });
 
@@ -413,7 +413,7 @@ describe("[B2B Enterprise] Escrow Auto-Replenishment Thresholds & Pre-Authorizat
         ADVERTISER,
         3000,
         CONTRACT_ADDRESSES.CAMPAIGN_ESCROW,
-        "freighter",
+        "passkey",
         SUPPORTED_ESCROW_ASSETS.USDC.contractAddress,
         SUPPORTED_ESCROW_ASSETS.USDC.decimals,
       );
@@ -436,7 +436,7 @@ describe("[B2B Enterprise] Escrow Auto-Replenishment Thresholds & Pre-Authorizat
           advertiserAddress: ADVERTISER,
           campaignId: 78,
           amount: 3000,
-          walletType: "freighter",
+          walletType: "passkey",
           currentAllowance: 500,
           autoApproveDeficit: false,
         }),

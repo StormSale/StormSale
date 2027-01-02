@@ -46,7 +46,7 @@ export class SanctionedAddressError extends Error {
   readonly address: string;
   constructor(address: string) {
     super(
-      `Compliance warning: wallet ${address} matches a sanctioned entity (OFAC / Chainalysis) and cannot be used on StormSale. If you believe this is an error, contact ${COMPLIANCE_CONTACT}.`,
+      `Compliance warning: account ${address} matches a sanctioned entity (OFAC / Chainalysis) and cannot be used on StormSale. If you believe this is an error, contact ${COMPLIANCE_CONTACT}.`,
     );
     this.name = "SanctionedAddressError";
     this.address = address;

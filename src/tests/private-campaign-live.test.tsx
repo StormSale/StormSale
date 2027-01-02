@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const wallet = vi.hoisted(() => ({
   userAddress: null as string | null,
-  connectorType: "freighter" as string | null,
+  connectorType: "passkey" as string | null,
 }));
 const notify = vi.hoisted(() => vi.fn());
 
@@ -124,7 +124,7 @@ beforeEach(() => {
   getLocalStorage().clear();
   notify.mockReset();
   wallet.userAddress = null;
-  wallet.connectorType = "freighter";
+  wallet.connectorType = "passkey";
   backend = fakeBackend();
   vi.spyOn(globalThis, "fetch").mockImplementation(backend.fetchFn as typeof fetch);
 });

@@ -242,8 +242,7 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
           : null,
       )
     : null;
-  const displayName =
-    mergedMetadata?.name ?? (campaign ? `Campaign #${campaign.id}` : "");
+  const displayName = mergedMetadata?.name ?? (campaign ? `Campaign #${campaign.id}` : "");
 
   const handleCopyReferralLink = async (campaignId: number) => {
     if (typeof window === "undefined") return;
@@ -271,7 +270,7 @@ export const BrandedCampaignView: React.FC<BrandedCampaignViewProps> = ({
     if (selfReferralBlocked) {
       setSaleReceipt({
         campaignId,
-        error: "Self-referral is not allowed: the connected wallet is the attributed affiliate.",
+        error: "Self-referral is not allowed: the signed-in account is the attributed affiliate.",
       });
       return;
     }

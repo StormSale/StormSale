@@ -48,7 +48,10 @@ describe("Transaction fee surge pricing and dynamic base fee adjustment (#426)",
     });
 
     it("recommends the base fee when the network is quiet", async () => {
-      const stats = await fetchFeeStats(HORIZON, okFetch(feeStatsBody()) as unknown as typeof fetch);
+      const stats = await fetchFeeStats(
+        HORIZON,
+        okFetch(feeStatsBody()) as unknown as typeof fetch,
+      );
       const estimate = estimateFee(stats);
       expect(estimate.isSurging).toBe(false);
       expect(estimate.recommendedFeeStroops).toBe(100);
@@ -93,15 +96,15 @@ describe("Transaction fee surge pricing and dynamic base fee adjustment (#426)",
   describe("fee bump prompt for unconfirmed transactions", () => {
     it("prompts only after the wait threshold and only while unconfirmed", () => {
       const submittedAt = 1_000_000;
-      expect(shouldPromptFeeBump(submittedAt, false, submittedAt + FEE_BUMP_PROMPT_AFTER_MS - 1)).toBe(
-        false,
-      );
+      expect(
+        shouldPromptFeeBump(submittedAt, false, submittedAt + FEE_BUMP_PROMPT_AFTER_MS - 1),
+      ).toBe(false);
       expect(shouldPromptFeeBump(submittedAt, false, submittedAt + FEE_BUMP_PROMPT_AFTER_MS)).toBe(
         true,
       );
-      expect(shouldPromptFeeBump(submittedAt, true, submittedAt + FEE_BUMP_PROMPT_AFTER_MS * 5)).toBe(
-        false,
-      );
+      expect(
+        shouldPromptFeeBump(submittedAt, true, submittedAt + FEE_BUMP_PROMPT_AFTER_MS * 5),
+      ).toBe(false);
     });
 
     it("offers 1.5x and 2x choices, rounding up to whole stroops", () => {

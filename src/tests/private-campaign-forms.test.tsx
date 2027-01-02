@@ -18,7 +18,7 @@ const web3 = vi.hoisted(() => ({
   approveTokenAllowance: vi.fn(),
   getCampaignContract: vi.fn(),
   logSaleOnChain: vi.fn(),
-  connectorType: "freighter",
+  connectorType: "passkey",
   tokenAllowance: 0,
   // Native balance must clear the 100 XLM budget plus the minimum reserve for
   // the reserve-aware submit guard to allow the campaign.
@@ -204,15 +204,16 @@ beforeEach(() => {
   Object.assign(web3, {
     userAddress: ADVERTISER,
     isConnected: true,
-    connectorType: "freighter",
+    connectorType: "passkey",
     isMultiSigAccount: false,
     tokenAllowance: 0,
   });
   web3.refreshTokenAllowance.mockReset().mockResolvedValue(0);
   web3.approveTokenAllowance.mockReset().mockResolvedValue({ txHash: "approvetx123456" });
-  web3.createCampaignOnChain
-    .mockReset()
-    .mockResolvedValue({ campaignId: 7, txHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" });
+  web3.createCampaignOnChain.mockReset().mockResolvedValue({
+    campaignId: 7,
+    txHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  });
   web3.openMultiSigModal.mockReset();
   web3.getCampaignContract.mockReset();
   web3.logSaleOnChain.mockReset();
@@ -231,7 +232,7 @@ function fillCampaign({ budget = "100" } = {}) {
   });
   fireEvent.change(screen.getByPlaceholderText("e.g., 15 for 15%"), { target: { value: "10" } });
   fireEvent.change(screen.getByPlaceholderText("e.g., 1000"), { target: { value: budget } });
-  fireEvent.click(screen.getByRole("button", { name: "24 Hours" }));
+  fireEvent.click(screen.getByRole("button", { name: "1 day" }));
 }
 
 // The reserve-aware submit guard waits for the account reserve lookup to settle,
@@ -264,7 +265,7 @@ describe("CreateCampaignForm", () => {
     render(<CreateCampaignForm />);
     fillCampaign();
     await submitCampaign();
-    await waitFor(() => expect(titles()).toContain("Wallet Not Connected"));
+    await waitFor(() => expect(titles()).toContain("Not Signed In"));
   });
 
   it("approves, creates, and records a private campaign against its advertiser", async () => {
@@ -277,7 +278,14 @@ describe("CreateCampaignForm", () => {
     await submitCampaign();
     await waitFor(() => expect(titles()).toContain("Private Campaign Live on Stellar!"));
     expect(web3.approveTokenAllowance).toHaveBeenCalledWith(100, undefined, "XLM");
-    expect(web3.createCampaignOnChain).toHaveBeenCalledWith("Launch Week", 100, 10, 86400, "XLM", expect.any(Function));
+    expect(web3.createCampaignOnChain).toHaveBeenCalledWith(
+      "Launch Week",
+      100,
+      10,
+      86400,
+      "XLM",
+      expect.any(Function),
+    );
     expect(getCampaignPolicy(7)).toMatchObject({ visibility: "private", advertiser: ADVERTISER });
 
     // The receipt, and the form reset to public. The confirmed 64-hex hash
@@ -302,7 +310,7 @@ describe("CreateCampaignForm", () => {
       status: 200,
       json: async () => ({ campaignId: "7", advertiser: ADVERTISER, visibility: "private" }),
     } as Response);
-    Object.assign(web3, { connectorType: "freighter" });
+    Object.assign(web3, { connectorType: "passkey" });
     try {
       render(<CreateCampaignForm />);
       fillCampaign();
@@ -317,7 +325,7 @@ describe("CreateCampaignForm", () => {
         visibility: "private",
       });
     } finally {
-      Object.assign(web3, { connectorType: "freighter" });
+      Object.assign(web3, { connectorType: "passkey" });
       fetchSpy.mockRestore();
     }
   });
@@ -378,7 +386,7 @@ describe("CreateCampaignForm", () => {
     render(<CreateCampaignForm />);
     await waitFor(() => expect(web3.refreshTokenAllowance).toHaveBeenCalled());
     fillCampaign();
-    await screen.findByText(/Escrow Ready/);
+    await screen.findByText(/one signature launches it/);
     await submitCampaign();
     await waitFor(() => expect(titles()).toContain("Campaign Escrow Live on Stellar!"));
     expect(web3.approveTokenAllowance).not.toHaveBeenCalled();
@@ -404,18 +412,17 @@ describe("CreateCampaignForm", () => {
     // Re-render so the form reads the disconnected wallet.
     fireEvent.change(screen.getByPlaceholderText("e.g., 1000"), { target: { value: "101" } });
     fireEvent.click(screen.getByRole("button", { name: /Approve Allowance Only/ }));
-    await waitFor(() => expect(titles()).toContain("Wallet Not Connected"));
+    await waitFor(() => expect(titles()).toContain("Not Signed In"));
   });
 
   it("refreshes the allowance on request and switches the escrow asset", async () => {
     web3.refreshTokenAllowance.mockResolvedValue(42);
     render(<CreateCampaignForm />);
+    fireEvent.change(screen.getByPlaceholderText("e.g., 1000"), { target: { value: "10" } });
     fireEvent.click(screen.getByTitle("Refresh token allowance"));
     await waitFor(() => expect(titles()).toContain("Allowance Refreshed"));
 
-    fireEvent.change(screen.getByLabelText("Escrow Settlement Currency"), {
-      target: { value: "USDC" },
-    });
+    fireEvent.click(screen.getByRole("radio", { name: /USDC/ }));
     await waitFor(() =>
       expect(web3.refreshTokenAllowance).toHaveBeenLastCalledWith(undefined, "USDC"),
     );
@@ -469,7 +476,7 @@ describe("LogSaleForm", () => {
     render(<LogSaleForm />);
     await fillSale("7");
     submitSale();
-    await waitFor(() => expect(titles()).toContain("Wallet Not Connected"));
+    await waitFor(() => expect(titles()).toContain("Not Signed In"));
   });
 
   it("refuses a sale for an affiliate the advertiser rejected on a private campaign", async () => {

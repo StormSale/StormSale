@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { navigateTo } from "../../lib/appNavigation";
 import {
   BriefcaseBusiness,
   Check,
@@ -15,6 +16,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   UserRound,
+  Wallet,
 } from "lucide-react";
 import { useWeb3 } from "../../hooks/useWeb3";
 import { PassphraseBackupModal } from "../auth/PassphraseBackupModal";
@@ -53,7 +55,7 @@ export function UserMenu({ onNavigate, compact = false }: UserMenuProps) {
     <WalletUserMenu
       key={userAddress}
       userAddress={userAddress}
-      onNavigate={onNavigate}
+      onNavigate={onNavigate ?? navigateTo}
       compact={compact}
     />
   );
@@ -154,6 +156,31 @@ function WalletUserMenu({
         typeof xlmBalance === "string" &&
         xlmBalance.includes("Unfunded")));
   const isHorizonOffline = isLiveWallet && horizonAccountState === "offline";
+  const isSandbox = isDemoSandboxConnector(connectorType);
+  const isLiveSession = Boolean(userAddress && connectorType && !isSandbox);
+  const liveNetworkLabel = getLiveNetworkLabel(network);
+  const upgradeTargetShortName = getConfiguredLiveNetworkShortName();
+  const upgradeTargetFullName = getConfiguredLiveNetworkName();
+  const stellarExpertUrl = isLiveSession ? getLiveAccountExplorerUrl(userAddress, network) : null;
+
+  const handleUpgradeToLivePasskey = async () => {
+    if (isUpgrading) return;
+    setUpgradeError(null);
+    setIsUpgrading(true);
+    try {
+      await connectWallet("passkey");
+      setIsOpen(false);
+    } catch (err) {
+      setUpgradeError(
+        err instanceof Error
+          ? err.message
+          : `Could not switch to a live ${upgradeTargetShortName} Passkey. Please try again.`,
+      );
+    } finally {
+      setIsUpgrading(false);
+    }
+  };
+
   const isTestnet = typeof network === "string" && network.toUpperCase() === "TESTNET";
   const canUseFriendbot = isLiveWallet && isTestnet;
 
@@ -273,7 +300,7 @@ function WalletUserMenu({
         >
           <div className="border-b border-slate-100 px-3 py-2.5 dark:border-zinc-800">
             <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              {displayName || "Wallet profile"}
+              {displayName || "Account"}
             </p>
             <p className="mt-0.5 truncate font-mono text-xs text-zinc-500 dark:text-zinc-400">
               {shortAddress}
@@ -282,8 +309,68 @@ function WalletUserMenu({
               data-testid="user-xlm-balance"
               className="mt-1 text-xs text-zinc-500 dark:text-zinc-400"
             >
-              {isUnfunded ? "0.0000" : xlmBalance} XLM
+              {xlmBalance === "—"
+                ? "Loading balance..."
+                : `${isUnfunded ? "0.0000" : xlmBalance} XLM`}
             </p>
+
+            {isSandbox && (
+              <div className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 dark:border-amber-800/60 dark:bg-amber-950/40">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                  <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Demo Sandbox</span>
+                </div>
+                <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300/90">
+                  Simulated funds only. Switch to a live Passkey to transact on{" "}
+                  {upgradeTargetFullName}.
+                </p>
+                <button
+                  type="button"
+                  data-testid="upgrade-to-live-passkey-btn"
+                  onClick={() => void handleUpgradeToLivePasskey()}
+                  disabled={isUpgrading}
+                  className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-500 disabled:opacity-60"
+                >
+                  <Fingerprint className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {isUpgrading
+                      ? "Upgrading to Passkey..."
+                      : `Upgrade to Live ${upgradeTargetShortName} Passkey`}
+                  </span>
+                </button>
+                {upgradeError && (
+                  <p
+                    role="alert"
+                    className="mt-2 rounded-md bg-rose-50 px-2 py-1.5 text-[11px] text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
+                  >
+                    {upgradeError}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {isLiveSession && stellarExpertUrl && (
+              <div
+                data-testid="user-menu-live-network-badge"
+                className="mt-2 flex flex-col gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-2 dark:border-emerald-800/60 dark:bg-emerald-950/30"
+              >
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                  <span>{liveNetworkLabel}</span>
+                </div>
+                <a
+                  href={stellarExpertUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="stellar-expert-account-link"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                >
+                  <span>View on Stellar Expert</span>
+                  <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                </a>
+              </div>
+            )}
+
             {isUnfunded && !isFundingTestnet && !fundingError && (
               <div
                 data-testid="usermenu-unfunded-callout"
@@ -487,6 +574,17 @@ function WalletUserMenu({
                 {role.label} dashboard
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                setIsOpen(false);
+                onNavigate?.("funds");
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-zinc-700 hover:bg-slate-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            >
+              <Wallet className="h-4 w-4" aria-hidden="true" />
+              Add money, cash out & swap
+            </button>
             <button
               type="button"
               onClick={() => {

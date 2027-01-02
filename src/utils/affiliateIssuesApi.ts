@@ -8,7 +8,7 @@ import {
   type AffiliateIssueAction,
   type AffiliateIssueSubmission,
 } from "../lib/affiliateIssueAuth";
-import { freighterSigner, type MessageSigner } from "../lib/telegramClient";
+import { accountMessageSigner, type MessageSigner } from "../lib/accountMessageSigner";
 import { API_URL } from "./api";
 
 export type AffiliateIssueReport = ReturnType<typeof affiliateIssueReportSchema.parse>;
@@ -62,10 +62,10 @@ async function signedHeaders(
 export async function fetchAffiliateIssueReports(
   affiliateAddress: string,
   signal?: AbortSignal,
-  signer: MessageSigner = freighterSigner,
+  signer: MessageSigner = accountMessageSigner,
 ): Promise<AffiliateIssueReport[]> {
   if (!affiliateAddress.trim()) {
-    throw new Error("Connect your affiliate wallet to view issue reports.");
+    throw new Error("Sign in to view issue reports.");
   }
 
   const wallet = affiliateAddress.trim();
@@ -80,10 +80,10 @@ export async function fetchAffiliateIssueReports(
 
 export async function submitAffiliateIssueReport(
   draft: AffiliateIssueDraft,
-  signer: MessageSigner = freighterSigner,
+  signer: MessageSigner = accountMessageSigner,
 ): Promise<AffiliateIssueReport> {
   if (!draft.affiliateAddress.trim()) {
-    throw new Error("Connect your affiliate wallet before submitting a report.");
+    throw new Error("Sign in before submitting a report.");
   }
   if (draft.attachments.length > 0) {
     throw new Error(

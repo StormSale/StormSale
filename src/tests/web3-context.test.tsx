@@ -39,16 +39,6 @@ vi.mock("../lib/stellar", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/stellar")>();
   return {
     ...actual,
-    checkFreighterInstalled: vi.fn().mockResolvedValue(true),
-    connectFreighterWallet: vi
-      .fn()
-      .mockResolvedValue("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
-    connectAlbedoWallet: vi
-      .fn()
-      .mockResolvedValue("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
-    connectXbullWallet: vi
-      .fn()
-      .mockResolvedValue("GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
     fetchXlmBalance: vi.fn().mockResolvedValue("1500.5"),
     fetchAssetBalances: vi.fn().mockResolvedValue({ XLM: "1500.5", USDC: "250.0", EURC: "0.0" }),
     fetchXlmBalanceWithState: vi.fn().mockResolvedValue({ state: "active", balance: "1500.5" }),
@@ -176,6 +166,9 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
 
   beforeEach(() => {
     vi.useFakeTimers();
+    // Session persistence also mirrors into sessionStorage; reset it so a
+    // session saved by one test is not restored by the next.
+    window.sessionStorage.clear();
     localStorageMock = {};
     const mockStorage = {
       getItem: (key: string) => localStorageMock[key] ?? null,
@@ -220,9 +213,7 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
   it("throws when topUpCampaignEscrow is called while disconnected", async () => {
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
-    await expect(result.current.topUpCampaignEscrow(1, 1000)).rejects.toThrow(
-      "Wallet not connected",
-    );
+    await expect(result.current.topUpCampaignEscrow(1, 1000)).rejects.toThrow("Not signed in");
   });
 
   it("executes mock topUpCampaignEscrow successfully when connectorType is mock", async () => {
@@ -255,7 +246,7 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     expect(result.current.tokenAllowance).toBe(4000);
   });
 
-  it("rejects topUpCampaignEscrow for unsupported connectors (ledger, passkey, readonly)", async () => {
+  it("rejects topUpCampaignEscrow for read-only connections", async () => {
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
     await act(async () => {
@@ -272,15 +263,18 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     );
   });
 
-  it("executes on-chain topUpCampaignEscrow with Freighter wallet and schedules refreshes", async () => {
+  it("executes on-chain topUpCampaignEscrow with the passkey account and schedules refreshes", async () => {
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
     await act(async () => {
-      await result.current.connectWallet("freighter");
+      await result.current.connectWallet(
+        "passkey",
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      );
     });
 
     expect(result.current.isConnected).toBe(true);
-    expect(result.current.connectorType).toBe("freighter");
+    expect(result.current.connectorType).toBe("passkey");
 
     let topUpRes: any;
     await act(async () => {
@@ -333,20 +327,16 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     expect(result.current.userRole).toBe("advertiser");
   });
 
-  it("connects via Albedo and xBull wallets", async () => {
+  it("refuses external wallet types (passkey, passphrase and demo only)", async () => {
     const { result } = renderHook(() => useWeb3(), { wrapper });
-
-    await act(async () => {
-      await result.current.connectWallet("albedo");
-    });
-    expect(result.current.isConnected).toBe(true);
-    expect(result.current.connectorType).toBe("albedo");
-
-    await act(async () => {
-      await result.current.connectWallet("xbull");
-    });
-    expect(result.current.isConnected).toBe(true);
-    expect(result.current.connectorType).toBe("xbull");
+    for (const legacy of ["freighter", "albedo", "xbull", "ledger", "walletconnect"]) {
+      await expect(
+        result.current.connectWallet(
+          legacy as unknown as Parameters<typeof result.current.connectWallet>[0],
+        ),
+      ).rejects.toThrow(/isn't available/);
+    }
+    expect(result.current.isConnected).toBe(false);
   });
 
   it("manages multisig modal and inspects multisig info", async () => {
@@ -411,7 +401,10 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
     await act(async () => {
-      await result.current.connectWallet("freighter");
+      await result.current.connectWallet(
+        "passkey",
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      );
     });
 
     let allowance: number = 0;
@@ -440,7 +433,10 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
     await act(async () => {
-      await result.current.connectWallet("freighter");
+      await result.current.connectWallet(
+        "passkey",
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      );
     });
 
     let funded = false;
@@ -454,12 +450,15 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     });
   });
 
-  it("creates campaign on chain in freighter mode and rejects mock mode", async () => {
+  it("creates campaign on chain in passkey mode and rejects mock mode", async () => {
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
-    // Freighter mode
+    // Passkey mode
     await act(async () => {
-      await result.current.connectWallet("freighter");
+      await result.current.connectWallet(
+        "passkey",
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      );
     });
 
     let res: any;
@@ -486,16 +485,19 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     await act(async () => {
       await expect(
         result.current.createCampaignOnChain("Mock Campaign", 200, 15, 86400, "XLM"),
-      ).rejects.toThrow(/requires a connected Stellar wallet/);
+      ).rejects.toThrow(/requires a signed-in account/);
     });
   });
 
-  it("logs sales with a real wallet and claims affiliate payouts in freighter and mock modes", async () => {
+  it("logs sales with the passkey account and claims affiliate payouts in passkey and mock modes", async () => {
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
-    // Freighter mode
+    // Passkey mode
     await act(async () => {
-      await result.current.connectWallet("freighter");
+      await result.current.connectWallet(
+        "passkey",
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      );
     });
 
     let saleRes: any;
@@ -527,7 +529,7 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     // #713: log_sale never fabricates a confirmation without a real wallet
     await expect(
       result.current.logSaleOnChain(2, "GAFFILIATE_WALLET_ADDRESS", 150),
-    ).rejects.toThrow(/log_sale requires a connected Stellar wallet/);
+    ).rejects.toThrow(/log_sale requires a signed-in account/);
 
     let mockClaimRes: any;
     await act(async () => {
@@ -546,7 +548,10 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     const { result } = renderHook(() => useWeb3(), { wrapper });
 
     await act(async () => {
-      await result.current.connectWallet("mock", "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777");
+      await result.current.connectWallet(
+        "mock",
+        "GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777",
+      );
     });
 
     expect(result.current.xlmBalance).toBe("10000.00");
@@ -578,7 +583,9 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
         status: "matured" as const,
       },
     ];
-    await expect(result.current.batchClaimPayoutsOnChain(mockBatchItems)).rejects.toThrow(/tx_insufficient_fee/);
+    await expect(result.current.batchClaimPayoutsOnChain(mockBatchItems)).rejects.toThrow(
+      /tx_insufficient_fee/,
+    );
     delete window.__SIMULATE_LOW_GAS__;
 
     // Successful batch claim in mock mode
@@ -593,7 +600,10 @@ describe("Web3Context Suite — Automated Escrow Top-Up & Wallet Integration (#1
     (window as any).__MOCK_BATCH__ = true;
     try {
       await act(async () => {
-        await result.current.connectWallet("freighter");
+        await result.current.connectWallet(
+          "passkey",
+          "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        );
       });
       await act(async () => {
         const nonMockBatch = await result.current.batchClaimPayoutsOnChain(mockBatchItems);

@@ -84,8 +84,12 @@ describe("SEP-0010 Stellar Web Authentication JWT lifecycle (#427)", () => {
       const min = Number(tx.timeBounds!.minTime);
       const max = Number(tx.timeBounds!.maxTime);
 
-      expect(max - Math.floor(Date.now() / 1000)).toBeLessThanOrEqual(SEP10_CHALLENGE_TIMEOUT_SECONDS);
-      expect(max - Math.floor(Date.now() / 1000)).toBeGreaterThan(SEP10_CHALLENGE_TIMEOUT_SECONDS - 5);
+      expect(max - Math.floor(Date.now() / 1000)).toBeLessThanOrEqual(
+        SEP10_CHALLENGE_TIMEOUT_SECONDS,
+      );
+      expect(max - Math.floor(Date.now() / 1000)).toBeGreaterThan(
+        SEP10_CHALLENGE_TIMEOUT_SECONDS - 5,
+      );
       expect(min).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
       expect(built.expiresAt).toBe(max * 1000);
     });
@@ -106,7 +110,9 @@ describe("SEP-0010 Stellar Web Authentication JWT lifecycle (#427)", () => {
       vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
       const signed = clientSigned(challenge().transactionXdr);
 
-      vi.setSystemTime(new Date("2026-01-01T00:00:00Z").getTime() + (SEP10_CHALLENGE_TIMEOUT_SECONDS + 5) * 1000);
+      vi.setSystemTime(
+        new Date("2026-01-01T00:00:00Z").getTime() + (SEP10_CHALLENGE_TIMEOUT_SECONDS + 5) * 1000,
+      );
       const result = verifySep10SignedChallenge(
         signed,
         client.publicKey(),
@@ -125,7 +131,8 @@ describe("SEP-0010 Stellar Web Authentication JWT lifecycle (#427)", () => {
 
       vi.setSystemTime(base - 120_000);
       expect(
-        verifySep10SignedChallenge(signed, client.publicKey(), server.publicKey(), PASSPHRASE).valid,
+        verifySep10SignedChallenge(signed, client.publicKey(), server.publicKey(), PASSPHRASE)
+          .valid,
       ).toBe(false);
     });
 
@@ -155,7 +162,11 @@ describe("SEP-0010 Stellar Web Authentication JWT lifecycle (#427)", () => {
   describe("home domain verification", () => {
     it("accepts a challenge for the expected backend domain", () => {
       expect(
-        verifySep10ChallengeDomain(challenge("stormsale.app").transactionXdr, "stormsale.app", PASSPHRASE),
+        verifySep10ChallengeDomain(
+          challenge("stormsale.app").transactionXdr,
+          "stormsale.app",
+          PASSPHRASE,
+        ),
       ).toEqual({ valid: true });
     });
 

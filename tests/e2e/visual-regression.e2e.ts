@@ -154,9 +154,7 @@ test.describe("Multi-Resolution Visual Regression: 375px vs 1440px (#94)", () =>
     });
   });
 
-  test("Sign In Modal: 375px Mobile vs 1440px Desktop modal containment", async ({
-    page,
-  }) => {
+  test("Sign In Modal: 375px Mobile vs 1440px Desktop modal containment", async ({ page }) => {
     // 1. Mobile Viewport (375px)
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/");

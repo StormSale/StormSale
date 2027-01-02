@@ -3,20 +3,15 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React, { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import axe from "axe-core";
-import { ConnectWalletModal } from "../components/shared/ConnectWalletModal";
 import { ConfirmationModal } from "../components/shared/ConfirmationModal";
 import { CampaignCreationModal } from "../components/advertiser/CampaignCreationModal";
 import { MultiSigApprovalModal } from "../components/shared/MultiSigApprovalModal";
 
-// Mocks for Web3 context & external dependencies used by ConnectWalletModal
+// Mocks for the Web3 context used by the modals under test
 const web3Mock = vi.hoisted(() => ({ current: {} as any }));
-const walletConnectMock = vi.hoisted(() => ({ connect: vi.fn() }));
 const qrMock = vi.hoisted(() => ({ toDataURL: vi.fn() }));
 
 vi.mock("../hooks/useWeb3", () => ({ useWeb3: () => web3Mock.current }));
-vi.mock("../context/WalletConnectContext", () => ({
-  useWalletConnect: () => walletConnectMock,
-}));
 vi.mock("qrcode", () => ({ default: qrMock }));
 vi.mock("framer-motion", () => {
   const MotionComponent = (props: any) => {
@@ -66,32 +61,6 @@ describe("a11y-modal-focus-trap test suite (Issue #511)", () => {
   });
 
   describe("1. Verify opening a modal moves focus to first focusable element inside the modal", () => {
-    it("moves focus to first focusable element upon opening wallet selection modal", async () => {
-      const triggerBtn = document.createElement("button");
-      triggerBtn.textContent = "Open Wallet";
-      document.body.appendChild(triggerBtn);
-      triggerBtn.focus();
-      expect(document.activeElement).toBe(triggerBtn);
-
-      await act(async () => {
-        root.render(React.createElement(ConnectWalletModal));
-      });
-
-      // Flush requestAnimationFrame
-      await act(async () => {
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-      });
-
-      const modal = container.querySelector('[role="dialog"]');
-      expect(modal).not.toBeNull();
-
-      const focusable = modal!.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      );
-      expect(focusable.length).toBeGreaterThan(0);
-      expect(document.activeElement).toBe(focusable[0]);
-    });
-
     it("moves focus to first focusable element upon opening confirmation modal", async () => {
       await act(async () => {
         root.render(
@@ -303,24 +272,6 @@ describe("a11y-modal-focus-trap test suite (Issue #511)", () => {
   });
 
   describe("4. Run axe-core accessibility scanner asserting 0 WCAG 2.1 AA violations", () => {
-    it("passes axe-core accessibility scan on ConnectWalletModal", async () => {
-      await act(async () => {
-        root.render(React.createElement(ConnectWalletModal));
-      });
-
-      const modal = container.querySelector('[role="dialog"]') as HTMLElement;
-      expect(modal).not.toBeNull();
-
-      const results = await axe.run(modal, {
-        runOnly: {
-          type: "tag",
-          values: ["wcag2a", "wcag2aa"],
-        },
-      });
-
-      expect(results.violations).toEqual([]);
-    });
-
     it("passes axe-core accessibility scan on ConfirmationModal", async () => {
       await act(async () => {
         root.render(

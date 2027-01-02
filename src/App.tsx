@@ -1,7 +1,6 @@
 import { Suspense, useState, useEffect, useRef, lazy } from "react";
 import * as Sentry from "@sentry/react";
 import { Web3Provider } from "./context/Web3Context";
-import { WalletConnectProvider } from "./context/WalletConnectContext";
 import { NotificationProvider, NotificationWrapper } from "./context/NotificationContext";
 import { TransactionAnnouncementProvider } from "./context/TransactionAnnouncementContext";
 import { SorobanEventsProvider } from "./context/SorobanEventsContext";
@@ -14,6 +13,7 @@ import { RpcStatusModal } from "./components/shared/RpcStatusModal";
 import { ZKProofVerifierModal } from "./components/affiliate/ZKProofVerifierModal";
 import { parseProofFromUrl } from "./lib/zkProofEngine";
 import { parseRecruiterInviteFromUrl } from "./lib/referralTree";
+import { NAVIGATE_EVENT } from "./lib/appNavigation";
 import type { ZKRevenueProof } from "./types/zkProof";
 import { loadBrandConfig } from "./lib/branding";
 import { useCheckoutAttribution } from "./hooks/useCheckoutAttribution";
@@ -42,6 +42,7 @@ export const Affiliate = lazy(() =>
 );
 export const Auditor = lazy(() => import("./pages/Auditor").then((m) => ({ default: m.Auditor })));
 export const Admin = lazy(() => import("./pages/Admin").then((m) => ({ default: m.Admin })));
+export const Funds = lazy(() => import("./features/funds").then((m) => ({ default: m.FundsPage })));
 export const BrandedCampaignView = lazy(() =>
   import("./components/shared/BrandedCampaignView").then((m) => ({
     default: m.BrandedCampaignView,
@@ -179,6 +180,7 @@ const VALID_PAGES = [
   "admin",
   "checkout",
   "split",
+  "funds",
 ] as const;
 
 type Page = (typeof VALID_PAGES)[number];
@@ -225,6 +227,22 @@ function Router() {
     if (params.get("view") === "split") {
       setCurrentPage("split");
     }
+    // Polar returns card payers to /?view=funds&checkout_id=…
+    if (window.location.pathname.startsWith("/funds") || params.get("view") === "funds") {
+      setCurrentPage("funds");
+    }
+  }, [setCurrentPage]);
+  // Links without an onNavigate prop (sidebar menu, "Add money" in forms).
+  useEffect(() => {
+    const onNavigateEvent = (event: Event) => {
+      const page = (event as CustomEvent<unknown>).detail;
+      if (typeof page === "string" && VALID_PAGES.includes(page as Page)) {
+        setCurrentPage(page as Page);
+        window.scrollTo?.({ top: 0 });
+      }
+    };
+    window.addEventListener(NAVIGATE_EVENT, onNavigateEvent);
+    return () => window.removeEventListener(NAVIGATE_EVENT, onNavigateEvent);
   }, [setCurrentPage]);
   const [activeBrandSubdomain, setActiveBrandSubdomain] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
@@ -278,7 +296,7 @@ function Router() {
           >
             {selfReferralBlocked ? (
               <p className="text-rose-600 dark:text-rose-400 font-semibold">
-                Self-referral is not allowed: the connected wallet is the attributed affiliate, so
+                Self-referral is not allowed: the signed-in account is the attributed affiliate, so
                 no affiliate will be credited for this checkout.
               </p>
             ) : checkoutAttribution ? (
@@ -349,7 +367,10 @@ function Router() {
                 <ThemeToggle />
                 {!isConnected ? (
                   <Button
-                    onClick={() => { openWalletModal(); setIsAuthModalOpen(true); }}
+                    onClick={() => {
+                      openWalletModal();
+                      setIsAuthModalOpen(true);
+                    }}
                     className="rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-bold text-xs h-9 px-4 shadow-sm"
                   >
                     <Zap className="w-3.5 h-3.5 mr-1.5" />
@@ -415,6 +436,7 @@ function Router() {
             <main>
               {currentPage === "dashboard" && <Dashboard onNavigate={handleNavigate} />}
               {currentPage === "split" && <SplitPay />}
+              {currentPage === "funds" && <Funds onBack={() => handleNavigate("dashboard")} />}
               {currentPage === "advertiser" && (
                 <ProtectedRoute requiredRole="ADVERTISER" onNavigate={handleNavigate}>
                   <Suspense fallback={<div className="p-8 text-center">Loading Advertiser...</div>}>
@@ -528,13 +550,11 @@ function App() {
           <TransactionAnnouncementProvider>
             <Web3Provider>
               <NotificationProvider>
-                <WalletConnectProvider>
-                  <SorobanEventsProvider>
-                    <TooltipProvider delayDuration={300}>
-                      <Router />
-                    </TooltipProvider>
-                  </SorobanEventsProvider>
-                </WalletConnectProvider>
+                <SorobanEventsProvider>
+                  <TooltipProvider delayDuration={300}>
+                    <Router />
+                  </TooltipProvider>
+                </SorobanEventsProvider>
               </NotificationProvider>
             </Web3Provider>
           </TransactionAnnouncementProvider>

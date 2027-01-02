@@ -78,7 +78,10 @@ function installMockWebAuthn(options?: {
   return { createMock, getMock };
 }
 
-function buildClassicPaymentTx(sourceAddress: string, passphrase = STELLAR_CONFIG.networkPassphrase) {
+function buildClassicPaymentTx(
+  sourceAddress: string,
+  passphrase = STELLAR_CONFIG.networkPassphrase,
+) {
   const sourceAccount = new Account(sourceAddress, "42");
   return new TransactionBuilder(sourceAccount, {
     fee: BASE_FEE,
@@ -160,14 +163,19 @@ describe("Live WebAuthn Passkey XDR Signature Verification (#646)", () => {
     const signedTx = TransactionBuilder.fromXDR(signedXdr, STELLAR_CONFIG.networkPassphrase);
 
     expect(signedTx.signatures.length).toBe(1);
-    const sigObj = signedTx.signatures[0].signature as unknown as Uint8Array | { value: Uint8Array };
+    const sigObj = signedTx.signatures[0].signature as unknown as
+      Uint8Array | { value: Uint8Array };
     const sigBytes = sigObj instanceof Uint8Array ? sigObj : sigObj.value;
     const pubKey = Keypair.fromPublicKey(record.stellarAddress);
 
     expect(pubKey.publicKey()).toBe(record.stellarAddress);
     expect(pubKey.verify(expectedPayload, Buffer.from(sigBytes))).toBe(true);
     expect(() =>
-      verifyTransactionSignature(signedXdr, STELLAR_CONFIG.networkPassphrase, record.stellarAddress),
+      verifyTransactionSignature(
+        signedXdr,
+        STELLAR_CONFIG.networkPassphrase,
+        record.stellarAddress,
+      ),
     ).not.toThrow();
   });
 
@@ -180,20 +188,22 @@ describe("Live WebAuthn Passkey XDR Signature Verification (#646)", () => {
     );
     const expectedPayload = Buffer.from(sorobanTx.hash());
 
-    const signedXdr = await signXdrWithPasskey(
-      sorobanTx.toXDR(),
-      STELLAR_CONFIG.networkPassphrase,
-    );
+    const signedXdr = await signXdrWithPasskey(sorobanTx.toXDR(), STELLAR_CONFIG.networkPassphrase);
     const signedTx = TransactionBuilder.fromXDR(signedXdr, STELLAR_CONFIG.networkPassphrase);
 
     expect(signedTx.signatures.length).toBe(1);
-    const sigObj = signedTx.signatures[0].signature as unknown as Uint8Array | { value: Uint8Array };
+    const sigObj = signedTx.signatures[0].signature as unknown as
+      Uint8Array | { value: Uint8Array };
     const sigBytes = sigObj instanceof Uint8Array ? sigObj : sigObj.value;
     const pubKey = Keypair.fromPublicKey(record.stellarAddress);
 
     expect(pubKey.verify(expectedPayload, Buffer.from(sigBytes))).toBe(true);
     expect(() =>
-      verifyTransactionSignature(signedXdr, STELLAR_CONFIG.networkPassphrase, record.stellarAddress),
+      verifyTransactionSignature(
+        signedXdr,
+        STELLAR_CONFIG.networkPassphrase,
+        record.stellarAddress,
+      ),
     ).not.toThrow();
   });
 
@@ -205,17 +215,28 @@ describe("Live WebAuthn Passkey XDR Signature Verification (#646)", () => {
 
     // 1. Unsigned XDR (missing signature)
     expect(() =>
-      verifyTransactionSignature(tx.toXDR(), STELLAR_CONFIG.networkPassphrase, record.stellarAddress),
+      verifyTransactionSignature(
+        tx.toXDR(),
+        STELLAR_CONFIG.networkPassphrase,
+        record.stellarAddress,
+      ),
     ).toThrow(PasskeyVerificationError);
 
     // 2. Wrong expected signer address
     const otherKeypair = Keypair.random();
     expect(() =>
-      verifyTransactionSignature(signedXdr, STELLAR_CONFIG.networkPassphrase, otherKeypair.publicKey()),
+      verifyTransactionSignature(
+        signedXdr,
+        STELLAR_CONFIG.networkPassphrase,
+        otherKeypair.publicKey(),
+      ),
     ).toThrow(PasskeyVerificationError);
 
     // 3. Signed with wrong key
-    const wrongKeyTx = buildClassicPaymentTx(record.stellarAddress, STELLAR_CONFIG.networkPassphrase);
+    const wrongKeyTx = buildClassicPaymentTx(
+      record.stellarAddress,
+      STELLAR_CONFIG.networkPassphrase,
+    );
     wrongKeyTx.sign(otherKeypair);
     expect(() =>
       verifyTransactionSignature(
@@ -328,7 +349,8 @@ describe("Live WebAuthn Passkey XDR Signature Verification (#646)", () => {
 
     const sendTransactionMock = vi.fn(async (signedTx: Transaction) => {
       // Verify the submitted transaction carries a valid Testnet signature for callerAddress.
-      const sigObj = signedTx.signatures[0].signature as unknown as Uint8Array | { value: Uint8Array };
+      const sigObj = signedTx.signatures[0].signature as unknown as
+        Uint8Array | { value: Uint8Array };
       const sigBytes = sigObj instanceof Uint8Array ? sigObj : sigObj.value;
       expect(
         Keypair.fromPublicKey(record.stellarAddress).verify(
@@ -426,8 +448,8 @@ describe("Live WebAuthn Passkey XDR Signature Verification (#646)", () => {
     vi.stubEnv("MODE", "development");
 
     const tx = buildClassicPaymentTx(derived.publicKey(), STELLAR_CONFIG.networkPassphrase);
-    await expect(
-      signXdrWithPasskey(tx.toXDR(), STELLAR_CONFIG.networkPassphrase),
-    ).rejects.toThrow(/no encrypted signing seed/i);
+    await expect(signXdrWithPasskey(tx.toXDR(), STELLAR_CONFIG.networkPassphrase)).rejects.toThrow(
+      /no encrypted signing seed/i,
+    );
   });
 });

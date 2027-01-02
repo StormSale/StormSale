@@ -18,6 +18,7 @@ import {
   generateMemberInviteToken,
 } from "../lib/teamPermissions";
 import { useSafeWeb3 } from "../hooks/useWeb3";
+import { accountMessageSigner } from "../lib/accountMessageSigner";
 import { useNotification } from "./NotificationContext";
 
 export interface OrganizationContextType {
@@ -71,6 +72,7 @@ export const OrganizationProvider: React.FC<OrganizationProviderProps> = ({
 
   const web3 = useSafeWeb3();
   const userAddress = web3?.userAddress ?? null;
+  const connectorType = web3?.connectorType ?? null;
   const { showNotification } = useNotification();
 
   // Persist organization changes
@@ -168,7 +170,7 @@ export const OrganizationProvider: React.FC<OrganizationProviderProps> = ({
       const trimmedAddress = walletAddress.trim();
       if (!isValidStellarAddress(trimmedAddress)) {
         const error =
-          "Invalid Stellar wallet address. Address must be a valid 56-character Ed25519 public key (G...).";
+          "Invalid Stellar account address. It must be a 56-character public key starting with G.";
         showNotification({ type: "error", title: "Validation Error", message: error });
         return { success: false, error };
       }
@@ -178,8 +180,7 @@ export const OrganizationProvider: React.FC<OrganizationProviderProps> = ({
         (m) => m.walletAddress.toUpperCase() === trimmedAddress.toUpperCase(),
       );
       if (exists) {
-        const error =
-          "This Stellar wallet address is already an authorized member of the organization.";
+        const error = "This account is already a member of the organization.";
         showNotification({ type: "error", title: "Duplicate Member", message: error });
         return { success: false, error };
       }
@@ -303,72 +304,78 @@ export const OrganizationProvider: React.FC<OrganizationProviderProps> = ({
     [currentRole, organization, showNotification],
   );
 
-  // Cryptographic wallet signature verification flow
+  // Proves the signed-in account holds its key: the device key (unlocked by
+  // the passkey) signs a fresh org challenge per SEP-53, which is verified
+  // before the seat is marked verified.
   const verifyCurrentMemberSignature = useCallback(async (): Promise<boolean> => {
-    const targetAddress = userAddress || currentMember?.walletAddress;
-    if (!targetAddress) {
-      showNotification({
-        type: "error",
-        title: "Authentication Error",
-        message: "No connected wallet found for signature verification.",
-      });
+    const fail = (title: string, message: string) => {
+      showNotification({ type: "error", title, message });
       return false;
+    };
+    if (!userAddress) {
+      return fail("Sign In Required", "Sign in with your passkey to verify your team seat.");
+    }
+    if (connectorType !== "passkey" && connectorType !== "passphrase") {
+      return fail(
+        "Passkey Required",
+        "Demo and watch-only sessions can't sign. Sign in with your passkey or recovery passphrase.",
+      );
+    }
+    if (!currentMember) {
+      return fail(
+        "Not a Team Member",
+        "This account has no seat in the organization. Ask an admin to add it first.",
+      );
     }
 
     setIsSigningChallenge(true);
     try {
       showNotification({
         type: "info",
-        title: "Initiating Wallet Verification",
-        message: "Generating SEP-0010 cryptographic auth challenge...",
+        title: "Confirm With Your Passkey",
+        message: "Signing a one-time team verification challenge with your account key...",
       });
 
-      const challenge = generateOrganizationAuthChallenge(organization.id, targetAddress);
+      const challenge = generateOrganizationAuthChallenge(organization.id, userAddress);
+      const signature = await accountMessageSigner(challenge.messageToSign, userAddress);
 
-      // Request signature from connected wallet (or simulated signature for demo/mock)
-      const simulatedSignature = `SIG_${targetAddress}_${Date.now()}_VERIFIED_OK`;
-
-      const isValid = verifyMemberWalletSignature(targetAddress, simulatedSignature, challenge);
-
-      if (isValid) {
-        const updated: OrganizationState = {
-          ...organization,
-          members: organization.members.map((m) =>
-            m.walletAddress.toUpperCase() === targetAddress.toUpperCase()
-              ? {
-                  ...m,
-                  authSignatureStatus: "verified" as const,
-                  signatureTimestamp: new Date().toISOString(),
-                  authSignature: simulatedSignature,
-                }
-              : m,
-          ),
-          updatedAt: new Date().toISOString(),
-        };
-        saveOrganizationState(updated);
-        setOrganization(updated);
-
-        showNotification({
-          type: "success",
-          title: "Wallet Signature Verified",
-          message: `Cryptographic proof confirmed for ${targetAddress.slice(0, 6)}...${targetAddress.slice(-4)}. Individual access secured.`,
-        });
-        return true;
-      } else {
-        throw new Error("Cryptographic verification failed for wallet signature.");
+      if (!verifyMemberWalletSignature(userAddress, signature, challenge)) {
+        throw new Error("The signature did not match this account.");
       }
-    } catch (err: any) {
-      console.error("Signature verification failed:", err);
+
+      const updated: OrganizationState = {
+        ...organization,
+        members: organization.members.map((m) =>
+          m.walletAddress.toUpperCase() === userAddress.toUpperCase()
+            ? {
+                ...m,
+                authSignatureStatus: "verified" as const,
+                signatureTimestamp: new Date().toISOString(),
+                authSignature: signature,
+              }
+            : m,
+        ),
+        updatedAt: new Date().toISOString(),
+      };
+      saveOrganizationState(updated);
+      setOrganization(updated);
+
       showNotification({
-        type: "error",
-        title: "Signature Verification Failed",
-        message: err.message || "Failed to authenticate wallet signature.",
+        type: "success",
+        title: "Team Seat Verified",
+        message: `Signed by ${userAddress.slice(0, 6)}...${userAddress.slice(-4)}. Your role's permissions are now active.`,
       });
-      return false;
+      return true;
+    } catch (err: any) {
+      console.error("Team seat verification failed:", err);
+      return fail(
+        "Verification Failed",
+        err?.message || "Could not sign the verification challenge.",
+      );
     } finally {
       setIsSigningChallenge(false);
     }
-  }, [userAddress, currentMember, organization.id, showNotification]);
+  }, [userAddress, connectorType, currentMember, organization, showNotification]);
 
   // Invite team member by email (B2B multi-seat onboarding #489)
   const inviteTeamMember = useCallback(
@@ -464,7 +471,7 @@ export const OrganizationProvider: React.FC<OrganizationProviderProps> = ({
         showNotification({
           type: "success",
           title: "Seat Activated",
-          message: `Wallet bound to organization seat with role ${(boundMember as TeamMember).role}.`,
+          message: `Account bound to organization seat with role ${(boundMember as TeamMember).role}.`,
         });
         return { success: true, member: boundMember };
       }

@@ -135,7 +135,7 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
       showNotification({
         type: "info",
         title: "Sign in with Passkey",
-        message: "Connect your Stellar wallet to customize your leaderboard privacy.",
+        message: "Sign in to customize your leaderboard privacy.",
       });
       return;
     }
@@ -147,7 +147,7 @@ export const AffiliateLeaderboard: React.FC<AffiliateLeaderboardProps> = ({
       type: "success",
       title: newMaskedState ? "Stealth Privacy Enabled" : "Public Address Visible",
       message: newMaskedState
-        ? "Your wallet address is now masked with an encrypted pseudonym on the public leaderboard."
+        ? "Your account address is now masked with an encrypted pseudonym on the public leaderboard."
         : "Your public Stellar address is now visible on the leaderboard.",
     });
   };

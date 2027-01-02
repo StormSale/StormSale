@@ -107,7 +107,7 @@ describe("CampaignApplication — status card and form", () => {
 describe("CampaignApplication — links, channels and errors", () => {
   it("asks for a wallet before anything else", () => {
     render(<CampaignApplication />);
-    expect(screen.getByText(/Connect your wallet to apply/)).toBeTruthy();
+    expect(screen.getByText(/Sign in to apply/)).toBeTruthy();
   });
 
   it("refuses a campaign id that is not a number", () => {

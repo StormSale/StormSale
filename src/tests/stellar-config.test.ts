@@ -120,14 +120,26 @@ describe("safeAssetContractId fallback helper", () => {
     expect(NETWORK_ESCROW_ASSETS.PUBLIC.EURC.contractAddress).toMatch(/^C[A-Z0-9]{55}$/);
 
     const testnetAssets = getSupportedEscrowAssets("TESTNET");
-    expect(testnetAssets.XLM.contractAddress).toBe("CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC");
-    expect(testnetAssets.USDC.contractAddress).toBe("CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA");
-    expect(testnetAssets.EURC.contractAddress).toBe("CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ");
+    expect(testnetAssets.XLM.contractAddress).toBe(
+      "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    );
+    expect(testnetAssets.USDC.contractAddress).toBe(
+      "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+    );
+    expect(testnetAssets.EURC.contractAddress).toBe(
+      "CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ",
+    );
 
     const publicAssets = getSupportedEscrowAssets("PUBLIC");
-    expect(publicAssets.XLM.contractAddress).toBe("CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA");
-    expect(publicAssets.USDC.contractAddress).toBe("CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75");
-    expect(publicAssets.EURC.contractAddress).toBe("CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV");
+    expect(publicAssets.XLM.contractAddress).toBe(
+      "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+    );
+    expect(publicAssets.USDC.contractAddress).toBe(
+      "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+    );
+    expect(publicAssets.EURC.contractAddress).toBe(
+      "CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV",
+    );
   });
 
   it("supports overriding the USDC issuer via VITE_USDC_ISSUER and rejects invalid StrKey checksums", () => {

@@ -360,7 +360,7 @@ export const COMPLIANCE_CONTROLS: ComplianceControl[] = [
     ref: "CC6.1",
     title: "Logical access security",
     requirement:
-      "Wallet authentication is the only credential path and session scope is re-evaluated on every privileged action.",
+      "Passkey account authentication is the only credential path and session scope is re-evaluated on every privileged action.",
     severity: "critical",
     owner: "Platform Security",
     evidenceHint: "Access control test results across two audit periods",
@@ -647,7 +647,7 @@ export function createInitialChecklist(): ChecklistState {
     ["nist-ac-6", "in-progress", "Delegation scope export still being reconciled."],
     ["iso-a-8-24", "compliant", "Cipher suite standard approved by the cryptography lead."],
     ["iso-a-8-15", "in-progress", "Alert rules drafted, triage SLA not yet signed off."],
-    ["soc2-cc6-1", "compliant", "Wallet-only authentication confirmed across both audit periods."],
+    ["soc2-cc6-1", "compliant", "Passkey-only authentication confirmed across both audit periods."],
     ["soc2-p6-1", "exception", "Privacy notice still describes pre-migration on-chain fields."],
     ["fips-module-validation", "compliant", "SubtleCrypto AES-GCM path inventoried."],
     ["fips-rng-iv", "compliant", "IV collision test passed across 1M payloads."],

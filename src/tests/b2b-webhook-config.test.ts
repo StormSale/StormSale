@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import type {
-  WebhookEndpoint,
-  WebhookEventType,
-} from "../types/webhook";
+import type { WebhookEndpoint, WebhookEventType } from "../types/webhook";
 
 /**
  * #439: test(b2b): enterprise webhook endpoint configuration and ping test suite
@@ -120,9 +117,7 @@ describe("Enterprise Webhook Endpoint Configuration and Ping Test Suite (#439)",
 
     it("should measure and return response latency", async () => {
       performanceNowSpy.mockImplementation(
-        vi.fn()
-          .mockReturnValueOnce(100)
-          .mockReturnValueOnce(150),
+        vi.fn().mockReturnValueOnce(100).mockReturnValueOnce(150),
       );
 
       fetchMock.mockResolvedValueOnce({
@@ -182,12 +177,10 @@ describe("Enterprise Webhook Endpoint Configuration and Ping Test Suite (#439)",
     });
 
     it("should retry on transient failures", async () => {
-      fetchMock
-        .mockRejectedValueOnce(new Error("Network error"))
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-        });
+      fetchMock.mockRejectedValueOnce(new Error("Network error")).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+      });
 
       const result = await pingWebhookEndpoint(mockWebhookEndpoint, { retries: 2 });
       expect(result.success).toBe(true);
@@ -370,9 +363,7 @@ describe("Enterprise Webhook Endpoint Configuration and Ping Test Suite (#439)",
 
     it("should handle very long response latency", async () => {
       performanceNowSpy.mockImplementation(
-        vi.fn()
-          .mockReturnValueOnce(0)
-          .mockReturnValueOnce(30000),
+        vi.fn().mockReturnValueOnce(0).mockReturnValueOnce(30000),
       );
 
       fetchMock.mockResolvedValueOnce({

@@ -259,7 +259,7 @@ describe("Two-Tier Referral Code URL Parser & Attribution Persistence Engine (#4
       expect(result.allowed).toBe(false);
       expect(result.isSelfReferral).toBe(true);
       expect(result.reason).toContain(
-        "Connected user wallet cannot be the direct referral affiliate",
+        "the signed-in account cannot be the direct referral affiliate",
       );
     });
 
@@ -278,7 +278,7 @@ describe("Two-Tier Referral Code URL Parser & Attribution Persistence Engine (#4
       expect(result.allowed).toBe(false);
       expect(result.isSelfReferral).toBe(true);
       expect(result.reason).toContain(
-        "Connected user wallet cannot be the direct referral affiliate",
+        "the signed-in account cannot be the direct referral affiliate",
       );
     });
 
@@ -288,7 +288,7 @@ describe("Two-Tier Referral Code URL Parser & Attribution Persistence Engine (#4
       expect(result.allowed).toBe(false);
       expect(result.isSelfReferral).toBe(true);
       expect(result.reason).toContain(
-        "Connected user wallet cannot be the parent recruiter affiliate",
+        "the signed-in account cannot be the parent recruiter affiliate",
       );
     });
 

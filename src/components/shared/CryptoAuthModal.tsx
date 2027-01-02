@@ -26,11 +26,11 @@ import {
   savePassphraseToVault,
   validatePassphrase,
 } from "../../lib/passphraseVault";
+import { createAndLinkPasskey } from "../../lib/backendSession";
 import {
   LEGACY_VAULT_STORAGE_KEY,
   MAX_PASSKEY_LABEL_LENGTH,
   VAULT_STORAGE_KEY,
-  bindPasskeyToAddress,
   isValidStellarIdentifier,
   loadEncryptedPasskeyVault,
   registerPasskey,
@@ -46,9 +46,7 @@ interface CryptoAuthModalProps {
 
 type AuthTab = "passkey" | "recover";
 
-function deduplicateVaultAccounts(
-  records: PasskeyCredentialRecord[],
-): PasskeyCredentialRecord[] {
+function deduplicateVaultAccounts(records: PasskeyCredentialRecord[]): PasskeyCredentialRecord[] {
   const seen = new Set<string>();
   const unique: PasskeyCredentialRecord[] = [];
   for (const record of records) {
@@ -72,7 +70,7 @@ function hasStoredVaultData(): boolean {
   try {
     return Boolean(
       window.localStorage.getItem(VAULT_STORAGE_KEY) ||
-        window.localStorage.getItem(LEGACY_VAULT_STORAGE_KEY),
+      window.localStorage.getItem(LEGACY_VAULT_STORAGE_KEY),
     );
   } catch {
     return false;
@@ -201,8 +199,7 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
         });
         if (outcome && !outcome.refreshed && !outcome.superseded) {
           setError(
-            outcome.error ||
-              "Account created, but failed to refresh balances or on-chain role.",
+            outcome.error || "Account created, but failed to refresh balances or on-chain role.",
           );
         }
       } else {
@@ -299,12 +296,11 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
     try {
       const keypair = await deriveKeypairFromPassphrase(phrase);
       const recoveredAddress = keypair.publicKey();
-      await bindPasskeyToAddress(
-        recoveredAddress,
-        "Recovered Passkey",
-        "Recovered Device Passkey",
-        { recoveryPassphrase: phrase },
-      );
+      // One prompt: new device passkey, linked to the backend when available,
+      // with the recovery phrase backed up in the encrypted vault.
+      await createAndLinkPasskey(keypair, "Recovered Passkey", "Recovered Device Passkey", {
+        recoveryPassphrase: phrase,
+      });
       await savePassphraseToVault(phrase, recoveredAddress, true);
       await connectWallet("passkey", recoveredAddress);
       onClose();
@@ -498,7 +494,10 @@ export const CryptoAuthModal: React.FC<CryptoAuthModalProps> = ({ isOpen, onClos
                 )}
 
                 {savedAccounts.length > 0 && (
-                  <ul className="space-y-1.5 max-h-40 overflow-y-auto" aria-label="Saved Passkey accounts">
+                  <ul
+                    className="space-y-1.5 max-h-40 overflow-y-auto"
+                    aria-label="Saved Passkey accounts"
+                  >
                     {savedAccounts.map((account) => {
                       const isActive = userAddress === account.stellarAddress;
                       const isSwitching = switchingAddress === account.stellarAddress;

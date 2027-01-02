@@ -159,7 +159,7 @@ export async function depositEscrowRefillContractCall(params: {
     campaignId,
     amountXlm,
     callerAddress,
-    walletType = "freighter",
+    walletType = "passkey",
     currentBalanceXlm,
   } = params;
 

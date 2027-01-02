@@ -251,15 +251,15 @@ describe("Passkey Auth Live Flows (#647, #648, #649, #650)", () => {
       const backup = await exportEncryptedPasskeyVault("CorrectPassphrase99");
 
       // Wrong passphrase
-      await expect(
-        importEncryptedPasskeyVault(backup, "WrongPassphrase00"),
-      ).rejects.toThrow(/Incorrect backup passphrase/i);
+      await expect(importEncryptedPasskeyVault(backup, "WrongPassphrase00")).rejects.toThrow(
+        /Incorrect backup passphrase/i,
+      );
 
       // Tampered checksum
       const tampered = { ...backup, checksum: "0".repeat(64) };
-      await expect(
-        importEncryptedPasskeyVault(tampered, "CorrectPassphrase99"),
-      ).rejects.toThrow(/checksum verification failed/i);
+      await expect(importEncryptedPasskeyVault(tampered, "CorrectPassphrase99")).rejects.toThrow(
+        /checksum verification failed/i,
+      );
 
       // Existing vault data remains intact
       const vaultAfter = await loadEncryptedPasskeyVault();
@@ -269,9 +269,9 @@ describe("Passkey Auth Live Flows (#647, #648, #649, #650)", () => {
 
       // Validation edge cases & download helper
       await expect(exportEncryptedPasskeyVault("short")).rejects.toThrow(/at least 6 characters/i);
-      await expect(
-        exportEncryptedPasskeyVault("ValidPass123", { records: [] }),
-      ).rejects.toThrow(/No Passkey vault entries/i);
+      await expect(exportEncryptedPasskeyVault("ValidPass123", { records: [] })).rejects.toThrow(
+        /No Passkey vault entries/i,
+      );
       await expect(importEncryptedPasskeyVault(backup, "")).rejects.toThrow(
         /enter the backup passphrase/i,
       );
@@ -541,7 +541,9 @@ describe("Passkey Auth Live Flows (#647, #648, #649, #650)", () => {
 
       // Live SEP-10 validation errors (missing address, missing XDR, missing token, unavailable connectors)
       await expect(fetchLiveSep10Challenge("")).rejects.toThrow(/Client Stellar address/i);
-      const emptyFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
+      const emptyFetch = vi
+        .fn()
+        .mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
       await expect(
         fetchLiveSep10Challenge(addr, {
           fetchFn: emptyFetch as unknown as typeof fetch,
@@ -554,14 +556,8 @@ describe("Passkey Auth Live Flows (#647, #648, #649, #650)", () => {
           apiBaseUrl: "https://api.stormsale.test",
         }),
       ).rejects.toThrow(/did not include a JWT/i);
-      await expect(signSep10ChallengeWithConnector("AAAA", "albedo")).rejects.toThrow(
-        /Albedo wallet is unavailable/i,
-      );
-      await expect(signSep10ChallengeWithConnector("AAAA", "xbull")).rejects.toThrow(
-        /xBull wallet is unavailable/i,
-      );
-      await expect(signSep10ChallengeWithConnector("AAAA", "ledger")).rejects.toThrow(
-        /Ledger|unavailable/i,
+      await expect(signSep10ChallengeWithConnector("AAAA", "readonly")).rejects.toThrow(
+        /cannot sign a live SEP-10 challenge/i,
       );
     });
 

@@ -23,8 +23,8 @@ StormSale implements defense-in-depth principles specifically tailored for decen
 
 ### 1. Zero Private Key Storage & Client Isolation
 
-- **Non-Custodial Architecture**: StormSale never prompts for, accesses, stores, or transmits users' private keys, recovery seed phrases, or wallet mnemonics.
-- **Hardware & Extension Isolation**: All transaction signing is delegated strictly to authorized Stellar wallet extensions or Web protocols ([Freighter](https://www.freighter.app/), [Albedo](https://albedo.link/), [xBull](https://xbull.app/)). Private keys never leave the secure boundary of the user's wallet software.
+- **Non-Custodial Architecture**: Account keys are generated and kept on the user's device. StormSale servers never receive, store, or transmit private keys or the 12-word recovery passphrase.
+- **On-Device Signing**: Transactions and messages are signed in the browser with the account key, unlocked by a passkey (WebAuthn user verification) or the recovery passphrase. External wallet extensions and hardware wallets are not used.
 
 ### 2. Transaction Construction Integrity
 

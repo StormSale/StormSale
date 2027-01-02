@@ -1222,7 +1222,7 @@ describe("Web3Context + UserMenu integration with real Horizon fetchers (#656)",
   it("rejects stale persisted hydration across a wallet switch without superseding the new wallet refresh or stranding loading state", async () => {
     const addressA = Keypair.random().publicKey();
     const addressB = Keypair.random().publicKey();
-    persistSession({ connectorType: "freighter", userAddress: addressA });
+    persistSession({ connectorType: "passkey", userAddress: addressA });
 
     let releaseHydrationMultiSig: ((value: MultiSigResult) => void) | undefined;
     vi.mocked(inspectMultiSigAccount).mockImplementation((addr: string) => {

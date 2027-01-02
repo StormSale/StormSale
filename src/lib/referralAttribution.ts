@@ -575,7 +575,7 @@ export function validateSelfReferral(
       allowed: false,
       isSelfReferral: true,
       reason:
-        "Self-referral prohibited: Connected user wallet cannot be the direct referral affiliate.",
+        "Self-referral prohibited: the signed-in account cannot be the direct referral affiliate.",
     };
   }
 
@@ -587,7 +587,7 @@ export function validateSelfReferral(
         allowed: false,
         isSelfReferral: true,
         reason:
-          "Self-referral prohibited: Connected user wallet cannot be the parent recruiter affiliate.",
+          "Self-referral prohibited: the signed-in account cannot be the parent recruiter affiliate.",
       };
     }
 
@@ -885,7 +885,7 @@ export function captureReferralAttributionFromUrl(
       clearReferralAttribution();
     }
     return ignored(
-      "Self-referral prohibited: Connected user wallet cannot be the direct referral affiliate.",
+      "Self-referral prohibited: the signed-in account cannot be the direct referral affiliate.",
       true,
     );
   }

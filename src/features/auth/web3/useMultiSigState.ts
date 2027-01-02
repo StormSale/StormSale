@@ -18,7 +18,11 @@ export function useMultiSigState(userAddress: string | null) {
   }, []);
 
   const refreshMultiSigInfo = useCallback(
-    async (targetAddress?: string, shouldCommit?: () => boolean) => {
+    async (
+      targetAddress?: string,
+      shouldCommit?: () => boolean,
+      options?: { throwOnError?: boolean },
+    ) => {
       const addr = targetAddress || userAddress;
       if (!addr) {
         if (!shouldCommit || shouldCommit()) {

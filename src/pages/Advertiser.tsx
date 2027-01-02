@@ -1,7 +1,6 @@
 import { useState, useEffect } from "react";
 import { Button } from "../components/ui/button";
 import { Sidebar } from "../components/shared/Sidebar";
-import { CreateCampaignWizard } from "../components/advertiser/CreateCampaignWizard";
 import { CreateCampaignForm } from "../components/advertiser/CreateCampaignForm";
 import { LogSaleForm } from "../components/advertiser/LogSaleForm";
 import { GrantAccessForm } from "../components/advertiser/GrantAccessForm";
@@ -80,7 +79,6 @@ const AdvertiserContent: React.FC<AdvertiserProps> = ({ onBack }) => {
     "overview",
     (v) => ADVERTISER_TABS.includes(v as AdvertiserTab),
   );
-  const [useCampaignWizard, setUseCampaignWizard] = useState(false);
 
   const tabs = [
     { id: "overview", label: "Dashboard Overview", icon: BarChart3, core: true },
@@ -102,26 +100,7 @@ const AdvertiserContent: React.FC<AdvertiserProps> = ({ onBack }) => {
   const renderContent = () => {
     switch (activeTab) {
       case "create-campaign":
-        return (
-          <div className="space-y-6">
-            <div className="flex items-center justify-end">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setUseCampaignWizard((v) => !v)}
-                className="rounded-xl text-xs font-semibold"
-              >
-                {useCampaignWizard ? "Switch to Quick Form" : "Prefer Step-by-Step Wizard?"}
-              </Button>
-            </div>
-            {useCampaignWizard ? (
-              <CreateCampaignWizard onNavigateToMyCampaigns={() => setActiveTab("my-campaigns")} />
-            ) : (
-              <CreateCampaignForm />
-            )}
-          </div>
-        );
+        return <CreateCampaignForm />;
       case "brand-customizer":
         return <BrandCustomizer />;
       case "team-management":

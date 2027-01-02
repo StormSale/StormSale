@@ -13,6 +13,8 @@
  * delivery }` envelopes are accepted, as are common field-name variants.
  */
 
+import { backendAuthHeaders } from "./backendSession";
+
 export function normalizeApiBase(raw: string | undefined | null): string {
   const trimmed = (raw ?? "").trim().replace(/\/+$/, "");
   if (!trimmed) return "/api";
@@ -42,9 +44,14 @@ function getBearerAuthHeader(): Record<string, string> {
   }
 }
 
+/**
+ * Authorization for backend writes: the passkey backend session when there is
+ * one (what the StormSale backend verifies), else a stored SEP-10 session.
+ */
 function buildAuthHeaders(extra?: Record<string, string>): Record<string, string> {
   return {
     ...getBearerAuthHeader(),
+    ...backendAuthHeaders(),
     ...(extra ?? {}),
   };
 }

@@ -21,6 +21,14 @@ import { validate } from "../lib/validation";
 import { rpcFallbackManager } from "../lib/rpcFallback";
 import { STELLAR_CONFIG } from "../config/stellar";
 
+// Passkey signing is the device-key path; route it to the test's signXDR spy.
+const passkeySign = vi.hoisted(() => ({
+  fn: (xdr: string): Promise<string> => Promise.resolve(xdr),
+}));
+vi.mock("../lib/passkeySigner", () => ({
+  signXdrWithPasskey: (xdr: string) => passkeySign.fn(xdr),
+}));
+
 vi.mock("@stellar/stellar-sdk", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@stellar/stellar-sdk")>();
   return {

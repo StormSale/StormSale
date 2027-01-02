@@ -74,7 +74,7 @@ describe("[Advertiser] Token Approval & Escrow Flow (#33)", () => {
 
     it("rejects approval when wallet address is missing", async () => {
       await expect(approveTokenContractCall("", 500, undefined, "mock")).rejects.toThrow(
-        "Wallet not connected",
+        "Not signed in",
       );
     });
 
@@ -122,15 +122,17 @@ describe("[Advertiser] Token Approval & Escrow Flow (#33)", () => {
       expect(midAllowance >= budgetXlm).toBe(true);
 
       // 3. Sequential Step 2: Create Campaign Escrow and lock budget
-      const invoke = vi
-        .spyOn(stellarOperations, "invokeSorobanMethod")
-        .mockResolvedValue({ success: true, txHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", resultValue: 777 });
+      const invoke = vi.spyOn(stellarOperations, "invokeSorobanMethod").mockResolvedValue({
+        success: true,
+        txHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        resultValue: 777,
+      });
       const step2Result = await createCampaignContractCall(
         "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
         commissionRate,
         clearingPeriod,
         budgetXlm,
-        "freighter",
+        "passkey",
       );
       invoke.mockRestore();
 
@@ -148,15 +150,17 @@ describe("[Advertiser] Token Approval & Escrow Flow (#33)", () => {
       expect(currentAllowance >= budgetXlm).toBe(true);
 
       // Direct Step 2 execution succeeds without needing re-approval
-      const invoke = vi
-        .spyOn(stellarOperations, "invokeSorobanMethod")
-        .mockResolvedValue({ success: true, txHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", resultValue: 778 });
+      const invoke = vi.spyOn(stellarOperations, "invokeSorobanMethod").mockResolvedValue({
+        success: true,
+        txHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        resultValue: 778,
+      });
       const result = await createCampaignContractCall(
         "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
         10,
         604800,
         budgetXlm,
-        "freighter",
+        "passkey",
       );
       invoke.mockRestore();
 

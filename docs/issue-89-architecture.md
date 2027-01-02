@@ -17,12 +17,12 @@ sequenceDiagram
     alt Connector is Mock
         UI->>UI: Set mock demo address (GASTORMSALE7...) & 10,000 XLM
         UI->>UI: Set network = "TESTNET" & isStellarNetwork = true
-    else Connector is External (Freighter / Albedo / xBull / Ledger / Passkey)
-        UI->>Engine: Connect via provider SDK / bridge
-        Engine-->>UI: Return public key & active network
+    else Connector is Passkey / Passphrase
+        UI->>Engine: Unlock the on-device account key (WebAuthn or 12-word passphrase)
+        Engine-->>UI: Return public key
     end
 
-    UI->>Sanctions: assertNotSanctioned(address, "wallet-connect")
+    UI->>Sanctions: assertNotSanctioned(address, "sign-in:<type>")
     alt Address is Flagged
         Sanctions-->>UI: Throw Sanction Violation Error
         UI-->>User: Abort Connection & Clear Credentials
@@ -53,16 +53,15 @@ sequenceDiagram
 flowchart TD
     subgraph Web3Context ["Web3Context & Provider"]
         A["Web3Provider"] --> B["State: userAddress, isConnected, network, xlmBalance"]
-        A --> C["Connectors: mock, freighter, albedo, xbull, ledger, passkey, readonly"]
-        A --> D["Chain-Switch: switchToStellarNetwork(), checkStellarNetwork()"]
+        A --> C["Connectors: passkey, passphrase, demo, readonly"]
+        A --> D["Chain-Switch: switchToStellarNetwork()"]
         A --> E["RPC Fallback: switchRpcEndpoint(), simulateRpcFailover()"]
     end
 
     subgraph Adapters ["Simulated & On-Chain Adapters"]
         C --> M["Mock Provider (Demo 10,000 XLM)"]
-        C --> F["Freighter / Albedo / xBull SDKs"]
-        C --> L["Ledger Bridge (BIP-44 Derivation)"]
         C --> P["Passkey Signer (WebAuthn / PRF)"]
+        C --> Q["Passphrase Vault (12-word recovery)"]
     end
 
     subgraph Security ["Security & Persistence Guards"]
@@ -78,10 +77,9 @@ flowchart TD
    - Provides deterministic testnet demo accounts (`GASTORMSALE7TESTNET7AFFILIATE7MERCHANT7ESCROW7XLM77777`) initialized with 10,000 XLM for instantaneous integration testing without live testnet faucet rate limits.
    - Allows testing of simulated token allowance approval (`approveTokenAllowance`) and escrow top-ups in isolated sandbox environments.
 
-2. **Full Multi-Wallet Connector Coverage:**
-   - Covers all supported wallet connector modes (`freighter`, `albedo`, `xbull`, `ledger`, `passkey`, `readonly`, `mock`).
-   - Simulates hardware Ledger BIP derivation path modifications (`44'/148'/0'`).
-   - Validates proper exception handling when extensions are absent or addresses are missing/sanctioned.
+2. **Connector Coverage:**
+   - Covers all supported connector modes (`passkey`, `passphrase`, `demo`/`mock`, `readonly`) and checks that external wallet types are refused.
+   - Validates proper exception handling when addresses are missing or sanctioned.
 
 3. **Chain-Switch Logic & Network Validation:**
    - Evaluates `isStellarNetwork` against `TESTNET` and `PUBLIC` network identifiers.

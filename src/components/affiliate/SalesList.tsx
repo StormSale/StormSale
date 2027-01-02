@@ -960,7 +960,7 @@ export const SalesList: React.FC<SalesListProps> = ({
                   Connect your wallet
                 </h4>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                  Connect your wallet to load your on-chain sales.
+                  Sign in to load your on-chain sales.
                 </p>
               </div>
             ) : isLive && isLoadingLive && salesList.length === 0 ? (
@@ -1001,7 +1001,7 @@ export const SalesList: React.FC<SalesListProps> = ({
                 <h4 className="text-sm font-bold text-zinc-900 dark:text-white">No sales found</h4>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
                   {isLive && !searchQuery && statusFilter === "all"
-                    ? "No on-chain sales found for this wallet yet."
+                    ? "No on-chain sales found for this account yet."
                     : "No sales match your current search and filter criteria."}
                 </p>
                 {(searchQuery || statusFilter !== "all") && (

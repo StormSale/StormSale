@@ -7,13 +7,8 @@ const VALID_CONNECTORS: ReadonlySet<WalletType> = new Set<WalletType>([
   "passkey",
   "passphrase",
   "demo",
-  "freighter",
-  "albedo",
-  "xbull",
-  "ledger",
   "mock",
   "readonly",
-  "walletconnect",
 ]);
 
 export interface PersistedWalletSession {
@@ -21,7 +16,6 @@ export interface PersistedWalletSession {
   userAddress: string;
   network: string;
   userRole?: string | null;
-  ledgerBipPath?: string;
   persistedAt: number;
 }
 
@@ -58,9 +52,6 @@ function parseSession(raw: string | null): PersistedWalletSession | null {
       userRole: typeof parsed.userRole === "string" ? parsed.userRole : null,
       persistedAt: typeof parsed.persistedAt === "number" ? parsed.persistedAt : Date.now(),
     };
-    if (typeof parsed.ledgerBipPath === "string" && parsed.ledgerBipPath.trim().length > 0) {
-      session.ledgerBipPath = parsed.ledgerBipPath.trim();
-    }
     return session;
   } catch {
     return null;

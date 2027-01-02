@@ -111,7 +111,10 @@ export async function installVirtualWebAuthn(page: Page) {
       },
     };
 
-    if (typeof (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential === "undefined") {
+    if (
+      typeof (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential ===
+      "undefined"
+    ) {
       Object.defineProperty(window, "PublicKeyCredential", {
         configurable: true,
         writable: true,
@@ -285,13 +288,6 @@ export async function mockBackend(page: Page) {
 /** The sidebar renders a desktop and a mobile copy; return the one that is actually visible. */
 export function visible(locator: Locator) {
   return locator.filter({ visible: true }).first();
-}
-
-export async function openExternalWalletModal(page: Page) {
-  await visible(page.getByRole("button", { name: /Sign Up \/ Log In|Sign In/i })).click();
-  await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeVisible();
-  await page.getByRole("button", { name: /Use external wallet/i }).click();
-  await expect(page.getByRole("heading", { name: "Connect Stellar Wallet" })).toBeVisible();
 }
 
 export async function connectWithDemoAccount(page: Page) {

@@ -51,7 +51,7 @@ describe("Issues #721, #723, #724, #725", () => {
 
       const validAddr = "GA7QW5KXGPTR4N2K9J2M3N4P5Q6R7S8T9U0V1W2X3Y4Z5A6B7C8D9E0F";
       const claims = await fetchAffiliateMaturedClaims(validAddr, {
-        connectorType: "freighter",
+        connectorType: "passkey",
         campaignIds: [1, 2, 3, 4],
       });
 

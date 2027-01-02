@@ -14,6 +14,14 @@ import { rpcFallbackManager } from "../lib/rpcFallback";
 import { STELLAR_CONFIG } from "../config/stellar";
 import "../lib/passkeySigner";
 
+// Passkey signing is the device-key path; route it to the test's signXDR spy.
+const passkeySign = vi.hoisted(() => ({
+  fn: (xdr: string): Promise<string> => Promise.resolve(xdr),
+}));
+vi.mock("../lib/passkeySigner", () => ({
+  signXdrWithPasskey: (xdr: string) => passkeySign.fn(xdr),
+}));
+
 // Keep real SDK behaviour, but skip Soroban footprint assembly (needs a full simulation payload).
 vi.mock("@stellar/stellar-sdk", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@stellar/stellar-sdk")>();

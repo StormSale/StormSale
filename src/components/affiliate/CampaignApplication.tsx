@@ -209,7 +209,7 @@ export const CampaignApplication = () => {
           )}
           {!userAddress ? (
             <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">
-              Connect your wallet to apply or generate tracking links.
+              Sign in to apply or generate tracking links.
             </p>
           ) : (
             <form onSubmit={lookUp} className="flex flex-col sm:flex-row gap-3">
