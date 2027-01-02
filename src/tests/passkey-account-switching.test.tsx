@@ -68,6 +68,16 @@ vi.mock("../lib/stellar", async (importOriginal) => {
     ...actual,
     fetchXlmBalance: (...args: unknown[]) => mockFetchXlmBalance(...args),
     fetchAssetBalances: (...args: unknown[]) => mockFetchAssetBalances(...args),
+    fetchXlmBalanceWithState: (...args: unknown[]) =>
+      Promise.resolve(mockFetchXlmBalance(...args)).then((balance: string) => ({
+        state: balance.includes("Unfunded") ? "unfunded" : "active",
+        balance,
+      })),
+    fetchAssetBalancesWithState: (...args: unknown[]) =>
+      Promise.resolve(mockFetchAssetBalances(...args)).then((balances: Record<string, string>) => ({
+        state: "active",
+        balances,
+      })),
     getRoleContractQuery: (...args: unknown[]) => mockGetRoleContractQuery(...args),
     fundTestnetAccount: (...args: unknown[]) => mockFundTestnetAccount(...args),
     getTokenAllowanceQuery: (...args: unknown[]) => mockGetTokenAllowanceQuery(...args),
@@ -1108,9 +1118,10 @@ describe("Multi-account Passkey switching (#653)", () => {
       );
       horizonSpy.mockRestore();
 
-      // 2. Real fetchAssetBalances: HTTP 500 throws when throwOnError is true, 404 returns zeroes
+      // 2. Real fetchAssetBalances (same Horizon failover path): HTTP 500 throws
+      // when throwOnError is true, 404 returns zeroes
       const fetchSpy = vi
-        .spyOn(globalThis, "fetch")
+        .spyOn(rpcFallbackManager, "executeHorizonFetchWithFallback")
         .mockResolvedValueOnce(new Response("Internal Error", { status: 500 }))
         .mockResolvedValueOnce(new Response("Not Found", { status: 404 }));
 
@@ -1386,7 +1397,10 @@ describe("Multi-account Passkey switching (#653)", () => {
       });
 
       await waitFor(() => {
-        expect(mockFundTestnetAccount).toHaveBeenCalledWith(createdAddr);
+        expect(mockFundTestnetAccount).toHaveBeenCalledWith(
+          createdAddr,
+          expect.objectContaining({ onTimeout: expect.any(Function) }),
+        );
       });
     });
 

@@ -6,7 +6,7 @@ if (typeof Element !== "undefined") {
 }
 
 import React from "react";
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import {
   render,
   renderHook,
@@ -36,6 +36,7 @@ import {
 import { BulkSaleLogModal } from "../components/advertiser/BulkSaleLogModal";
 import { BatchSaleUploader } from "../components/advertiser/BatchSaleUploader";
 import * as stellarMod from "../lib/stellar";
+import { rpcFallbackManager } from "../lib/rpcFallback";
 import { Account, Keypair, SorobanDataBuilder } from "@stellar/stellar-sdk";
 
 vi.mock("../config/stellar", () => ({
@@ -590,6 +591,14 @@ describe("Smart Contract Invocation Batching & Execution Order (#432)", () => {
           setTimeout(() => resolve({ success: true, txHash: "tx_mock_hash" }), 25),
         );
       });
+
+      // The queue refreshes the sequence from Soroban RPC before each row.
+      // Fail that lookup fast (the queue proceeds without a sequence) so the
+      // test never depends on live network reachability.
+      const rpcSpy = vi.spyOn(rpcFallbackManager, "getActiveRpcServer").mockReturnValue({
+        getAccount: vi.fn().mockRejectedValue(new Error("offline in tests")),
+      } as unknown as ReturnType<typeof rpcFallbackManager.getActiveRpcServer>);
+      onTestFinished(() => rpcSpy.mockRestore());
 
       // #713: log_sale requires a real wallet connector; connect the
       // passkey account so rows go through logSaleContractCall.

@@ -28,6 +28,16 @@ vi.mock("../lib/stellar", async (importOriginal) => {
     ...actual,
     fetchXlmBalance: (...args: unknown[]) => mockFetchXlmBalance(...args),
     fetchAssetBalances: (...args: unknown[]) => mockFetchAssetBalances(...args),
+    fetchXlmBalanceWithState: (...args: unknown[]) =>
+      Promise.resolve(mockFetchXlmBalance(...args)).then((balance: string) => ({
+        state: balance.includes("Unfunded") ? "unfunded" : "active",
+        balance,
+      })),
+    fetchAssetBalancesWithState: (...args: unknown[]) =>
+      Promise.resolve(mockFetchAssetBalances(...args)).then((balances: Record<string, string>) => ({
+        state: "active",
+        balances,
+      })),
     fundTestnetAccount: (...args: unknown[]) => mockFundTestnetAccount(...args),
     getTokenAllowanceQuery: (...args: unknown[]) => mockGetTokenAllowanceQuery(...args),
     isPausedContractQuery: vi.fn().mockResolvedValue(false),
@@ -118,7 +128,7 @@ describe("Web3Context Demo Sandbox -> Live Passkey upgrade isolation (#651)", ()
 
     // Wait until sanctions screening is actually in flight for the live address
     await waitFor(() => {
-      expect(mockAssertNotSanctioned).toHaveBeenCalledWith(liveAddr, "wallet-connect:passkey");
+      expect(mockAssertNotSanctioned).toHaveBeenCalledWith(liveAddr, "sign-in:passkey");
     });
 
     // User clicks Disconnect while upgrade is awaiting screening
