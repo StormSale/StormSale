@@ -1,5 +1,18 @@
 # Changelog
 
+# [1.16.0](https://github.com/StormSale/StormSale/compare/v1.15.0...v1.16.0) (2027-01-02)
+
+
+### Bug Fixes
+
+* **funds:** address review on the balance card and Send dialog ([075555c](https://github.com/StormSale/StormSale/commit/075555cccd1bef167f3c3b3b767dd4d715a27391))
+* **funds:** scale the card plate to its container ([571e141](https://github.com/StormSale/StormSale/commit/571e1416d5be297f310340030368009adf59c411))
+
+
+### Features
+
+* **funds:** role-coloured balance card plate with Add money and Send ([8d717ed](https://github.com/StormSale/StormSale/commit/8d717eda9fae426d1314ac72544af374b60e3680))
+
 # [1.15.0](https://github.com/StormSale/StormSale/compare/v1.14.0...v1.15.0) (2027-01-02)
 
 
