@@ -5,12 +5,14 @@ import {
   Address,
   Keypair,
   StrKey,
+  TransactionBuilder,
   scValToNative,
   type Transaction,
 } from "@stellar/stellar-sdk";
 import { claimPayoutContractCall } from "../lib/stellar";
 import { rpcFallbackManager } from "../lib/rpcFallback";
 import { STELLAR_CONFIG } from "../config/stellar";
+import "../lib/passkeySigner";
 
 // Passkey signing is the device-key path; route it to the test's signXDR spy.
 const passkeySign = vi.hoisted(() => ({
@@ -32,8 +34,19 @@ vi.mock("@stellar/stellar-sdk", async (importOriginal) => {
   };
 });
 
+const mockSignXdrWithPasskey = vi.fn();
+
+vi.mock("../lib/passkeySigner", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/passkeySigner")>();
+  return {
+    ...actual,
+    signXdrWithPasskey: (...args: unknown[]) => mockSignXdrWithPasskey(...args),
+  };
+});
+
 describe("claimPayoutContractCall non-mock invocation (RPC + wallet boundary isolated)", () => {
-  const affiliate = Keypair.random().publicKey();
+  const affiliateKeypair = Keypair.random();
+  const affiliate = affiliateKeypair.publicKey();
 
   // Fake Soroban RPC server handed to each executeWithFallback callback.
   const makeServer = (overrides: Record<string, unknown> = {}) => ({
@@ -61,16 +74,22 @@ describe("claimPayoutContractCall non-mock invocation (RPC + wallet boundary iso
       clear: () => undefined,
     });
     (STELLAR_CONFIG as any).contractId = StrKey.encodeContract(Buffer.alloc(32, 7));
-    signXDR = vi.fn(async (xdrStr: string) => xdrStr);
-    passkeySign.fn = async (xdr: string) =>
-      await (signXDR as unknown as (x: string) => Promise<string>)(xdr);
+    const signFn = vi.fn(async (xdrStr: string, networkPassphrase: string) => {
+      const tx = TransactionBuilder.fromXDR(xdrStr, networkPassphrase);
+      tx.sign(affiliateKeypair);
+      return tx.toXDR();
+    });
+    signXDR = signFn;
+    mockSignXdrWithPasskey.mockReset();
+    mockSignXdrWithPasskey.mockImplementation((xdrStr: string, networkPassphrase?: string) =>
+      signFn(xdrStr, networkPassphrase ?? STELLAR_CONFIG.networkPassphrase),
+    );
   });
 
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     (STELLAR_CONFIG as any).contractId = originalContractId;
-    delete (globalThis as any).window;
   });
 
   it("invokes claim_payout with the affiliate Address and u32 campaign id", async () => {
@@ -80,7 +99,7 @@ describe("claimPayoutContractCall non-mock invocation (RPC + wallet boundary iso
     );
 
     const pendingCall = claimPayoutContractCall(affiliate, 101, "passkey", "USDC");
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.runAllTimersAsync();
     const res = await pendingCall;
 
     expect(res).toMatchObject({ success: true, txHash: "f".repeat(64), asset: "USDC" });

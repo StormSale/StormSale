@@ -22,6 +22,40 @@ export function normalizeApiBase(raw: string | undefined | null): string {
   return `${trimmed}/api`;
 }
 
+const STORAGE_KEY_SEP10_SESSION = "stormsale_enc_sep10_session";
+
+function getBearerAuthHeader(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    // Inside the try: a throwing localStorage getter (blocked cookies /
+    // privacy mode) must fall back to no-authorization, not break writes.
+    if (!window.localStorage) return {};
+    const raw = window.localStorage.getItem(STORAGE_KEY_SEP10_SESSION);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as { token?: string; expiresAt?: number };
+    if (!parsed?.token) return {};
+    if (typeof parsed.expiresAt === "number" && parsed.expiresAt <= Date.now()) {
+      window.localStorage.removeItem(STORAGE_KEY_SEP10_SESSION);
+      return {};
+    }
+    return { Authorization: `Bearer ${parsed.token}` };
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Authorization for backend writes: the passkey backend session when there is
+ * one (what the StormSale backend verifies), else a stored SEP-10 session.
+ */
+function buildAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  return {
+    ...getBearerAuthHeader(),
+    ...backendAuthHeaders(),
+    ...(extra ?? {}),
+  };
+}
+
 export const API_BASE_URL = normalizeApiBase(import.meta.env.VITE_API_URL as string | undefined);
 
 function apiUrl(path: string, baseUrl: string = API_BASE_URL): string {
@@ -86,6 +120,7 @@ function pickNumber(record: Record<string, unknown>, keys: string[]): number | u
 
 export interface CampaignMetadata {
   campaignId: number;
+  commissionTiers?: unknown;
   txHash?: string;
   name?: string;
   description?: string;
@@ -96,11 +131,19 @@ export interface CampaignMetadata {
 export interface CampaignMetadataInput {
   campaignId: number;
   txHash: string;
-  name: string;
+  /** Optional for save-only retries that only republish tier metadata. */
+  name?: string;
   description?: string;
   productUrl?: string;
   brand?: string;
   advertiserAddress?: string;
+  /**
+   * Tiered commission schedule (#102): percent table + contract-unit
+   * mapping from buildCommissionTierMetadata. The escrow contract has no
+   * tier entrypoint yet, so this backend payload is how the schedule is
+   * persisted cross-device; payouts remain at the on-chain base rate.
+   */
+  commissionTiers?: unknown;
 }
 
 export function parseCampaignMetadata(
@@ -134,6 +177,7 @@ export function parseCampaignMetadata(
     description: pickString(record, ["description", "desc"]),
     productUrl: pickString(record, ["productUrl", "product_url", "url", "externalUrl"]),
     brand: pickString(record, ["brand", "brandName", "brand_name"]),
+    commissionTiers: record.commissionTiers ?? record.commission_tiers,
   };
 }
 
@@ -150,7 +194,7 @@ export async function postCampaignMetadata(
 ): Promise<CampaignMetadata> {
   const res = await fetchFn(apiUrl("/campaigns", baseUrl), {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...backendAuthHeaders() },
+    headers: buildAuthHeaders({ "Content-Type": "application/json" }),
     signal: timeoutSignal(),
     body: JSON.stringify({
       campaignId: input.campaignId,
@@ -160,6 +204,7 @@ export async function postCampaignMetadata(
       productUrl: input.productUrl || undefined,
       brand: input.brand || undefined,
       advertiserAddress: input.advertiserAddress || undefined,
+      commissionTiers: input.commissionTiers || undefined,
     }),
   });
   const json = await readJson(res);
@@ -275,7 +320,7 @@ export async function registerWebhook(
   const secretHash = await hashWebhookSecret(input.secret);
   const res = await fetchFn(apiUrl("/webhooks", baseUrl), {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...backendAuthHeaders() },
+    headers: buildAuthHeaders({ "Content-Type": "application/json" }),
     signal: timeoutSignal(),
     body: JSON.stringify({
       id: input.id,
@@ -434,7 +479,7 @@ export async function dispatchWebhookViaBackend(
     apiUrl(`/webhooks/${encodeURIComponent(input.webhookId)}/${action}`, baseUrl),
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...backendAuthHeaders() },
+      headers: buildAuthHeaders({ "Content-Type": "application/json" }),
       signal: timeoutSignal(),
       body: JSON.stringify({
         event: input.event,
@@ -475,7 +520,7 @@ export async function updateWebhookRegistration(
 ): Promise<void> {
   const res = await fetchFn(apiUrl(`/webhooks/${encodeURIComponent(backendId)}`, baseUrl), {
     method: "PATCH",
-    headers: { "Content-Type": "application/json", ...backendAuthHeaders() },
+    headers: buildAuthHeaders({ "Content-Type": "application/json" }),
     signal: timeoutSignal(),
     body: JSON.stringify(patch),
   });
@@ -496,7 +541,7 @@ export async function deleteWebhookRegistration(
 ): Promise<void> {
   const res = await fetchFn(apiUrl(`/webhooks/${encodeURIComponent(backendId)}`, baseUrl), {
     method: "DELETE",
-    headers: backendAuthHeaders(),
+    headers: buildAuthHeaders(),
     signal: timeoutSignal(),
   });
   if (!res.ok && res.status !== 404) {

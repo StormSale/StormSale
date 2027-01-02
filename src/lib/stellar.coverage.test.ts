@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { Account, Keypair, nativeToScVal, StrKey } from "@stellar/stellar-sdk";
+import { Account, Keypair, nativeToScVal, StrKey, TransactionBuilder } from "@stellar/stellar-sdk";
 import { ISSUERS, STELLAR_CONFIG } from "../config/stellar";
 
 const sdk = vi.hoisted(() => ({
@@ -33,6 +33,9 @@ const mocks = vi.hoisted(() => ({
   signer: {
     authenticateWithPasskey: vi.fn(),
     signXdrWithPasskey: vi.fn(async (xdr: string) => xdr),
+    verifyTransactionSignature: vi.fn(),
+    getActivePasskeyAccount: vi.fn(() => null),
+    setActivePasskeyAccount: vi.fn(),
   },
 }));
 
@@ -97,6 +100,9 @@ beforeEach(() => {
   server = createServer();
   sdk.serverRef.current = server;
   mocks.signer.authenticateWithPasskey.mockResolvedValue(undefined);
+  mocks.signer.verifyTransactionSignature.mockImplementation((xdr: string, passphrase: string) =>
+    TransactionBuilder.fromXDR(xdr, passphrase),
+  );
   sdk.assemble.mockImplementation((tx: any) => ({ build: () => tx }));
   sdk.isSimulationError.mockReturnValue(false);
   sdk.isSimulationSuccess.mockReturnValue(true);
@@ -285,9 +291,11 @@ describe("minimum reserve calculations", () => {
 
 describe("Soroban invocation engine", () => {
   it("returns a simulated hash for the mock wallet", async () => {
-    const result = await stellar.invokeSorobanMethod(PUBKEY, "noop", [], "mock");
+    const result = await withFakeTimers(() =>
+      stellar.invokeSorobanMethod(PUBKEY, "noop", [], "mock"),
+    );
     expect(result.success).toBe(true);
-    expect(result.txHash).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(result.txHash).toBe("tx-hash");
   });
 
   it("prepares, signs, submits, and confirms a transaction", async () => {
@@ -406,26 +414,18 @@ describe("contract call wrappers", () => {
 
   it("logs sales through the mock and live paths", async () => {
     await expect(
-      stellar.logSaleContractCall(PUBKEY, 1, AFFILIATE, 5, "mock"),
+      withFakeTimers(() => stellar.logSaleContractCall(PUBKEY, 1, AFFILIATE, 5, "mock")),
     ).resolves.toMatchObject({ success: true });
 
     await expect(
-      stellar.logSaleContractCall("GASTORMSALE7DEMO", 1, AFFILIATE, 5),
-    ).resolves.toMatchObject({ success: true });
-
-    await expect(
-      withFakeTimers(() => stellar.logSaleContractCall(PUBKEY, 1, AFFILIATE, 5)),
+      withFakeTimers(() => stellar.logSaleContractCall(PUBKEY, 1, AFFILIATE, 5, "passkey")),
     ).resolves.toMatchObject({ txHash: "tx-hash" });
   });
 
   it("claims payouts with explicit and discovered assets", async () => {
     await expect(
-      stellar.claimPayoutContractCall(AFFILIATE, 1, "mock", "USDC"),
+      withFakeTimers(() => stellar.claimPayoutContractCall(AFFILIATE, 1, "mock", "USDC")),
     ).resolves.toMatchObject({ asset: "USDC" });
-
-    await expect(stellar.claimPayoutContractCall("GASTORMSALE7DEMO", 1)).resolves.toMatchObject({
-      success: true,
-    });
 
     server.simulateTransaction.mockRejectedValueOnce(new Error("query failed"));
     await expect(
@@ -439,11 +439,7 @@ describe("contract call wrappers", () => {
 
   it("refunds escrow through the mock and live paths", async () => {
     await expect(
-      stellar.refundCampaignEscrowContractCall(PUBKEY, 1, "mock"),
-    ).resolves.toMatchObject({ success: true });
-
-    await expect(
-      stellar.refundCampaignEscrowContractCall("GASTORMSALE7DEMO", 1),
+      withFakeTimers(() => stellar.refundCampaignEscrowContractCall(PUBKEY, 1, "mock")),
     ).resolves.toMatchObject({ success: true });
 
     await expect(
@@ -522,7 +518,7 @@ describe("contract call wrappers", () => {
   it("approves allowances for the mock wallet and live wallet", async () => {
     const previousEnv = process.env.NODE_ENV;
     await expect(
-      stellar.approveTokenAllowance(PUBKEY, CONTRACT, CONTRACT, 10, "mock"),
+      stellar.approveTokenAllowance(PUBKEY, CONTRACT, CONTRACT, 10, "demo"),
     ).resolves.toMatchObject({ success: true });
 
     process.env.NODE_ENV = "production";

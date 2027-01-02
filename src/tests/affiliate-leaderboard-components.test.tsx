@@ -105,7 +105,7 @@ describe("AffiliateLeaderboard component", () => {
     render(<AffiliateLeaderboard />);
     fireEvent.click(screen.getByRole("button", { name: /Mask My Address/ }));
     expect(mocks.showNotification).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Sign-In Required" }),
+      expect.objectContaining({ title: "Sign in with Passkey" }),
     );
   });
 

@@ -9,38 +9,262 @@ export const PASSPHRASE_WORD_COUNT = 12;
  * Each word is lowercase, unambiguous, and 3-8 characters long.
  */
 export const PASSPHRASE_WORDLIST: readonly string[] = [
-  "able", "acid", "aged", "also", "anchor", "angel", "angle", "ankle",
-  "apple", "april", "apron", "arch", "area", "arena", "armor", "army",
-  "arrow", "asset", "atlas", "atom", "audio", "audit", "august", "aunt",
-  "auto", "avoid", "awake", "aware", "axis", "badge", "baker", "balance",
-  "bamboo", "banana", "banner", "barrel", "basic", "basin", "basket", "beach",
-  "beacon", "beauty", "become", "before", "begin", "below", "bench", "berry",
-  "beyond", "bicycle", "bitter", "black", "blade", "blame", "blanket", "blast",
-  "blaze", "bleak", "bless", "blind", "blood", "blossom", "blue", "board",
-  "boat", "body", "bonus", "border", "bottle", "bottom", "bounce", "box",
-  "brain", "brand", "brass", "brave", "bread", "breeze", "brick", "bridge",
-  "brief", "bright", "bring", "brisk", "broken", "bronze", "brother", "brown",
-  "brush", "bubble", "budget", "build", "bullet", "bundle", "burden", "burger",
-  "burst", "cabin", "cable", "cactus", "cage", "cake", "calm", "camera",
-  "camp", "canal", "cancel", "candle", "candy", "cannon", "canoe", "canvas",
-  "canyon", "capable", "capital", "captain", "carbon", "card", "cargo", "carpet",
-  "carry", "cart", "castle", "casual", "catalog", "catch", "cattle", "cause",
-  "caution", "cave", "ceiling", "celery", "cement", "census", "century", "cereal",
-  "certain", "chair", "chalk", "champ", "change", "chaos", "chapter", "charge",
-  "chase", "cheap", "check", "cheese", "cherry", "chest", "chicken", "chief",
-  "child", "chimney", "choice", "choose", "chronic", "chuckle", "chunk", "churn",
-  "cigar", "cinnamon", "circle", "citizen", "city", "civil", "claim", "clap",
-  "clarify", "claw", "clay", "clean", "clerk", "clever", "click", "client",
-  "cliff", "climb", "clinic", "clip", "clock", "clog", "close", "cloth",
-  "cloud", "clown", "club", "clump", "cluster", "clutch", "coach", "coast",
-  "coconut", "code", "coffee", "coil", "coin", "collect", "color", "column",
-  "combine", "come", "comfort", "comic", "common", "company", "concert", "conduct",
-  "confirm", "congress", "connect", "consider", "control", "convince", "cook", "cool",
-  "copper", "copy", "coral", "core", "corn", "correct", "cost", "cotton",
-  "couch", "country", "couple", "course", "cousin", "cover", "coyote", "crack",
-  "cradle", "craft", "cram", "crane", "crash", "crater", "crawl", "crazy",
-  "cream", "credit", "creek", "crew", "cricket", "crime", "crisp", "critic",
-  "crop", "cross", "crouch", "crowd", "crucial", "cruel", "cruise", "crumble",
+  "able",
+  "acid",
+  "aged",
+  "also",
+  "anchor",
+  "angel",
+  "angle",
+  "ankle",
+  "apple",
+  "april",
+  "apron",
+  "arch",
+  "area",
+  "arena",
+  "armor",
+  "army",
+  "arrow",
+  "asset",
+  "atlas",
+  "atom",
+  "audio",
+  "audit",
+  "august",
+  "aunt",
+  "auto",
+  "avoid",
+  "awake",
+  "aware",
+  "axis",
+  "badge",
+  "baker",
+  "balance",
+  "bamboo",
+  "banana",
+  "banner",
+  "barrel",
+  "basic",
+  "basin",
+  "basket",
+  "beach",
+  "beacon",
+  "beauty",
+  "become",
+  "before",
+  "begin",
+  "below",
+  "bench",
+  "berry",
+  "beyond",
+  "bicycle",
+  "bitter",
+  "black",
+  "blade",
+  "blame",
+  "blanket",
+  "blast",
+  "blaze",
+  "bleak",
+  "bless",
+  "blind",
+  "blood",
+  "blossom",
+  "blue",
+  "board",
+  "boat",
+  "body",
+  "bonus",
+  "border",
+  "bottle",
+  "bottom",
+  "bounce",
+  "box",
+  "brain",
+  "brand",
+  "brass",
+  "brave",
+  "bread",
+  "breeze",
+  "brick",
+  "bridge",
+  "brief",
+  "bright",
+  "bring",
+  "brisk",
+  "broken",
+  "bronze",
+  "brother",
+  "brown",
+  "brush",
+  "bubble",
+  "budget",
+  "build",
+  "bullet",
+  "bundle",
+  "burden",
+  "burger",
+  "burst",
+  "cabin",
+  "cable",
+  "cactus",
+  "cage",
+  "cake",
+  "calm",
+  "camera",
+  "camp",
+  "canal",
+  "cancel",
+  "candle",
+  "candy",
+  "cannon",
+  "canoe",
+  "canvas",
+  "canyon",
+  "capable",
+  "capital",
+  "captain",
+  "carbon",
+  "card",
+  "cargo",
+  "carpet",
+  "carry",
+  "cart",
+  "castle",
+  "casual",
+  "catalog",
+  "catch",
+  "cattle",
+  "cause",
+  "caution",
+  "cave",
+  "ceiling",
+  "celery",
+  "cement",
+  "census",
+  "century",
+  "cereal",
+  "certain",
+  "chair",
+  "chalk",
+  "champ",
+  "change",
+  "chaos",
+  "chapter",
+  "charge",
+  "chase",
+  "cheap",
+  "check",
+  "cheese",
+  "cherry",
+  "chest",
+  "chicken",
+  "chief",
+  "child",
+  "chimney",
+  "choice",
+  "choose",
+  "chronic",
+  "chuckle",
+  "chunk",
+  "churn",
+  "cigar",
+  "cinnamon",
+  "circle",
+  "citizen",
+  "city",
+  "civil",
+  "claim",
+  "clap",
+  "clarify",
+  "claw",
+  "clay",
+  "clean",
+  "clerk",
+  "clever",
+  "click",
+  "client",
+  "cliff",
+  "climb",
+  "clinic",
+  "clip",
+  "clock",
+  "clog",
+  "close",
+  "cloth",
+  "cloud",
+  "clown",
+  "club",
+  "clump",
+  "cluster",
+  "clutch",
+  "coach",
+  "coast",
+  "coconut",
+  "code",
+  "coffee",
+  "coil",
+  "coin",
+  "collect",
+  "color",
+  "column",
+  "combine",
+  "come",
+  "comfort",
+  "comic",
+  "common",
+  "company",
+  "concert",
+  "conduct",
+  "confirm",
+  "congress",
+  "connect",
+  "consider",
+  "control",
+  "convince",
+  "cook",
+  "cool",
+  "copper",
+  "copy",
+  "coral",
+  "core",
+  "corn",
+  "correct",
+  "cost",
+  "cotton",
+  "couch",
+  "country",
+  "couple",
+  "course",
+  "cousin",
+  "cover",
+  "coyote",
+  "crack",
+  "cradle",
+  "craft",
+  "cram",
+  "crane",
+  "crash",
+  "crater",
+  "crawl",
+  "crazy",
+  "cream",
+  "credit",
+  "creek",
+  "crew",
+  "cricket",
+  "crime",
+  "crisp",
+  "critic",
+  "crop",
+  "cross",
+  "crouch",
+  "crowd",
+  "crucial",
+  "cruel",
+  "cruise",
+  "crumble",
 ];
 
 const WORD_SET = new Set(PASSPHRASE_WORDLIST);
@@ -75,12 +299,7 @@ export function zeroizeBytes(buffer: Uint8Array | null | undefined): void {
  * Normalizes a 12-word passphrase (lowercase, collapsed whitespace).
  */
 export function normalizePassphrase(passphrase: string): string {
-  return passphrase
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .join(" ");
+  return passphrase.trim().toLowerCase().split(/\s+/).filter(Boolean).join(" ");
 }
 
 /**
@@ -143,9 +362,7 @@ export async function deriveKeypairFromPassphrase(passphrase: string): Promise<K
  * passphrase signing, so all three resolve to the same Stellar account.
  * Caller MUST zeroize the returned buffer after use.
  */
-export async function deriveEd25519SeedFromPassphrase(
-  passphrase: string,
-): Promise<Uint8Array> {
+export async function deriveEd25519SeedFromPassphrase(passphrase: string): Promise<Uint8Array> {
   const validation = validatePassphrase(passphrase);
   if (!validation.valid) {
     throw new Error(validation.error || "Invalid 12-word recovery passphrase.");
@@ -186,27 +403,37 @@ export function pickVerificationIndices(
   return indices.sort((a, b) => a - b);
 }
 
+let cachedVaultCryptoKeyPromise: Promise<CryptoKey> | null = null;
+
 async function deriveVaultCryptoKey(): Promise<CryptoKey> {
-  const enc = new TextEncoder();
-  const keyMaterial = await globalThis.crypto.subtle.importKey(
-    "raw",
-    enc.encode(VAULT_SALT),
-    "PBKDF2",
-    false,
-    ["deriveKey"],
-  );
-  return globalThis.crypto.subtle.deriveKey(
-    {
-      name: "PBKDF2",
-      salt: enc.encode("stormsale_passphrase_kdf_salt"),
-      iterations: 100000,
-      hash: "SHA-256",
-    },
-    keyMaterial,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"],
-  );
+  if (!cachedVaultCryptoKeyPromise) {
+    const enc = new TextEncoder();
+    cachedVaultCryptoKeyPromise = (async () => {
+      const keyMaterial = await globalThis.crypto.subtle.importKey(
+        "raw",
+        enc.encode(VAULT_SALT),
+        "PBKDF2",
+        false,
+        ["deriveKey"],
+      );
+      return globalThis.crypto.subtle.deriveKey(
+        {
+          name: "PBKDF2",
+          salt: enc.encode("stormsale_passphrase_kdf_salt"),
+          iterations: 100000,
+          hash: "SHA-256",
+        },
+        keyMaterial,
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt", "decrypt"],
+      );
+    })().catch((err) => {
+      cachedVaultCryptoKeyPromise = null;
+      throw err;
+    });
+  }
+  return cachedVaultCryptoKeyPromise;
 }
 
 function setBackupVerifiedFlag(stellarAddress: string, verified: boolean): void {
@@ -236,10 +463,57 @@ export function isBackupVerified(stellarAddress?: string | null): boolean {
 /**
  * Encrypts and stores the passphrase entry in the local vault.
  */
+interface MultiAccountPassphraseStore {
+  version: 2;
+  latestAddress: string;
+  accounts: Record<string, PassphraseVaultEntry>;
+}
+
+async function readRawPassphraseStore(): Promise<MultiAccountPassphraseStore | null> {
+  if (typeof window === "undefined" || !globalThis.crypto?.subtle) return null;
+  const raw = localStorage.getItem(PASSPHRASE_VAULT_KEY);
+  if (!raw) return null;
+  try {
+    const payload = JSON.parse(raw) as { iv: number[]; data: number[] };
+    const key = await deriveVaultCryptoKey();
+    const iv = new Uint8Array(payload.iv);
+    const data = new Uint8Array(payload.data);
+    const decrypted = await globalThis.crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, data);
+    const decoded = new TextDecoder().decode(decrypted);
+    const parsed = JSON.parse(decoded) as MultiAccountPassphraseStore | PassphraseVaultEntry;
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      "accounts" in parsed &&
+      parsed.accounts &&
+      typeof parsed.accounts === "object"
+    ) {
+      return parsed as MultiAccountPassphraseStore;
+    }
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      "stellarAddress" in parsed &&
+      typeof parsed.stellarAddress === "string"
+    ) {
+      const single = parsed as PassphraseVaultEntry;
+      return {
+        version: 2,
+        latestAddress: single.stellarAddress,
+        accounts: { [single.stellarAddress]: single },
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function savePassphraseToVault(
   passphrase: string,
   stellarAddress: string,
   backupVerified: boolean = false,
+  options?: { isCurrent?: () => boolean },
 ): Promise<PassphraseVaultEntry> {
   const entry: PassphraseVaultEntry = {
     passphrase: normalizePassphrase(passphrase),
@@ -249,18 +523,38 @@ export async function savePassphraseToVault(
     createdAt: Date.now(),
   };
 
+  if (options?.isCurrent && !options.isCurrent()) {
+    return entry;
+  }
+
   setBackupVerifiedFlag(stellarAddress, backupVerified);
 
   if (typeof window !== "undefined" && globalThis.crypto?.subtle) {
+    const existingStore = await readRawPassphraseStore();
+    if (options?.isCurrent && !options.isCurrent()) {
+      return entry;
+    }
+    const nextStore: MultiAccountPassphraseStore = {
+      version: 2,
+      latestAddress: stellarAddress,
+      accounts: {
+        ...(existingStore?.accounts ?? {}),
+        [stellarAddress]: entry,
+      },
+    };
     const key = await deriveVaultCryptoKey();
     const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-    const plaintext = new TextEncoder().encode(JSON.stringify(entry));
+    const plaintext = new TextEncoder().encode(JSON.stringify(nextStore));
     const ciphertext = await globalThis.crypto.subtle.encrypt(
       { name: "AES-GCM", iv },
       key,
       plaintext,
     );
     zeroizeBytes(plaintext);
+
+    if (options?.isCurrent && !options.isCurrent()) {
+      return entry;
+    }
 
     localStorage.setItem(
       PASSPHRASE_VAULT_KEY,
@@ -274,7 +568,7 @@ export async function savePassphraseToVault(
   // Keep the v2 encrypted-seed record in sync so passphrase unlock/signing
   // and loadPassphraseVaultRecord() see accounts created via this entry point.
   try {
-    await saveEncryptedPassphraseVault(entry.passphrase, undefined, backupVerified);
+    await saveEncryptedPassphraseVault(entry.passphrase, undefined, backupVerified, options);
   } catch {
     // Non-blocking: the v1 entry above is still usable for recovery.
   }
@@ -288,29 +582,12 @@ export async function savePassphraseToVault(
 export async function loadPassphraseFromVault(
   stellarAddress?: string | null,
 ): Promise<PassphraseVaultEntry | null> {
-  if (typeof window === "undefined" || !globalThis.crypto?.subtle) return null;
-  const raw = localStorage.getItem(PASSPHRASE_VAULT_KEY);
-  if (!raw) return null;
-
-  try {
-    const payload = JSON.parse(raw) as { iv: number[]; data: number[] };
-    const key = await deriveVaultCryptoKey();
-    const iv = new Uint8Array(payload.iv);
-    const data = new Uint8Array(payload.data);
-    const decrypted = await globalThis.crypto.subtle.decrypt(
-      { name: "AES-GCM", iv },
-      key,
-      data,
-    );
-    const decoded = new TextDecoder().decode(decrypted);
-    const entry = JSON.parse(decoded) as PassphraseVaultEntry;
-    if (stellarAddress && entry.stellarAddress !== stellarAddress) {
-      return null;
-    }
-    return entry;
-  } catch {
-    return null;
+  const store = await readRawPassphraseStore();
+  if (!store) return null;
+  if (stellarAddress) {
+    return store.accounts[stellarAddress] ?? null;
   }
+  return store.accounts[store.latestAddress] ?? Object.values(store.accounts)[0] ?? null;
 }
 
 /**
@@ -340,7 +617,6 @@ export function clearPassphraseVault(stellarAddress?: string | null): void {
     // ignore storage errors
   }
 }
-
 
 // ---------------------------------------------------------------------------
 // AES-256-GCM encrypted-seed vault + in-memory passphrase signing session.
@@ -470,6 +746,7 @@ export async function saveEncryptedPassphraseVault(
   passphrase: string,
   wrappingSecret?: string | Uint8Array,
   backupVerified: boolean = false,
+  options?: { isCurrent?: () => boolean },
 ): Promise<PassphraseVaultRecord> {
   const seed = await deriveEd25519SeedFromPassphrase(passphrase);
   try {
@@ -482,7 +759,11 @@ export async function saveEncryptedPassphraseVault(
       createdAt: Date.now(),
       backupVerified,
     };
-    if (typeof window !== "undefined" && window.localStorage) {
+    if (
+      (!options?.isCurrent || options.isCurrent()) &&
+      typeof window !== "undefined" &&
+      window.localStorage
+    ) {
       window.localStorage.setItem(PASSPHRASE_VAULT_STORAGE_KEY, JSON.stringify(record));
     }
     return record;
@@ -524,16 +805,31 @@ export function clearActivePassphraseSession(): void {
 export async function unlockPassphraseSession(
   passphrase: string,
   backupVerified: boolean = true,
+  options?: { isCurrent?: () => boolean; persist?: boolean },
 ): Promise<{ stellarAddress: string; record: PassphraseVaultRecord }> {
   const seed = await deriveEd25519SeedFromPassphrase(passphrase);
   try {
     const stellarAddress = Keypair.fromRawEd25519Seed(Buffer.from(seed)).publicKey();
     const ephemeralKeyBytes = globalThis.crypto.getRandomValues(new Uint8Array(32));
     const envelope = await encryptVaultData(seed, ephemeralKeyBytes, { iterations: 100_000 });
+    if (options?.isCurrent && !options.isCurrent()) {
+      zeroizeBytes(ephemeralKeyBytes);
+      return {
+        stellarAddress,
+        record: {
+          stellarAddress,
+          encryptedSeed: envelope,
+          createdAt: Date.now(),
+          backupVerified,
+        },
+      };
+    }
     clearActivePassphraseSession();
     activePassphraseSession = { stellarAddress, envelope, ephemeralKeyBytes };
-    // Persists both the recovery entry and the v2 encrypted-seed record.
-    await savePassphraseToVault(passphrase, stellarAddress, backupVerified);
+    // Persist vault records unless caller just loaded the already-saved entry.
+    if (options?.persist !== false) {
+      await savePassphraseToVault(passphrase, stellarAddress, backupVerified, options);
+    }
     const record = loadPassphraseVaultRecord() ?? {
       stellarAddress,
       encryptedSeed: envelope,

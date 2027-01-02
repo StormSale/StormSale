@@ -154,6 +154,74 @@ test.describe("Multi-Resolution Visual Regression: 375px vs 1440px (#94)", () =>
     });
   });
 
+  test("Sign In Modal: 375px Mobile vs 1440px Desktop modal containment", async ({ page }) => {
+    // 1. Mobile Viewport (375px)
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/");
+    await visible(page.getByRole("button", { name: /Sign Up \/ Log In/i })).click();
+    await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeVisible();
+    await stabilizePage(page);
+
+    const mobileMetrics = await inspectViewportMetrics(page);
+    // Soft assertion: records overflow as a regression finding without hard-blocking the test run.
+    // The diff reporter captures the actual scrollWidth vs clientWidth for review.
+    expect
+      .soft(
+        mobileMetrics.hasHorizontalOverflow,
+        `Mobile 375px: horizontal overflow detected (scrollWidth=${mobileMetrics.scrollWidth}px > clientWidth=${mobileMetrics.clientWidth}px)`,
+      )
+      .toBe(false);
+
+    // Ensure Passkey-only auth controls fit cleanly without clipping
+    await expect(page.getByRole("tab", { name: /Passkey Sign In/i })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /Recover with Passphrase/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Continue with Passkey/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Try Instant Demo Account/i })).toBeVisible();
+
+    // Close modal via close button
+    await page.getByRole("button", { name: "Close sign in dialog" }).click();
+    await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeHidden();
+
+    // 2. Desktop Viewport (1440px)
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await visible(page.getByRole("button", { name: /Sign Up \/ Log In/i })).click();
+    await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeVisible();
+    await stabilizePage(page);
+
+    const desktopMetrics = await inspectViewportMetrics(page);
+    expect(desktopMetrics.hasHorizontalOverflow).toBe(false);
+
+    // Close desktop modal via close button
+    await page.getByRole("button", { name: "Close sign in dialog" }).click();
+    await expect(page.getByRole("heading", { name: "Sign Up or Log In" })).toBeHidden();
+
+    diffReporter.addComparison({
+      id: "wallet-modal",
+      title: "Sign Up or Log In Modal",
+      description:
+        "Validates modal width bounding box, backdrop containment, and Passkey auth controls at 375px and 1440px.",
+      passed: !mobileMetrics.hasHorizontalOverflow && !desktopMetrics.hasHorizontalOverflow,
+      mobileMetrics,
+      desktopMetrics,
+      responsiveDifferences: [
+        {
+          property: "Modal Layout Bounding Box",
+          mobileValue: "Contained within 375px viewport with padding",
+          desktopValue: "Centered dialog (max-w-md)",
+          notes: "Modal adapts to narrow screen widths without horizontal clipping.",
+        },
+        {
+          property: "Passkey Auth Controls",
+          mobileValue: "Full-width touch buttons and mode tabs",
+          desktopValue: "Centered Passkey & Recovery modal controls",
+          notes:
+            "Asserted Passkey Sign In, Recover with Passphrase, Continue with Passkey, and Instant Demo Account across both resolutions.",
+        },
+      ],
+      timestamp: new Date().toISOString(),
+    });
+  });
+
   test("Role Selection Dashboard: 375px Vertical Stack vs 1440px Grid comparison", async ({
     page,
   }) => {

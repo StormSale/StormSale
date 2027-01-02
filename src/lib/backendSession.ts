@@ -196,6 +196,7 @@ export async function createAndLinkPasskey(
   keypair: Keypair,
   userName: string,
   deviceLabel: string,
+  options?: { recoveryPassphrase?: string },
 ): Promise<{ session: BackendSession | null }> {
   const { bindPasskeyToAddress } = await import("./passkeySigner");
   const address = keypair.publicKey();
@@ -209,7 +210,10 @@ export async function createAndLinkPasskey(
     }
   }
 
-  const record = await bindPasskeyToAddress(address, userName, deviceLabel, started?.options);
+  const record = await bindPasskeyToAddress(address, userName, deviceLabel, {
+    serverOptions: started?.options,
+    recoveryPassphrase: options?.recoveryPassphrase,
+  });
   if (!started || !record.registrationResponse) return { session: null };
 
   try {

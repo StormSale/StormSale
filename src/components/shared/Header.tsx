@@ -489,7 +489,7 @@ export const Header = ({ onNavigate }: HeaderProps) => {
                   }}
                   className="w-full rounded-xl text-xs font-bold text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-900/50 hover:bg-rose-50 dark:hover:bg-rose-950/20"
                 >
-                  Sign out
+                  Sign Out
                 </Button>
               ) : (
                 <Button

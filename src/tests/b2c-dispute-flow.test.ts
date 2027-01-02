@@ -5,9 +5,11 @@ import {
   Address,
   Keypair,
   StrKey,
+  TransactionBuilder,
   scValToNative,
   type Transaction,
 } from "@stellar/stellar-sdk";
+import "../lib/passkeySigner";
 import {
   disputeFormSchema,
   computeScaledDimensions,
@@ -150,8 +152,19 @@ describe("evidence image compression", () => {
   });
 });
 
+const mockSignXdrWithPasskey = vi.fn();
+
+vi.mock("../lib/passkeySigner", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/passkeySigner")>();
+  return {
+    ...actual,
+    signXdrWithPasskey: (...args: unknown[]) => mockSignXdrWithPasskey(...args),
+  };
+});
+
 describe("open_dispute Soroban invocation (escrow lock)", () => {
-  const consumer = Keypair.random().publicKey();
+  const consumerKeypair = Keypair.random();
+  const consumer = consumerKeypair.publicKey();
   const originalContractId = STELLAR_CONFIG.contractId;
   const hash = "ab".repeat(32);
 
@@ -173,9 +186,16 @@ describe("open_dispute Soroban invocation (escrow lock)", () => {
       clear: () => undefined,
     });
     (STELLAR_CONFIG as any).contractId = StrKey.encodeContract(Buffer.alloc(32, 9));
-    signXDR = vi.fn(async (x: string) => x);
-    passkeySign.fn = async (xdr: string) =>
-      await (signXDR as unknown as (x: string) => Promise<string>)(xdr);
+    const signFn = vi.fn(async (x: string, networkPassphrase: string) => {
+      const tx = TransactionBuilder.fromXDR(x, networkPassphrase);
+      tx.sign(consumerKeypair);
+      return tx.toXDR();
+    });
+    signXDR = signFn;
+    mockSignXdrWithPasskey.mockReset();
+    mockSignXdrWithPasskey.mockImplementation((x: string, networkPassphrase?: string) =>
+      signFn(x, networkPassphrase ?? STELLAR_CONFIG.networkPassphrase),
+    );
   });
 
   afterEach(() => {
@@ -183,7 +203,6 @@ describe("open_dispute Soroban invocation (escrow lock)", () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     (STELLAR_CONFIG as any).contractId = originalContractId;
-    delete (globalThis as any).window;
   });
 
   it("invokes open_dispute with address, u32 order id, reason symbol and evidence hash", async () => {
@@ -193,7 +212,7 @@ describe("open_dispute Soroban invocation (escrow lock)", () => {
     );
 
     const pending = openDisputeContractCall(consumer, 42, "not_delivered", hash, "passkey");
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.runAllTimersAsync();
     const res = await pending;
 
     expect(res).toEqual({ success: true, txHash: "e".repeat(64) });

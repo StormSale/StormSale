@@ -22,6 +22,7 @@ const WALLET = "GTAXCOMPLIANCE_TEST_WALLET_1234567890";
 
 const mockWeb3 = {
   userAddress: WALLET,
+  connectorType: "mock",
   isConnected: true,
   claimPayoutOnChain: vi.fn().mockResolvedValue({ txHash: "0xsingle" }),
   batchClaimPayoutsOnChain: vi.fn().mockResolvedValue({

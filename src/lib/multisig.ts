@@ -120,6 +120,7 @@ export function setMockMultiSigAccount(
 export async function inspectMultiSigAccount(
   address: string,
   horizonUrl: string = STELLAR_CONFIG.horizonUrl,
+  options?: { throwOnError?: boolean },
 ): Promise<MultiSigAccountInfo> {
   if (!address) {
     return {
@@ -205,7 +206,10 @@ export async function inspectMultiSigAccount(
       requiredWeight,
       masterKeyWeight,
     };
-  } catch {
+  } catch (err) {
+    if (options?.throwOnError) {
+      throw err instanceof Error ? err : new Error("Failed to inspect multi-sig account info.");
+    }
     // If account not found or network offline, return single-sig default
     return {
       address,
@@ -430,6 +434,7 @@ export async function coSignTransaction(
   signerWalletType: WalletType,
   accountInfo: MultiSigAccountInfo,
   networkPassphrase: string = STELLAR_CONFIG.networkPassphrase,
+  signerAddress?: string,
 ): Promise<{
   signedXdr: string;
   isComplete: boolean;
@@ -465,7 +470,11 @@ export async function coSignTransaction(
     };
   }
 
-  const newlySignedXdr = await signWalletTransaction(transactionXdr, signerWalletType);
+  const newlySignedXdr = await signWalletTransaction(
+    transactionXdr,
+    signerWalletType,
+    signerAddress,
+  );
   const mergedXdr = mergeTransactionSignatures(transactionXdr, newlySignedXdr, networkPassphrase);
   const progress = analyzeTransactionSignatures(mergedXdr, accountInfo, networkPassphrase);
 

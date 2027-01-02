@@ -713,7 +713,11 @@ async function processBatchChunk(
     const preparedTx = assembleBatchTransaction(recoveryTx, recoverySimToAssemble).build();
 
     onProgress?.("signing", undefined, "Waiting for your passkey…");
-    const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType);
+    const signedXdr = await signWalletTransaction(
+      preparedTx.toXDR(),
+      walletType,
+      advertiserAddress,
+    );
     const signedTx = TransactionBuilder.fromXDR(signedXdr, STELLAR_CONFIG.networkPassphrase);
 
     onProgress?.("submitting", undefined, "Submitting optimized batch transaction...");
@@ -781,7 +785,7 @@ async function processBatchChunk(
 
   // 3. Sign & Submit
   onProgress?.("signing", undefined, "Waiting for your passkey…");
-  const signedXdr = await signWalletTransaction(assembledTx.toXDR(), walletType);
+  const signedXdr = await signWalletTransaction(assembledTx.toXDR(), walletType, advertiserAddress);
   const signedTx = TransactionBuilder.fromXDR(signedXdr, STELLAR_CONFIG.networkPassphrase);
 
   onProgress?.("submitting", undefined, "Submitting batch transaction...");

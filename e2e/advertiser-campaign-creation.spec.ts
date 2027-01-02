@@ -48,26 +48,21 @@ test.describe("E2E Advertiser Campaign Creation Journey (#483)", () => {
 
     await page.getByRole("button", { name: /Next: Escrow/i }).click();
 
-    // Step 3: Mock wallet signature and escrow deposit
+    // Step 3: Verify escrow deposit summary and live-signing wallet guard (#698)
     await expect(page.getByText(/Step 3:.*Escrow/i)).toBeVisible();
+    await expect(page.getByText("1000 USDC")).toBeVisible();
+
     const signBtn = page.getByRole("button", { name: /Sign & (?:Confirm|Deposit) Escrow/i });
     await expect(signBtn).toBeVisible();
     await signBtn.click();
 
-    // Verify confirmation and status
-    await expect(page.getByTestId("escrow-confirmed-box")).toBeVisible();
-    await page.getByRole("button", { name: /Next: Review/i }).click();
-
-    // Step 4: Verify campaign appears with status ACTIVE
-    await expect(page.getByTestId("campaign-status-badge")).toBeVisible();
-    await page.getByRole("button", { name: /Next: Generate.*Link/i }).click();
-
-    // Step 5: Verify shareable affiliate campaign link is generated and functional
-    await expect(
-      page.getByText("Step 5: Shareable Affiliate Campaign Link", { exact: false }),
-    ).toBeVisible();
-    const shareInput = page.getByTestId("shareable-affiliate-link");
-    await expect(shareInput).toBeVisible();
-    await expect(shareInput).toHaveValue(/\/c\/\d+/);
+    // Demo Sandbox accounts must not mint fake on-chain campaigns or shareable links (#698)
+    const errorToast = page
+      .getByTestId("notification-toast")
+      .filter({ hasText: /signing wallet|demo connections cannot create campaigns/i })
+      .first();
+    await expect(errorToast).toBeVisible();
+    await expect(page.getByTestId("escrow-confirmed-box")).toHaveCount(0);
+    await expect(page.getByTestId("wizard-next-step-3")).toBeDisabled();
   });
 });

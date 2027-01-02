@@ -458,7 +458,7 @@ describe("UI management components", () => {
     await waitFor(() => expect(screen.queryByText("SIGNED IN AS")).toBeNull());
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Menu" }));
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign Out" }));
     expect(mockWeb3.disconnectWallet).toHaveBeenCalledOnce();
     act(() => {
       mockWeb3.isConnected = false;
@@ -470,7 +470,7 @@ describe("UI management components", () => {
       );
     });
     await waitFor(() => expect(screen.queryByText("SIGNED IN AS")).toBeNull());
-    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sign Out" })).toBeNull();
   });
 
   it("shows passkey sign-in and passphrase recovery actions when disconnected in desktop and mobile navigation", () => {

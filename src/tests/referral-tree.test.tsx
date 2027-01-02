@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import React from "react";
 import { renderToString } from "react-dom/server";
@@ -331,26 +332,75 @@ describe("Two-Tier Referral Tree Architecture & Sub-Affiliate Override Commissio
     });
 
     it("invokes logSaleContractCall and returns multi-allocation split atomically", async () => {
-      const mockRelations = generateMockReferralRelations(MASTER_WALLET);
+      const { Account, Keypair, SorobanDataBuilder, StrKey, TransactionBuilder } =
+        await import("@stellar/stellar-sdk");
+      const { rpcFallbackManager } = await import("../lib/rpcFallback");
+      const { STELLAR_CONFIG } = await import("../config/stellar");
+      const passkeySigner = await import("../lib/passkeySigner");
+      const advertiserKp = Keypair.random();
+      const advertiserAddr = advertiserKp.publicKey();
+      const affiliateAddr = Keypair.random().publicKey();
+      const recruiterAddr = Keypair.random().publicKey();
+      const mockRelations = generateMockReferralRelations(recruiterAddr).map((rel, idx) =>
+        idx === 0 ? { ...rel, childAddress: affiliateAddr } : rel,
+      );
       saveReferralRelations(mockRelations);
 
-      const targetAffiliate = mockRelations[0].childAddress;
-
-      const res = await logSaleContractCall(
-        "GADVERTISER_ADMIN_WALLET",
-        101,
-        targetAffiliate,
-        800,
-        "mock",
-        MASTER_WALLET,
+      const origContractId = STELLAR_CONFIG.contractId;
+      (STELLAR_CONFIG as { contractId: string }).contractId = StrKey.encodeContract(
+        Buffer.alloc(32, 6),
       );
+      const mockServer = {
+        getAccount: vi.fn(async (addr: string) => new Account(addr, "1")),
+        simulateTransaction: vi.fn(async () => ({
+          id: "1",
+          latestLedger: 1,
+          transactionData: new SorobanDataBuilder().build().toXDR("base64"),
+          minResourceFee: "100",
+          results: [{ auth: [] }],
+        })),
+        sendTransaction: vi.fn(async () => ({ status: "PENDING", hash: "0x" + "f".repeat(64) })),
+        getTransaction: vi.fn(async () => ({ status: "SUCCESS" })),
+      };
+      const rpcSpy = vi
+        .spyOn(rpcFallbackManager, "executeWithFallback")
+        .mockImplementation(async (fn: any) => fn(mockServer));
+      const signSpy = vi
+        .spyOn(passkeySigner, "signXdrWithPasskey")
+        .mockImplementation(async (xdrStr: string, passphrase?: string) => {
+          const tx = TransactionBuilder.fromXDR(
+            xdrStr,
+            passphrase ?? STELLAR_CONFIG.networkPassphrase,
+          );
+          tx.sign(advertiserKp);
+          return tx.toXDR();
+        });
 
-      expect(res.success).toBe(true);
-      expect(res.txHash).toBeDefined();
-      expect(res.split).toBeDefined();
-      expect(res.split?.hasRecruiter).toBe(true);
-      expect(res.split?.sellingAffiliateCommissionXlm).toBe(64.0); // 8% of 800
-      expect(res.split?.recruiterOverrideCommissionXlm).toBe(16.0); // 2% of 800
+      vi.useFakeTimers();
+      try {
+        const pending = logSaleContractCall(
+          advertiserAddr,
+          101,
+          affiliateAddr,
+          800,
+          "passkey",
+          recruiterAddr,
+        );
+        await vi.runAllTimersAsync();
+        const res = await pending;
+
+        expect(res.success).toBe(true);
+        expect(res.txHash).toBeDefined();
+        expect(res.split).toBeDefined();
+        expect(res.split?.hasRecruiter).toBe(true);
+        expect(res.split?.sellingAffiliateCommissionXlm).toBe(64.0); // 8% of 800
+        expect(res.split?.recruiterOverrideCommissionXlm).toBe(16.0); // 2% of 800
+      } finally {
+        vi.useRealTimers();
+        rpcSpy.mockRestore();
+        signSpy.mockRestore();
+        (STELLAR_CONFIG as { contractId: string }).contractId = origContractId;
+      }
     });
   });
 

@@ -86,7 +86,10 @@ export function clientIp(req: {
 
 /** The configured StormSale contract id, or null when it is missing or malformed. */
 export function getContractId(): string | null {
-  const id = process.env.STORMSALE_CONTRACT_ID || process.env.VITE_STORMSALE_CONTRACT_ID;
+  const id =
+    process.env.STORMSALE_CONTRACT_ID ||
+    process.env.VITE_SOROBAN_CONTRACT_ID ||
+    process.env.VITE_STORMSALE_CONTRACT_ID;
   return id && StrKey.isValidContract(id) ? id : null;
 }
 

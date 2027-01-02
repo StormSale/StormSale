@@ -1,4 +1,9 @@
-import type { WalletType } from "../../../lib/stellar";
+import type {
+  ExecuteSplitResult,
+  HorizonAccountState,
+  SplitRecipientInput,
+  WalletType,
+} from "../../../lib/stellar";
 import type { SupportedEscrowAssetCode } from "../../../config/stellar";
 import type { ClaimableCampaignItem, BatchClaimReceipt } from "../../../lib/batchClaim";
 import type { SplitPlan } from "../../../lib/commissionSplit";
@@ -33,6 +38,16 @@ export function extractTransactionError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export interface SwitchPasskeyAccountOptions {
+  autoFundIfUnfunded?: boolean;
+}
+
+export interface SwitchPasskeyAccountResult {
+  refreshed: boolean;
+  superseded?: boolean;
+  error: string | null;
+}
+
 export type TransactionAnnouncementAmount<T> = string | ((result?: T) => string | undefined);
 
 export interface Web3ContextType {
@@ -42,6 +57,8 @@ export interface Web3ContextType {
   isStellarNetwork: boolean;
   network: string;
   xlmBalance: string;
+  horizonAccountState?: HorizonAccountState | null;
+  isRefreshingBalance?: boolean;
   assetBalances: Record<SupportedEscrowAssetCode, string>;
   connectorType: WalletType | null;
   connectWallet: (connectorType?: WalletType, customAddress?: string) => Promise<void>;
@@ -53,6 +70,8 @@ export interface Web3ContextType {
   refreshContractPaused: () => Promise<void>;
   updateUserRole: (role: string) => Promise<void>;
   requestFriendbotFunding: () => Promise<boolean>;
+  isFundingTestnet: boolean;
+  fundingError: string | null;
   refreshBalances: () => Promise<void>;
   approveAllowance: (
     tokenAddress: string,
@@ -67,6 +86,7 @@ export interface Web3ContextType {
     commissionRatePercent: number,
     clearingPeriodSecs: number,
     assetCode?: SupportedEscrowAssetCode,
+    onSubmitted?: (txHash: string) => void,
   ) => Promise<{
     success: boolean;
     /** Null when the contract result could not be read (see createCampaignContractCall). */
@@ -112,11 +132,18 @@ export interface Web3ContextType {
   ) => Promise<{ success: boolean; txHash?: string }>;
 
   executeSplitOnChain: (
-    campaignId: number,
-    amount: number,
-  ) => Promise<{ success: boolean; txHash?: string }>;
+    assetCode: SupportedEscrowAssetCode,
+    totalAmount: number,
+    recipients: SplitRecipientInput[],
+  ) => Promise<ExecuteSplitResult>;
 
   registerPasskeyAccount: (userName?: string) => Promise<PasskeyCredentialRecord>;
+  switchPasskeyAccount: (
+    stellarAddress: string,
+    options?: SwitchPasskeyAccountOptions,
+  ) => Promise<SwitchPasskeyAccountResult>;
+  isAccountDataLoading: boolean;
+  accountDataError: string | null;
 
   // Token Allowance & Escrow Operations
   tokenAllowance: number;
@@ -124,6 +151,7 @@ export interface Web3ContextType {
     spender?: string,
     assetCode?: SupportedEscrowAssetCode,
     ownerAddress?: string,
+    sessionToken?: number,
   ) => Promise<number>;
   approveTokenAllowance: (
     amount: number,
@@ -147,7 +175,10 @@ export interface Web3ContextType {
   activeMultiSigDescription: string | null;
   openMultiSigModal: (initialXdr?: string, actionDescription?: string) => void;
   closeMultiSigModal: () => void;
-  refreshMultiSigInfo: (address?: string) => Promise<MultiSigAccountInfo | null>;
+  refreshMultiSigInfo: (
+    address?: string,
+    shouldCommit?: () => boolean,
+  ) => Promise<MultiSigAccountInfo | null>;
 
   // RPC Fallback & Multi-Endpoint Status (#109)
   activeRpcEndpoint: RpcEndpointStatus;
@@ -170,7 +201,8 @@ export interface Web3ContextType {
   getCampaignContract: (address: string) => any;
   switchToStellarNetwork: () => Promise<boolean>;
 
-  // Stellar SEP-0010 Challenge-Response Authentication (#112)
+  // Stellar SEP-0010 Challenge-Response Authentication (#112, #649)
   sep10Session: Sep10AuthSession | null;
+  sep10AuthRequired: boolean;
   authenticateSep10: (role?: string) => Promise<Sep10AuthResult>;
 }

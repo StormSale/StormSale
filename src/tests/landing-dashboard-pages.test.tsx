@@ -108,7 +108,7 @@ describe("Dashboard leaderboard shortcut", () => {
     const { container } = render(<Dashboard onNavigate={onNavigate} />);
     fireEvent.click(screen.getByTestId("dashboard-add-money"));
     expect(onNavigate).toHaveBeenCalledWith("funds");
-    expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign Out" })).toBeTruthy();
     expect(container.textContent).not.toMatch(/wallet/i);
   });
 });

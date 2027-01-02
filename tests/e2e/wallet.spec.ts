@@ -37,7 +37,7 @@ test.describe("Automated Passkey-Only Auth & Dashboard Entry (#775)", () => {
     await expect(page.getByRole("heading", { name: "Auditor", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Admin", exact: true })).toBeVisible();
 
-    await page.getByRole("button", { name: "Sign out" }).first().click();
+    await page.getByRole("button", { name: "Sign Out" }).first().click();
     await expect(visible(page.getByRole("button", { name: /Sign Up \/ Log In/i }))).toBeVisible();
   });
 

@@ -2,12 +2,14 @@ import { expect, test } from "@playwright/test";
 import {
   assumeRole,
   connectWithDemoAccount,
+  installVirtualWebAuthn,
   mockBackend,
   visible,
 } from "../tests/e2e/helpers";
 
 test.describe("E2E Automated Smoke Tests: Passkey-Only Auth, Passphrase Backup & Recovery (#775)", () => {
   test.beforeEach(async ({ page }) => {
+    await installVirtualWebAuthn(page);
     await mockBackend(page);
   });
 
@@ -36,10 +38,14 @@ test.describe("E2E Automated Smoke Tests: Passkey-Only Auth, Passphrase Backup &
 
     await page.getByRole("button", { name: /Continue with Passkey/i }).click();
 
-    // Passphrase Backup Onboarding modal appears for new Passkey user
-    await expect(
-      page.getByRole("heading", { name: "Save Your 12-Word Passphrase" }),
-    ).toBeVisible();
+    // Open Passphrase Backup Onboarding modal (shown automatically or via reminder pill on Dashboard)
+    const backupHeading = page.getByRole("heading", { name: "Save Your 12-Word Passphrase" });
+    const backupPill = page.getByTestId("backup-reminder-pill");
+    await expect(backupHeading.or(backupPill)).toBeVisible();
+    if (await backupPill.isVisible()) {
+      await backupPill.click();
+    }
+    await expect(backupHeading).toBeVisible();
 
     await page.getByRole("button", { name: /Click to reveal passphrase/i }).click();
     const wordGrid = page.getByTestId("passphrase-word-grid");
@@ -50,9 +56,7 @@ test.describe("E2E Automated Smoke Tests: Passkey-Only Auth, Passphrase Backup &
 
     // Advance to 3-word verification check
     await page.getByRole("button", { name: /I've Saved It — Verify 3 Words/i }).click();
-    await expect(
-      page.getByRole("heading", { name: "Verify 3 Words to Confirm" }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Verify 3 Words to Confirm" })).toBeVisible();
 
     const inputs = page.locator('input[id^="verify-word-"]');
     const count = await inputs.count();
@@ -79,7 +83,7 @@ test.describe("E2E Automated Smoke Tests: Passkey-Only Auth, Passphrase Backup &
     // Recover with Passphrase
     await visible(page.getByRole("button", { name: /Sign Up \/ Log In|Sign In/i })).click();
     await page.getByRole("tab", { name: /Recover with Passphrase/i }).click();
-    await page.getByLabel("Word 1").fill(words.join(" "));
+    await page.getByLabel("Word 1", { exact: true }).fill(words.join(" "));
     await page.getByRole("button", { name: /Restore Identity & Bind Passkey/i }).click();
 
     const recoveredTrigger = page.getByRole("button", { name: /Account menu for/i });

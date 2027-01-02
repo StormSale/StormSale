@@ -55,6 +55,14 @@ describe("#702 campaign metadata API", () => {
         description: "Desc",
         productUrl: "https://example.com/p",
         brand: "Acme",
+        commissionTiers: {
+          baseRatePercent: 10,
+          tiers: [{ minSales: 100, ratePercent: 15 }],
+          onChainMapping: [
+            { minSales: 0, rateBasisPoints: 1000 },
+            { minSales: 100, rateBasisPoints: 1500 },
+          ],
+        },
       },
       fetchFn as never,
       "http://localhost:3000/api",
@@ -70,6 +78,14 @@ describe("#702 campaign metadata API", () => {
       description: "Desc",
       productUrl: "https://example.com/p",
       brand: "Acme",
+      commissionTiers: {
+        baseRatePercent: 10,
+        tiers: [{ minSales: 100, ratePercent: 15 }],
+        onChainMapping: [
+          { minSales: 0, rateBasisPoints: 1000 },
+          { minSales: 100, rateBasisPoints: 1500 },
+        ],
+      },
     });
   });
 

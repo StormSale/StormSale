@@ -24,7 +24,14 @@ import {
   saveSep10Session,
   getActiveSep10Session,
   clearSep10Session,
+  fetchLiveSep10Challenge,
+  submitSep10SignedChallenge,
+  signSep10ChallengeWithConnector,
+  getSep10AuthHeaders,
+  isSep10SessionExpired,
+  authenticatedFetch,
   SEP10_DEFAULT_HOME_DOMAIN,
+  SEP10_EXPIRED_EVENT,
 } from "../lib/sep10Auth";
 import { Web3Provider, useWeb3 } from "../context/Web3Context";
 
@@ -247,28 +254,164 @@ describe("Stellar SEP-0010 Challenge-Response Authentication Suite (#112)", () =
       expect(stored?.token).toBe(res.token);
     });
 
-    it("completes passkey SEP-0010 authentication flow when signed", async () => {
+    it("completes passkey SEP-0010 authentication flow when signed against live backend", async () => {
+      const challenge = buildSep10ChallengeTransaction(clientAddress, SEP10_DEFAULT_HOME_DOMAIN);
+      const issuedJwt = issueRoleScopedJwt(clientAddress, "affiliate", SEP10_DEFAULT_HOME_DOMAIN);
+      const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/auth/challenge")) {
+          return new Response(
+            JSON.stringify({
+              transaction: challenge.transactionXdr,
+              network_passphrase: challenge.networkPassphrase,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ token: issuedJwt, role: "affiliate" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      });
+
       mockSignDevice.mockImplementationOnce(async (xdr: string) => {
-        const tx = new Transaction(xdr, Networks.TESTNET);
+        const tx = new Transaction(xdr, challenge.networkPassphrase);
         tx.sign(testClient);
         return tx.toXDR();
       });
 
-      const res = await authenticateWithSep10(clientAddress, "affiliate", false);
+      const res = await authenticateWithSep10(
+        clientAddress,
+        "affiliate",
+        false,
+        SEP10_DEFAULT_HOME_DOMAIN,
+        {
+          connectorType: "passkey",
+          fetchFn: mockFetch as unknown as typeof fetch,
+          apiBaseUrl: "https://api.stormsale.test",
+        },
+      );
 
       expect(res.success).toBe(true);
-      expect(res.token).toBeDefined();
+      expect(res.token).toBe(issuedJwt);
       expect(res.session?.address).toBe(clientAddress);
       expect(mockSignDevice).toHaveBeenCalledWith(expect.any(String), "passkey");
+      expect(mockFetch).toHaveBeenCalledWith(
+        `https://api.stormsale.test/api/auth/challenge?account=${encodeURIComponent(clientAddress)}`,
+        expect.objectContaining({ method: "GET" }),
+      );
+      expect(mockFetch).toHaveBeenCalledWith(
+        "https://api.stormsale.test/api/auth/token",
+        expect.objectContaining({ method: "POST" }),
+      );
     });
 
-    it("handles a cancelled passkey prompt gracefully", async () => {
+    it("handles a cancelled passkey prompt gracefully without mock fallback", async () => {
+      const challenge = buildSep10ChallengeTransaction(clientAddress, SEP10_DEFAULT_HOME_DOMAIN);
+      const mockFetch = vi.fn().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            transaction: challenge.transactionXdr,
+            network_passphrase: challenge.networkPassphrase,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+
       mockSignDevice.mockRejectedValueOnce(new Error("User cancelled the passkey prompt"));
 
-      const res = await authenticateWithSep10(clientAddress, "affiliate", false);
+      const res = await authenticateWithSep10(
+        clientAddress,
+        "affiliate",
+        false,
+        SEP10_DEFAULT_HOME_DOMAIN,
+        {
+          connectorType: "passkey",
+          fetchFn: mockFetch as unknown as typeof fetch,
+          apiBaseUrl: "https://api.stormsale.test",
+        },
+      );
 
       expect(res.success).toBe(false);
       expect(res.error).toContain("User cancelled the passkey prompt");
+    });
+
+    it("fails cleanly when backend challenge or token endpoint returns an HTTP error", async () => {
+      const errFetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: "Account not allowed" }), { status: 403 }),
+        );
+      await expect(
+        fetchLiveSep10Challenge(clientAddress, {
+          fetchFn: errFetch as unknown as typeof fetch,
+          apiBaseUrl: "https://api.stormsale.test",
+        }),
+      ).rejects.toThrow("Account not allowed");
+
+      const tokenErrFetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: "Invalid challenge signature" }), { status: 401 }),
+        );
+      await expect(
+        submitSep10SignedChallenge("AAAA", {
+          fetchFn: tokenErrFetch as unknown as typeof fetch,
+          apiBaseUrl: "https://api.stormsale.test",
+        }),
+      ).rejects.toThrow("Invalid challenge signature");
+    });
+
+    it("rejects SEP-10 signing for sign-in methods without an on-device key", async () => {
+      const challenge = buildSep10ChallengeTransaction(clientAddress, SEP10_DEFAULT_HOME_DOMAIN);
+      for (const method of ["readonly", "demo", "mock"] as const) {
+        await expect(
+          signSep10ChallengeWithConnector(challenge.transactionXdr, method),
+        ).rejects.toThrow(/cannot sign a live SEP-10 challenge/);
+      }
+    });
+
+    it("attaches Bearer JWT headers and retries once on 401 via authenticatedFetch", async () => {
+      const initialToken = issueRoleScopedJwt(clientAddress, "affiliate");
+      const refreshedToken = issueRoleScopedJwt(clientAddress, "affiliate");
+      saveSep10Session({
+        token: initialToken,
+        address: clientAddress,
+        role: "affiliate",
+        issuedAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+        homeDomain: SEP10_DEFAULT_HOME_DOMAIN,
+      });
+
+      expect(getSep10AuthHeaders()).toEqual({ Authorization: `Bearer ${initialToken}` });
+      expect(isSep10SessionExpired(getActiveSep10Session())).toBe(false);
+
+      const expiredListener = vi.fn();
+      window.addEventListener(SEP10_EXPIRED_EVENT, expiredListener);
+
+      const mockFetch = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ error: "Expired" }), { status: 401 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+
+      const res = await authenticatedFetch(
+        "https://api.stormsale.test/api/campaigns",
+        { method: "GET" },
+        {
+          fetchFn: mockFetch as unknown as typeof fetch,
+          onTokenExpired: async () => refreshedToken,
+        },
+      );
+
+      window.removeEventListener(SEP10_EXPIRED_EVENT, expiredListener);
+
+      expect(res.status).toBe(200);
+      expect(expiredListener).toHaveBeenCalledTimes(1);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      const firstHeaders = new Headers((mockFetch.mock.calls[0][1] as RequestInit).headers);
+      const secondHeaders = new Headers((mockFetch.mock.calls[1][1] as RequestInit).headers);
+      expect(firstHeaders.get("Authorization")).toBe(`Bearer ${initialToken}`);
+      expect(secondHeaders.get("Authorization")).toBe(`Bearer ${refreshedToken}`);
     });
   });
 

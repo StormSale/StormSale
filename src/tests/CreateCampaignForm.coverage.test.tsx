@@ -225,6 +225,7 @@ describe("CreateCampaignForm coverage", () => {
       12,
       86400,
       "XLM",
+      expect.any(Function),
     );
     expect(container.textContent).toContain("Campaign #7 Successfully Initialized");
     // The escrow deposit changed the balance, so the reserve snapshot is reloaded.
