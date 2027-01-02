@@ -3,7 +3,7 @@
  *
  * Implements the Stellar Ecosystem Proposal 10 (SEP-0010) authentication standard:
  * 1. Generates cryptographically compliant challenge transactions signed by server keypair.
- * 2. Prompts user to sign the challenge transaction via Freighter wallet extension.
+ * 2. Signs the challenge transaction with the account's device key (passkey).
  * 3. Verifies client signature, time bounds, and nonce integrity.
  * 4. Issues role-scoped JWT session token for authenticated backend API operations.
  */
@@ -18,7 +18,8 @@ import {
 } from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
 import { STELLAR_CONFIG } from "../config/stellar";
-import { signWalletTransaction } from "./stellar";
+import { signWalletTransaction, type WalletType } from "./stellar";
+import { normalizeApiBase } from "./api";
 
 export interface Sep10Challenge {
   transactionXdr: string;
@@ -269,15 +270,183 @@ export function verifySep10SignedChallenge(
   }
 }
 
+export interface Sep10AuthOptions {
+  connectorType?: WalletType;
+  fetchFn?: typeof fetch;
+  apiBaseUrl?: string;
+  /**
+   * Optional ownership guard checked immediately before persisting the session.
+   * When it returns false, the stale authentication result is discarded without
+   * writing to or clearing storage.
+   */
+  shouldCommit?: () => boolean;
+}
+
+export interface LiveSep10ChallengeResponse {
+  transactionXdr: string;
+  networkPassphrase: string;
+}
+
+export function resolveSep10ApiBase(apiBaseUrl?: string): string {
+  const configured =
+    apiBaseUrl !== undefined ? apiBaseUrl : (import.meta.env.VITE_API_URL as string | undefined);
+  return normalizeApiBase(configured);
+}
+
+/**
+ * Fetches a live SEP-0010 challenge XDR from StormSale-backend:
+ * `GET {VITE_API_URL}/api/auth/challenge?account=<G...>`
+ */
+export async function fetchLiveSep10Challenge(
+  clientAddress: string,
+  options?: { fetchFn?: typeof fetch; apiBaseUrl?: string },
+): Promise<LiveSep10ChallengeResponse> {
+  if (!clientAddress || !clientAddress.trim()) {
+    throw new Error("Client Stellar address is required to request a SEP-0010 challenge.");
+  }
+  const fetchFn = options?.fetchFn ?? fetch;
+  const base = resolveSep10ApiBase(options?.apiBaseUrl);
+  const url = `${base}/auth/challenge?account=${encodeURIComponent(clientAddress.trim())}`;
+
+  const res = await fetchFn(url, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+  });
+
+  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!res.ok) {
+    const msg =
+      (typeof body?.error === "string" && body.error) ||
+      (typeof body?.message === "string" && body.message) ||
+      `Failed to fetch SEP-10 challenge (HTTP ${res.status})`;
+    throw new Error(msg);
+  }
+
+  const inner =
+    body && typeof body.data === "object" && body.data !== null
+      ? (body.data as Record<string, unknown>)
+      : body;
+
+  const transactionXdr =
+    (typeof inner?.transaction === "string" && inner.transaction) ||
+    (typeof inner?.transactionXdr === "string" && inner.transactionXdr) ||
+    (typeof inner?.xdr === "string" && inner.xdr) ||
+    "";
+
+  if (!transactionXdr) {
+    throw new Error("Backend SEP-10 challenge response did not include a transaction XDR.");
+  }
+
+  const networkPassphrase =
+    (typeof inner?.network_passphrase === "string" && inner.network_passphrase) ||
+    (typeof inner?.networkPassphrase === "string" && inner.networkPassphrase) ||
+    STELLAR_CONFIG.networkPassphrase ||
+    Networks.TESTNET;
+
+  return { transactionXdr, networkPassphrase };
+}
+
+/**
+ * Signs a SEP-0010 challenge transaction XDR with the on-device key
+ * (passkey or recovery passphrase). No other sign-in method can sign.
+ */
+export async function signSep10ChallengeWithConnector(
+  challengeXdr: string,
+  connectorType: WalletType = "passkey",
+  _networkPassphrase: string = STELLAR_CONFIG.networkPassphrase || Networks.TESTNET,
+  clientAddress?: string,
+): Promise<string> {
+  if (connectorType === "passkey" || connectorType === "passphrase") {
+    return signWalletTransaction(challengeXdr, connectorType, clientAddress);
+  }
+
+  throw new Error(`Sign-in method "${connectorType}" cannot sign a live SEP-10 challenge.`);
+}
+
+/**
+ * Decodes JWT expiration (in ms) from an opaque backend JWT without re-signing it.
+ */
+export function decodeJwtExpiryMs(token: string): number | null {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return null;
+    const payload = JSON.parse(base64UrlDecode(parts[1])) as { exp?: number };
+    if (typeof payload.exp === "number" && Number.isFinite(payload.exp)) {
+      return payload.exp * 1000;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Submits a client-signed SEP-0010 challenge XDR to StormSale-backend:
+ * `POST {VITE_API_URL}/api/auth/token`
+ */
+export async function submitSep10SignedChallenge(
+  signedXdr: string,
+  options?: { role?: string; fetchFn?: typeof fetch; apiBaseUrl?: string },
+): Promise<{ token: string; role?: string; expiresAt: number }> {
+  const fetchFn = options?.fetchFn ?? fetch;
+  const base = resolveSep10ApiBase(options?.apiBaseUrl);
+  const res = await fetchFn(`${base}/auth/token`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({
+      transaction: signedXdr,
+      ...(options?.role ? { role: options.role } : {}),
+    }),
+  });
+
+  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!res.ok) {
+    const msg =
+      (typeof body?.error === "string" && body.error) ||
+      (typeof body?.message === "string" && body.message) ||
+      `SEP-10 token exchange failed (HTTP ${res.status})`;
+    throw new Error(msg);
+  }
+
+  const inner =
+    body && typeof body.data === "object" && body.data !== null
+      ? (body.data as Record<string, unknown>)
+      : body;
+
+  const token =
+    (typeof inner?.token === "string" && inner.token) ||
+    (typeof inner?.jwt === "string" && inner.jwt) ||
+    (typeof inner?.accessToken === "string" && inner.accessToken) ||
+    "";
+
+  if (!token) {
+    throw new Error("Backend SEP-10 token response did not include a JWT.");
+  }
+
+  const role = typeof inner?.role === "string" ? inner.role : options?.role;
+  const expiresAt = decodeJwtExpiryMs(token) ?? Date.now() + SEP10_JWT_EXPIRATION_SECONDS * 1000;
+
+  return { token, role, expiresAt };
+}
+
 /**
  * Complete SEP-0010 Authentication Flow:
- * Prompts user to sign challenge with Freighter and issues role-scoped JWT session.
+ * 1. In demo/mock mode, issues a local sandbox JWT.
+ * 2. In live mode, fetches a live SEP-10 challenge XDR from
+ *    `VITE_API_URL/api/auth/challenge?account=<G...>`, signs it with the
+ *    on-device account key (passkey or recovery passphrase), and POSTs to
+ *    `/api/auth/token`.
+ * Zero hardcoded mock fallbacks are triggered during live execution.
  */
 export async function authenticateWithSep10(
   clientAddress: string,
   role: string = "affiliate",
   isMock: boolean = false,
   homeDomain: string = SEP10_DEFAULT_HOME_DOMAIN,
+  options?: Sep10AuthOptions,
 ): Promise<Sep10AuthResult> {
   try {
     if (isMock) {
@@ -292,40 +461,126 @@ export async function authenticateWithSep10(
         homeDomain,
       };
 
+      if (options?.shouldCommit && !options.shouldCommit()) {
+        return {
+          success: false,
+          error: "Active account changed before SEP-10 authentication completed.",
+        };
+      }
       saveSep10Session(session);
       return { success: true, token, session };
     }
 
-    const challenge = buildSep10ChallengeTransaction(clientAddress, homeDomain);
-    const signedXdr = await signWalletTransaction(challenge.transactionXdr, "passkey");
+    const connectorType: WalletType = options?.connectorType ?? "passkey";
 
-    const verification = verifySep10SignedChallenge(
-      signedXdr,
-      clientAddress,
-      challenge.serverPublicKey,
+    const challenge = await fetchLiveSep10Challenge(clientAddress, {
+      fetchFn: options?.fetchFn,
+      apiBaseUrl: options?.apiBaseUrl,
+    });
+
+    const signedXdr = await signSep10ChallengeWithConnector(
+      challenge.transactionXdr,
+      connectorType,
       challenge.networkPassphrase,
+      clientAddress,
     );
 
-    if (!verification.valid) {
-      return { success: false, error: verification.error || "Signature verification failed" };
-    }
+    const tokenRes = await submitSep10SignedChallenge(signedXdr, {
+      role,
+      fetchFn: options?.fetchFn,
+      apiBaseUrl: options?.apiBaseUrl,
+    });
 
-    const token = issueRoleScopedJwt(clientAddress, role, homeDomain);
     const now = Date.now();
     const session: Sep10AuthSession = {
-      token,
+      token: tokenRes.token,
       address: clientAddress,
-      role,
+      role: tokenRes.role || role,
       issuedAt: now,
-      expiresAt: now + SEP10_JWT_EXPIRATION_SECONDS * 1000,
+      expiresAt: tokenRes.expiresAt,
       homeDomain,
     };
 
+    if (options?.shouldCommit && !options.shouldCommit()) {
+      return {
+        success: false,
+        error: "Active account changed before SEP-10 authentication completed.",
+      };
+    }
+
     saveSep10Session(session);
-    return { success: true, token, session };
-  } catch (err: any) {
-    return { success: false, error: err.message || "SEP-0010 authentication failed" };
+    return { success: true, token: tokenRes.token, session };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "SEP-0010 authentication failed",
+    };
   }
+}
+
+/**
+ * Returns true if the given SEP-10 session is missing or expired (within optional buffer).
+ */
+export function isSep10SessionExpired(
+  session: Sep10AuthSession | null | undefined,
+  bufferMs: number = 0,
+): boolean {
+  if (!session || !session.token) return true;
+  if (typeof session.expiresAt === "number" && session.expiresAt <= Date.now() + bufferMs) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Returns `Authorization: Bearer <jwt>` headers when an active non-expired SEP-10 session exists.
+ */
+export function getSep10AuthHeaders(): Record<string, string> {
+  const session = getActiveSep10Session();
+  if (!session || !session.token) return {};
+  return { Authorization: `Bearer ${session.token}` };
+}
+
+export const SEP10_EXPIRED_EVENT = "stormsale:sep10-session-expired";
+
+/**
+ * Fetch wrapper that automatically attaches the active SEP-10 Bearer JWT and handles
+ * HTTP 401 token expiry by clearing stale credentials and optionally triggering silent
+ * re-authentication or dispatching a clean sign-in prompt event.
+ */
+export async function authenticatedFetch(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  options?: {
+    fetchFn?: typeof fetch;
+    onTokenExpired?: () => Promise<string | null> | void;
+  },
+): Promise<Response> {
+  const fetchFn = options?.fetchFn ?? fetch;
+  const authHeaders = getSep10AuthHeaders();
+  const headers = new Headers(init.headers);
+  if (authHeaders.Authorization && !headers.has("Authorization")) {
+    headers.set("Authorization", authHeaders.Authorization);
+  }
+
+  let response = await fetchFn(input, { ...init, headers });
+
+  if (response.status === 401) {
+    clearSep10Session();
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new CustomEvent(SEP10_EXPIRED_EVENT));
+    }
+    if (options?.onTokenExpired) {
+      const refreshedToken = await options.onTokenExpired();
+      if (refreshedToken) {
+        const retryHeaders = new Headers(init.headers);
+        retryHeaders.set("Authorization", `Bearer ${refreshedToken}`);
+        response = await fetchFn(input, { ...init, headers: retryHeaders });
+      }
+    }
+  }
+
+  return response;
 }
 
 /**

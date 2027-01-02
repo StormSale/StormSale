@@ -17,9 +17,6 @@ vi.mock("../context/Web3Context", () => ({
   useWeb3: () => ({ isConnected: mocks.isConnected, openWalletModal: mocks.openWalletModal }),
   Web3Provider: ({ children }: { children: React.ReactNode }) => children,
 }));
-vi.mock("../context/WalletConnectContext", () => ({
-  WalletConnectProvider: ({ children }: { children: React.ReactNode }) => children,
-}));
 vi.mock("../context/NotificationContext", () => ({
   NotificationProvider: ({ children }: { children: React.ReactNode }) => children,
   NotificationWrapper: ({ children }: { children: React.ReactNode }) => children,
@@ -38,7 +35,6 @@ vi.mock("../lib/telegram", () => ({
   isTelegramMiniApp: () => mocks.telegramMode,
 }));
 vi.mock("../lib/branding", () => ({ loadBrandConfig: mocks.loadBrandConfig }));
-vi.mock("../components/shared/ConnectWalletModal", () => ({ ConnectWalletModal: () => null }));
 vi.mock("../components/shared/MultiSigApprovalModal", () => ({
   MultiSigApprovalModal: () => null,
 }));

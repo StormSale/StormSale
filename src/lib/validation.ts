@@ -266,7 +266,8 @@ export type VerifyAccessInput = z.infer<typeof verifyAccessSchema>;
 /** Schema for registerUser API request */
 export const registerUserRequestSchema = z.object({
   walletAddress: stellarPublicKeySchema,
-  role: z.string().trim().min(1, "Role is required"),
+  // Omitted on plain sign-in so the saved workspace preference is kept.
+  role: z.string().trim().min(1, "Role is required").optional(),
 });
 
 export type RegisterUserRequestInput = z.infer<typeof registerUserRequestSchema>;

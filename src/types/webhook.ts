@@ -6,6 +6,7 @@ export type WebhookEventType =
   | "campaign.funded"
   | "commission.escrowed"
   | "payout.claimed"
+  | "multisig.cosigned"
   | "ping.test";
 
 export type DeliveryStatus = "queued" | "delivering" | "delivered" | "retrying" | "failed";

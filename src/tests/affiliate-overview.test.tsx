@@ -126,7 +126,7 @@ describe("AffiliateOverview", () => {
     render(<AffiliateOverview />);
     fireEvent.click(screen.getByRole("button", { name: "Generate link & QR code" }));
     expect(
-      screen.getByText("Enter an affiliate wallet and campaign ID to create a link."),
+      screen.getByText("Enter an affiliate account address and campaign ID to create a link."),
     ).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("Affiliate wallet"), {

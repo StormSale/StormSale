@@ -136,9 +136,12 @@ test.describe("Affiliate Claim Lifecycle E2E (#93)", () => {
     // Read initial balance before attempting claim
     const accountMenuBtn = visible(page.getByRole("button", { name: /account menu/i }));
     await accountMenuBtn.click();
-    const balanceBeforeTx = (await page.getByTestId("user-xlm-balance").textContent()) ?? "0 XLM";
+    const balanceLocator = page.getByTestId("user-xlm-balance");
+    await expect(balanceLocator).toBeVisible({ timeout: 10_000 });
+    const balanceBeforeTx = (await balanceLocator.textContent()) ?? "0 XLM";
     const balanceBefore = parseFloat(balanceBeforeTx.replace(/[^0-9.]/g, ""));
-    await accountMenuBtn.click();
+    await page.keyboard.press("Escape");
+    await expect(balanceLocator).toBeHidden({ timeout: 5_000 });
 
     // Inject the low-gas flag into the browser context BEFORE triggering a claim
     await page.evaluate(() => {

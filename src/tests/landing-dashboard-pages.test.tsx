@@ -97,4 +97,18 @@ describe("Dashboard leaderboard shortcut", () => {
     expect(screen.getByText("Select Your Role")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Affiliate Leaderboard & Badges/ })).toBeNull();
   });
+
+  it("offers Add money and Sign out in the top bar, with no wallet wording", () => {
+    mocks.useWeb3.mockReturnValue({
+      ...mocks.useWeb3(),
+      isConnected: true,
+      connectorType: "passkey",
+    });
+    const onNavigate = vi.fn();
+    const { container } = render(<Dashboard onNavigate={onNavigate} />);
+    fireEvent.click(screen.getByTestId("dashboard-add-money"));
+    expect(onNavigate).toHaveBeenCalledWith("funds");
+    expect(screen.getByRole("button", { name: "Sign Out" })).toBeTruthy();
+    expect(container.textContent).not.toMatch(/wallet/i);
+  });
 });

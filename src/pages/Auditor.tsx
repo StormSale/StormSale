@@ -1,24 +1,9 @@
-import { useState } from "react";
+import { Component, Suspense, lazy, useState, type ErrorInfo, type ReactNode } from "react";
 import { AuditorOverview } from "../components/auditor/AuditorOverview";
-import { VerifyAccess } from "../components/auditor/VerifyAccess";
-import { AuditHistory } from "../components/auditor/AuditHistory";
-import { ComplianceReport } from "../components/auditor/ComplianceReport";
-import { ComplianceChecklist } from "../components/auditor/ComplianceChecklist";
-import { generateLiveAuditExportPackage, exportAuditPackageToCsv } from "../lib/auditLedger";
-import { MerkleTreeVisualizer } from "../components/auditor/MerkleTreeVisualizer";
-import { Soc2EvidenceExport } from "../components/auditor/Soc2EvidenceExport";
-import { NetworkRiskVisualizer } from "../components/auditor/NetworkRiskVisualizer";
-import { FraudScoreDashboard } from "../components/auditor/FraudScoreDashboard";
-import PlatformVolumeWidget from "../components/auditor/PlatformVolumeWidget";
-import { CryptoPlayground } from "../components/auditor/CryptoPlayground";
-import { ClearingComplianceLog } from "../components/auditor/ClearingComplianceLog";
 import { Sidebar } from "../components/shared/Sidebar";
 import { NotificationProvider } from "../context/NotificationContext";
 import { usePreference } from "../hooks/usePreference";
-import {
-  AuditorTenancyProvider,
-  useAuditorTenancy,
-} from "../context/AuditorTenancyContext";
+import { AuditorTenancyProvider, useAuditorTenancy } from "../context/AuditorTenancyContext";
 import {
   BarChart3,
   Eye,
@@ -36,9 +21,138 @@ import {
   Clock,
   FlaskConical,
 } from "lucide-react";
-import { PrivacyVerification } from "../components/auditor/PrivacyVerification";
-import { SolvencyHUD } from "../components/auditor/SolvencyHUD";
 import { motion, AnimatePresence } from "framer-motion";
+
+// Lazy-loaded Auditor panels (#748) so heavy charting, PDF (jsPDF / html2canvas),
+// and archive (JSZip) libraries are split into on-demand async chunks.
+export const VerifyAccess = lazy(() =>
+  import("../components/auditor/VerifyAccess").then((m) => ({ default: m.VerifyAccess })),
+);
+export const AuditHistory = lazy(() =>
+  import("../components/auditor/AuditHistory").then((m) => ({ default: m.AuditHistory })),
+);
+export const ComplianceReport = lazy(() =>
+  import("../components/auditor/ComplianceReport").then((m) => ({ default: m.ComplianceReport })),
+);
+export const ComplianceChecklist = lazy(() =>
+  import("../components/auditor/ComplianceChecklist").then((m) => ({
+    default: m.ComplianceChecklist,
+  })),
+);
+export const MerkleTreeVisualizer = lazy(() =>
+  import("../components/auditor/MerkleTreeVisualizer").then((m) => ({
+    default: m.MerkleTreeVisualizer,
+  })),
+);
+export const Soc2EvidenceExport = lazy(() =>
+  import("../components/auditor/Soc2EvidenceExport").then((m) => ({
+    default: m.Soc2EvidenceExport,
+  })),
+);
+export const NetworkRiskVisualizer = lazy(() =>
+  import("../components/auditor/NetworkRiskVisualizer").then((m) => ({
+    default: m.NetworkRiskVisualizer,
+  })),
+);
+export const FraudScoreDashboard = lazy(() =>
+  import("../components/auditor/FraudScoreDashboard").then((m) => ({
+    default: m.FraudScoreDashboard,
+  })),
+);
+export const PlatformVolumeWidget = lazy(
+  () => import("../components/auditor/PlatformVolumeWidget"),
+);
+export const CryptoPlayground = lazy(() =>
+  import("../components/auditor/CryptoPlayground").then((m) => ({ default: m.CryptoPlayground })),
+);
+export const ClearingComplianceLog = lazy(() =>
+  import("../components/auditor/ClearingComplianceLog").then((m) => ({
+    default: m.ClearingComplianceLog,
+  })),
+);
+export const PrivacyVerification = lazy(() =>
+  import("../components/auditor/PrivacyVerification").then((m) => ({
+    default: m.PrivacyVerification,
+  })),
+);
+export const SolvencyHUD = lazy(() =>
+  import("../components/auditor/SolvencyHUD").then((m) => ({ default: m.SolvencyHUD })),
+);
+
+export function AuditorTabLoader() {
+  return (
+    <div
+      role="status"
+      aria-label="Loading auditor panel"
+      className="flex flex-col items-center justify-center py-16 text-zinc-500 dark:text-zinc-400"
+    >
+      <div className="w-8 h-8 rounded-full border-2 border-indigo-500/20 border-t-indigo-500 animate-spin" />
+      <p className="mt-3 text-xs font-medium">Loading auditor panel...</p>
+    </div>
+  );
+}
+
+interface AuditorTabErrorBoundaryProps {
+  resetKey: string;
+  children: ReactNode;
+}
+
+interface AuditorTabErrorBoundaryState {
+  hasError: boolean;
+  retryCount: number;
+}
+
+export class AuditorTabErrorBoundary extends Component<
+  AuditorTabErrorBoundaryProps,
+  AuditorTabErrorBoundaryState
+> {
+  state: AuditorTabErrorBoundaryState = { hasError: false, retryCount: 0 };
+
+  static getDerivedStateFromError(): Partial<AuditorTabErrorBoundaryState> {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error("[Auditor] Failed to load auditor panel:", error, info.componentStack);
+  }
+
+  componentDidUpdate(prevProps: AuditorTabErrorBoundaryProps): void {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  handleRetry = (): void => {
+    this.setState((prev) => ({ hasError: false, retryCount: prev.retryCount + 1 }));
+  };
+
+  render(): ReactNode {
+    if (this.state.hasError) {
+      return (
+        <div
+          role="alert"
+          className="rounded-2xl border border-rose-200 dark:border-rose-500/30 bg-rose-50/70 dark:bg-rose-950/20 p-6 text-center space-y-3"
+        >
+          <p className="text-sm font-bold text-rose-700 dark:text-rose-300">
+            Unable to load this auditor panel.
+          </p>
+          <p className="text-xs text-rose-600/90 dark:text-rose-400">
+            A network or bundle error interrupted loading. You can retry or switch to another tab.
+          </p>
+          <button
+            type="button"
+            onClick={this.handleRetry}
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold"
+          >
+            Retry panel
+          </button>
+        </div>
+      );
+    }
+
+    return <div key={this.state.retryCount}>{this.props.children}</div>;
+  }
+}
 
 interface AuditorProps {
   onBack: () => void;
@@ -68,17 +182,14 @@ type AuditorTab = (typeof AUDITOR_TABS)[number];
  * so every tab below is visibly scoped to one read-only organization.
  */
 const TenantSelector = () => {
-  const { org, organizations, switchTenant, cachedKeyIds } =
-    useAuditorTenancy();
+  const { org, organizations, switchTenant, cachedKeyIds } = useAuditorTenancy();
 
   return (
     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-6 p-4 bg-white dark:bg-zinc-900/60 border border-slate-200 dark:border-zinc-800 rounded-2xl shadow-sm">
       <div className="flex items-center gap-3 flex-wrap">
         <div className="flex items-center gap-2 text-zinc-500 dark:text-zinc-400">
           <Building2 className="w-4 h-4" />
-          <span className="text-xs font-bold uppercase tracking-wider">
-            Organization scope
-          </span>
+          <span className="text-xs font-bold uppercase tracking-wider">Organization scope</span>
         </div>
 
         {organizations.map((candidate) => {
@@ -125,8 +236,6 @@ const TenantSelector = () => {
 };
 
 const AuditorContent: React.FC<AuditorProps> = ({ onBack }) => {
-  const [isExportingAudit, setIsExportingAudit] = useState(false);
-  const [latestAuditManifest, setLatestAuditManifest] = useState<string | null>(null);
   const { org } = useAuditorTenancy();
 
   const [activeTab, setActiveTab] = usePreference<AuditorTab>(
@@ -135,9 +244,7 @@ const AuditorContent: React.FC<AuditorProps> = ({ onBack }) => {
     (value) => AUDITOR_TABS.includes(value as AuditorTab),
   );
 
-  const [merkleTargetSaleId, setMerkleTargetSaleId] = useState<
-    string | undefined
-  >(undefined);
+  const [merkleTargetSaleId, setMerkleTargetSaleId] = useState<string | undefined>(undefined);
 
   const tabs = [
     { id: "overview", label: "Dashboard Overview", icon: BarChart3 },
@@ -165,38 +272,6 @@ const AuditorContent: React.FC<AuditorProps> = ({ onBack }) => {
     setActiveTab(tab as AuditorTab);
   };
 
-  const handleExportLiveAudit = async (format: "json" | "csv") => {
-    setIsExportingAudit(true);
-    try {
-      const rawEvents = getAccessLogsForCampaign(org.id);
-      const liveItems = rawEvents.map((ev, index) => ({
-        txHash: ev.eventHash,
-        ledger: 6200000 + ev.sequence,
-        campaignId: 1000 + index,
-        affiliate: ev.auditorPublicKey,
-        commission: 25.0 + (index * 12.5),
-      }));
-      const pkg = await generateLiveAuditExportPackage(liveItems, "testnet");
-      setLatestAuditManifest(pkg.manifestChecksum);
-
-      const content = format === "csv" ? exportAuditPackageToCsv(pkg) : JSON.stringify(pkg, null, 2);
-      const mime = format === "csv" ? "text/csv;charset=utf-8;" : "application/json;charset=utf-8;";
-      const ext = format;
-
-      const blob = new Blob([content], { type: mime });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.setAttribute("download", `stormsale-audit-package-${org.id}-${Date.now()}.${ext}`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-    } finally {
-      setIsExportingAudit(false);
-    }
-  };
-
   const handleViewMerkleProof = (saleId: string) => {
     setMerkleTargetSaleId(saleId);
     setActiveTab("merkle");
@@ -211,22 +286,14 @@ const AuditorContent: React.FC<AuditorProps> = ({ onBack }) => {
         return <PlatformVolumeWidget />;
 
       case "merkle":
-        return (
-          <MerkleTreeVisualizer
-            initialSaleId={merkleTargetSaleId}
-            organizationId={org.id}
-          />
-        );
+        return <MerkleTreeVisualizer initialSaleId={merkleTargetSaleId} organizationId={org.id} />;
 
       case "verify":
         return <VerifyAccess />;
 
       case "history":
         return (
-          <AuditHistory
-            onTabChange={handleTabChange}
-            onViewMerkleProof={handleViewMerkleProof}
-          />
+          <AuditHistory onTabChange={handleTabChange} onViewMerkleProof={handleViewMerkleProof} />
         );
 
       case "checklist":
@@ -246,6 +313,7 @@ const AuditorContent: React.FC<AuditorProps> = ({ onBack }) => {
 
       case "overview":
         return <AuditorOverview onTabChange={handleTabChange} />;
+
       case "privacy":
         return <PrivacyVerification />;
 
@@ -271,42 +339,6 @@ const AuditorContent: React.FC<AuditorProps> = ({ onBack }) => {
       />
 
       <div className="flex-1 p-4 lg:p-8 lg:overflow-y-auto">
-        <div className="max-w-6xl mx-auto mb-4 flex items-center justify-between gap-4 flex-wrap bg-white dark:bg-zinc-900/60 p-4 border border-slate-200 dark:border-zinc-800 rounded-2xl shadow-sm">
-          <div>
-            <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-              Live On-Chain Audit Export
-            </h2>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-              Export verifiable payout & sale records with Stellar ledger hashes, Stellar Expert URLs, and SHA-256 manifests.
-              {latestAuditManifest && (
-                <span className="ml-2 font-mono text-[11px] text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/10 px-2 py-0.5 rounded">
-                  Manifest: {latestAuditManifest.slice(0, 12)}...
-                </span>
-              )}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleExportLiveAudit("json")}
-              disabled={isExportingAudit}
-              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-all disabled:opacity-50 flex items-center gap-1.5"
-            >
-              Export JSON Package
-            </button>
-            <button
-              type="button"
-              onClick={() => handleExportLiveAudit("csv")}
-              disabled={isExportingAudit}
-              className="px-3 py-1.5 bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded-xl text-xs font-semibold border border-slate-200 dark:border-zinc-700 transition-all disabled:opacity-50"
-            >
-              Export CSV Report
-            </button>
-          </div>
-        </div>
-
-        <div className="max-w-6xl mx-auto">
         <div className="max-w-6xl mx-auto">
           <TenantSelector />
 
@@ -318,10 +350,11 @@ const AuditorContent: React.FC<AuditorProps> = ({ onBack }) => {
               exit={{ opacity: 0, y: -10 }}
               transition={{ duration: 0.3 }}
             >
-              {renderContent()}
+              <AuditorTabErrorBoundary resetKey={activeTab}>
+                <Suspense fallback={<AuditorTabLoader />}>{renderContent()}</Suspense>
+              </AuditorTabErrorBoundary>
             </motion.div>
           </AnimatePresence>
-        </div>
         </div>
       </div>
     </div>

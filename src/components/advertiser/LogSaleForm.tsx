@@ -121,7 +121,7 @@ type SalePreviewState =
   | { status: "loaded"; key: string; existingUnpaidStroops: bigint | null }
   | { status: "error"; key: string; message: string };
 
-const LIVE_WALLET_TYPES = ["freighter", "albedo", "xbull", "ledger", "passkey"];
+const LIVE_WALLET_TYPES = ["passkey", "passphrase"];
 /** Builds the encrypted sale record payload (module scope: impure clock reads stay out of render). */
 function buildSalePayload(input: {
   customerData?: string;
@@ -228,7 +228,8 @@ export const LogSaleForm = () => {
     }
   };
 
-  const { logSaleOnChain, userAddress, connectorType } = useWeb3();
+  const { logSaleOnChain, userAddress, connectorType, isContractPaused } = useWeb3();
+  const isPaused = Boolean(isContractPaused);
   const isMockWallet = connectorType === "mock" || Boolean(userAddress?.startsWith("GASTORMSALE7"));
   const isLiveWallet = Boolean(connectorType && LIVE_WALLET_TYPES.includes(connectorType));
   const { showNotification } = useNotification();
@@ -411,6 +412,15 @@ export const LogSaleForm = () => {
     e.preventDefault();
     setErrors({});
 
+    if (isPaused) {
+      showNotification({
+        type: "error",
+        title: "Protocol Paused",
+        message: "Sale logging is disabled while the contract is paused.",
+      });
+      return;
+    }
+
     if (!canLogSale) {
       showNotification({
         type: "error",
@@ -423,8 +433,8 @@ export const LogSaleForm = () => {
     if (!userAddress) {
       showNotification({
         type: "error",
-        title: "Wallet Not Connected",
-        message: "Connect your wallet before logging a sale.",
+        title: "Not Signed In",
+        message: "Sign in before logging a sale.",
       });
       return;
     }
@@ -447,9 +457,8 @@ export const LogSaleForm = () => {
     if (!isMockWallet && !isLiveWallet) {
       showNotification({
         type: "error",
-        title: "Live Wallet Required",
-        message:
-          "Connect a signing wallet (Freighter, Albedo, xBull, Ledger or passkey) to log a sale on-chain.",
+        title: "Passkey Sign-In Required",
+        message: "Sign in with your passkey or recovery passphrase to log a sale on-chain.",
       });
       return;
     }
@@ -821,7 +830,7 @@ export const LogSaleForm = () => {
                 label="Campaign"
                 description={
                   isMockWallet
-                    ? "Demo campaigns for the mock wallet — connect a live wallet to log sales on-chain"
+                    ? "Demo campaigns — sign in with your passkey to log sales on-chain"
                     : "Your live on-chain campaigns where you are Advertiser or Operator"
                 }
                 error={errors.campaignAddress}
@@ -842,12 +851,12 @@ export const LogSaleForm = () => {
                   {campaignOptions.length === 0 && (
                     <option value="">
                       {!userAddress
-                        ? "Connect your wallet to load campaigns"
+                        ? "Sign in to load campaigns"
                         : campaignsLoading
                           ? "Loading your on-chain campaigns…"
                           : campaignsError
                             ? "Could not load campaigns"
-                            : "No live campaigns for this wallet"}
+                            : "No live campaigns for this account"}
                     </option>
                   )}
                   {campaignOptions.map((option) => (
@@ -1236,11 +1245,16 @@ export const LogSaleForm = () => {
                 type="submit"
                 loading={isLoading}
                 cooldown
-                disabled={isLoading || !canLogSale}
+                disabled={isLoading || !canLogSale || isPaused}
                 className="w-full h-14 bg-zinc-900 hover:bg-zinc-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white text-lg font-bold shadow-lg rounded-xl transition-all disabled:opacity-50"
                 data-testid="btn-log-sale"
               >
-                {!canLogSale ? (
+                {isPaused ? (
+                  <div className="flex items-center space-x-2">
+                    <Lock className="w-5 h-5" />
+                    <span>Paused — Log Sale Disabled</span>
+                  </div>
+                ) : !canLogSale ? (
                   <div className="flex items-center space-x-2">
                     <Lock className="w-5 h-5" />
                     <span>Action Locked ({currentRole} Restricted)</span>

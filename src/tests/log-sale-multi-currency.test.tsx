@@ -12,7 +12,7 @@ const mockGetCampaignContract = vi.fn().mockReturnValue({
 const mockWeb3State = {
   userAddress: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
   isConnected: true,
-  connectorType: "freighter",
+  connectorType: "passkey",
   getCampaignContract: mockGetCampaignContract,
   logSaleOnChain: vi.fn().mockResolvedValue({ success: true, txHash: "" }),
 };

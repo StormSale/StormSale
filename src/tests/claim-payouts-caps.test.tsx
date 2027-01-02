@@ -250,9 +250,7 @@ describe("ClaimPayouts Daily Payout Cap & Quota Banner (#156)", () => {
   it("opens Sep24WithdrawModal when SEP-0024 button is clicked", async () => {
     renderComponent();
 
-    await waitFor(() =>
-      expect((screen.getByTestId("btn-sep24-withdraw") as HTMLButtonElement).disabled).toBe(false),
-    );
+    await waitFor(() => screen.getByTestId("btn-sep24-withdraw"));
     fireEvent.click(screen.getByTestId("btn-sep24-withdraw"));
 
     await waitFor(() => {

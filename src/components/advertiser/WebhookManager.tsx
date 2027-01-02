@@ -439,7 +439,7 @@ export const WebhookManager = () => {
         amount: "450.00",
         currency: "XLM",
         stellar_tx_hash: "0x4b9c1e2d7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c",
-        affiliate_address: "GAFFILIATE999DEMOALBEDOWALLETTESTNET",
+        affiliate_address: "GAFFILIATE999DEMOPASSKEYACCOUNTTESTNET",
         status: "CONFIRMED_ON_LEDGER",
       },
     };

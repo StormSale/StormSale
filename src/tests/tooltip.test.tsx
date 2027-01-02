@@ -17,7 +17,7 @@ describe("[UI] Contextual Tooltip & Terminology Guide Suite (#15)", () => {
       expect(TERMINOLOGY_DICTIONARY.SOROBAN).toBeDefined();
       expect(TERMINOLOGY_DICTIONARY["SEP-0010"]).toBeDefined();
       expect(TERMINOLOGY_DICTIONARY.ESCROW).toBeDefined();
-      expect(TERMINOLOGY_DICTIONARY.FREIGHTER).toBeDefined();
+      expect(TERMINOLOGY_DICTIONARY.FREIGHTER).toBeUndefined();
       expect(TERMINOLOGY_DICTIONARY["MERKLE TREE"]).toBeDefined();
       expect(TERMINOLOGY_DICTIONARY["CLEARING PERIOD"]).toBeDefined();
     });

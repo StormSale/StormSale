@@ -223,7 +223,7 @@ export const MultiSigApprovalModal: React.FC = () => {
       }
     } catch (err: any) {
       console.error("Co-signing failed:", err);
-      setErrorMessage(err.message || "Co-signing failed. Please check your wallet.");
+      setErrorMessage(err.message || "Co-signing failed. Please try again.");
     } finally {
       setIsSigning(false);
     }
@@ -685,12 +685,12 @@ export const MultiSigApprovalModal: React.FC = () => {
                 {isSigning ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Signing with Wallet...</span>
+                    <span>Signing…</span>
                   </>
                 ) : (
                   <>
                     <Key className="w-3.5 h-3.5" />
-                    <span>Sign with Connected Wallet</span>
+                    <span>Sign with Your Passkey</span>
                   </>
                 )}
               </Button>

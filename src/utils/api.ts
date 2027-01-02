@@ -4,18 +4,30 @@ import {
   campaignMetadataResponseSchema,
   conversionsListResponseSchema,
 } from "../lib/validation";
-import { buildSep10ChallengeTransaction, verifySep10SignedChallenge } from "../lib/sep10Auth";
+import {
+  buildSep10ChallengeTransaction,
+  getSep10AuthHeaders,
+  verifySep10SignedChallenge,
+} from "../lib/sep10Auth";
 
 export const API_URL = import.meta.env.VITE_API_URL || "/api";
 
-export const registerUser = async (walletAddress: string, role: string = "AFFILIATE") => {
+/**
+ * Registers the account with the backend. Pass `role` only when the user picks
+ * a workspace; omitting it keeps their saved preference (it used to be reset
+ * to AFFILIATE on every sign-in).
+ */
+export const registerUser = async (walletAddress: string, role?: string) => {
   // Validate outgoing request
   const validatedPayload = registerUserRequestSchema.parse({ walletAddress, role });
 
   try {
     const res = await fetch(`${API_URL}/users`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...getSep10AuthHeaders(),
+      },
       body: JSON.stringify(validatedPayload),
     });
 
@@ -130,7 +142,7 @@ export function enforceRoleMiddleware(
     return {
       authorized: false,
       status: 403,
-      error: `403 Forbidden: Action requires [${allowed.join(", ")}] permissions, but wallet has role '${callerRole || "UNREGISTERED"}'`,
+      error: `403 Forbidden: Action requires [${allowed.join(", ")}] permissions, but this account has role '${callerRole || "UNREGISTERED"}'`,
     };
   }
 
@@ -180,6 +192,7 @@ export const createCampaignApi = async (
         "Content-Type": "application/json",
         "X-Wallet-Address": walletAddress,
         "X-User-Role": userRole!.toUpperCase(),
+        ...getSep10AuthHeaders(),
       },
       body: JSON.stringify({
         ...payload,
@@ -190,7 +203,8 @@ export const createCampaignApi = async (
     if (res.status === 403) {
       const errJson = await res.json().catch(() => ({}));
       const error = new Error(
-        errJson.error || "403 Forbidden: Wallet role is not authorized for advertiser actions",
+        errJson.error ||
+          "403 Forbidden: this account's role is not authorized for advertiser actions",
       ) as ApiError;
       error.status = 403;
       throw error;
@@ -219,7 +233,7 @@ export interface Sep10ChallengeResponse {
 
 /**
  * Architectural helper for SEP-0010 challenge-response authentication.
- * Generates a challenge token representation for Freighter cryptographic signing.
+ * Generates a challenge token representation for device-key (passkey) signing.
  */
 export function generateSep10Challenge(
   serverAddress: string,

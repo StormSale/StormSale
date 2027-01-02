@@ -1,15 +1,7 @@
 import * as React from "react";
 import { useState } from "react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import {
-  HelpCircle,
-  Info,
-  BookOpen,
-  ExternalLink,
-  Search,
-  Sparkles,
-  X,
-} from "lucide-react";
+import { HelpCircle, Info, BookOpen, ExternalLink, Search, Sparkles, X } from "lucide-react";
 import { cn } from "../../lib/utils";
 import {
   getTerminologyItem,
@@ -20,13 +12,7 @@ import {
   type TerminologyItem,
   type TerminologyCategory,
 } from "../../data/terminology";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "./dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "./dialog";
 import { Button } from "./button";
 import { Input } from "./input";
 
@@ -34,9 +20,7 @@ import { Input } from "./input";
 // 1. Core Radix Tooltip Primitives (300ms hover delay, collision detection)
 // ---------------------------------------------------------------------------
 
-export type TooltipProviderProps = React.ComponentPropsWithoutRef<
-  typeof TooltipPrimitive.Provider
->;
+export type TooltipProviderProps = React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Provider>;
 
 /**
  * Root TooltipProvider with 300ms default hover delay matching platform specifications.
@@ -55,9 +39,7 @@ export function TooltipProvider({
   );
 }
 
-export type TooltipProps = React.ComponentPropsWithoutRef<
-  typeof TooltipPrimitive.Root
->;
+export type TooltipProps = React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Root>;
 
 export function Tooltip({ delayDuration = 300, ...props }: TooltipProps) {
   return <TooltipPrimitive.Root delayDuration={delayDuration} {...props} />;
@@ -79,8 +61,9 @@ export const TooltipArrow = React.forwardRef<
 ));
 TooltipArrow.displayName = TooltipPrimitive.Arrow.displayName;
 
-export interface TooltipContentProps
-  extends React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Content> {
+export interface TooltipContentProps extends React.ComponentPropsWithoutRef<
+  typeof TooltipPrimitive.Content
+> {
   showArrow?: boolean;
   portalled?: boolean;
 }
@@ -179,10 +162,7 @@ export const InfoTooltip: React.FC<InfoTooltipProps> = ({
 export interface TermDefinition {
   name: string;
   category:
-    | "Stellar / Protocol"
-    | "Security / Cryptography"
-    | "Role / Access"
-    | "Platform / Finance";
+    "Stellar / Protocol" | "Security / Cryptography" | "Role / Access" | "Platform / Finance";
   definition: string;
   shortDescription: string;
   learnMoreUrl?: string;
@@ -213,9 +193,9 @@ export const TERMINOLOGY_DICTIONARY: Record<string, TermDefinition> = {
     category: "Security / Cryptography",
     shortDescription: "Cryptographic challenge-response authentication protocol.",
     definition:
-      "Stellar Ecosystem Proposal 10 (SEP-0010) enables users to authenticate against StormSale backend services by cryptographically signing an ephemeral transaction challenge using their Stellar wallet private key.",
+      "Stellar Ecosystem Proposal 10 (SEP-0010) enables users to authenticate against StormSale backend services by cryptographically signing an ephemeral transaction challenge with their account key, which their passkey unlocks on the device.",
     learnMoreUrl: "https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0010.md",
-    relatedTerms: ["Freighter", "Auditor"],
+    relatedTerms: ["Auditor"],
   },
   ESCROW: {
     name: "Smart Contract Escrow",
@@ -224,15 +204,6 @@ export const TERMINOLOGY_DICTIONARY: Record<string, TermDefinition> = {
     definition:
       "Escrow pools store campaign deposit balances on-chain. Advertisers cannot withdraw deposited rewards once attributed to verified affiliate conversions until statutory clearing windows expire.",
     relatedTerms: ["Clearing Period", "XLM"],
-  },
-  FREIGHTER: {
-    name: "Freighter Wallet",
-    category: "Stellar / Protocol",
-    shortDescription: "Official non-custodial browser extension for Stellar.",
-    definition:
-      "Freighter is a secure browser extension wallet for Stellar and Soroban, allowing users to sign contract invocations, SEP-0010 tokens, and affiliate payouts without revealing secret keys.",
-    learnMoreUrl: "https://www.freighter.app/",
-    relatedTerms: ["XLM", "SEP-0010"],
   },
   "MERKLE TREE": {
     name: "Merkle Tree Batch Proof",
@@ -263,7 +234,7 @@ export const TERMINOLOGY_DICTIONARY: Record<string, TermDefinition> = {
     category: "Role / Access",
     shortDescription: "Traffic promoter earning on-chain commissions.",
     definition:
-      "Affiliates generate unique referral tracking links, drive conversions, and claim unlocked escrow funds directly to their Stellar wallets.",
+      "Affiliates generate unique referral tracking links, drive conversions, and claim unlocked escrow funds directly to their StormSale accounts.",
     relatedTerms: ["Advertiser", "Clearing Period"],
   },
   AUDITOR: {
@@ -390,10 +361,7 @@ export function TerminologyTooltip({
   // Accessible label check for both test suites:
   // Suite #15 tests term="XLM" with children -> "Terminology guide for XLM"
   // Suite #8 tests term="xlm" or "soroban" -> "Definition for <termTitle>"
-  const ariaLabel =
-    term === "XLM"
-      ? "Terminology guide for XLM"
-      : `Definition for ${termTitle}`;
+  const ariaLabel = term === "XLM" ? "Terminology guide for XLM" : `Definition for ${termTitle}`;
 
   const triggerNode = iconOnly ? (
     <button
@@ -419,9 +387,7 @@ export function TerminologyTooltip({
       )}
     >
       {children || termTitle}
-      {showIcon && (
-        <HelpCircle className="w-3 h-3 text-zinc-400 dark:text-zinc-500 shrink-0" />
-      )}
+      {showIcon && <HelpCircle className="w-3 h-3 text-zinc-400 dark:text-zinc-500 shrink-0" />}
     </span>
   );
 
@@ -442,9 +408,7 @@ export function TerminologyTooltip({
           <div className="flex items-center justify-between gap-2 border-b border-zinc-100 dark:border-zinc-800 pb-2">
             <div className="flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-              <span className="font-bold text-sm text-zinc-900 dark:text-white">
-                {termTitle}
-              </span>
+              <span className="font-bold text-sm text-zinc-900 dark:text-white">{termTitle}</span>
             </div>
             {categoryTheme ? (
               <span
@@ -525,9 +489,7 @@ export function TerminologyGuide({
             className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white/50 dark:bg-zinc-900/50 hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors space-y-1.5"
           >
             <div className="flex items-center justify-between">
-              <span className="font-bold text-sm text-zinc-900 dark:text-zinc-100">
-                {def.name}
-              </span>
+              <span className="font-bold text-sm text-zinc-900 dark:text-zinc-100">{def.name}</span>
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
                 {def.category}
               </span>
@@ -559,9 +521,9 @@ export const TerminologyGuideDialog: React.FC<TerminologyGuideDialogProps> = ({
   defaultCategory = "all",
   portalled = true,
 }) => {
-  const [selectedCategory, setSelectedCategory] = useState<
-    TerminologyCategory | "all"
-  >(defaultCategory);
+  const [selectedCategory, setSelectedCategory] = useState<TerminologyCategory | "all">(
+    defaultCategory,
+  );
   const [searchQuery, setSearchQuery] = useState("");
 
   const allItems = React.useMemo(() => {
@@ -631,27 +593,25 @@ export const TerminologyGuideDialog: React.FC<TerminologyGuideDialogProps> = ({
             >
               All Terms ({getAllTerminology().length})
             </button>
-            {(Object.keys(TERMINOLOGY_CATEGORIES) as TerminologyCategory[]).map(
-              (cat) => {
-                const count = getTerminologyByCategory(cat).length;
-                const isSelected = selectedCategory === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setSelectedCategory(cat)}
-                    className={cn(
-                      "text-xs px-2.5 py-1 rounded-lg font-medium transition-colors",
-                      isSelected
-                        ? "bg-indigo-600 text-white shadow-xs"
-                        : "bg-slate-100 dark:bg-zinc-800/80 text-zinc-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700",
-                    )}
-                  >
-                    {TERMINOLOGY_CATEGORIES[cat].label} ({count})
-                  </button>
-                );
-              },
-            )}
+            {(Object.keys(TERMINOLOGY_CATEGORIES) as TerminologyCategory[]).map((cat) => {
+              const count = getTerminologyByCategory(cat).length;
+              const isSelected = selectedCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={cn(
+                    "text-xs px-2.5 py-1 rounded-lg font-medium transition-colors",
+                    isSelected
+                      ? "bg-indigo-600 text-white shadow-xs"
+                      : "bg-slate-100 dark:bg-zinc-800/80 text-zinc-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700",
+                  )}
+                >
+                  {TERMINOLOGY_CATEGORIES[cat].label} ({count})
+                </button>
+              );
+            })}
           </div>
         </div>
 

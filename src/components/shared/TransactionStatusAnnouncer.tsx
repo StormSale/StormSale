@@ -2,19 +2,10 @@ import React, { useEffect, useState } from "react";
 import { CheckCircle2, ExternalLink, Loader2, X, XCircle, History } from "lucide-react";
 
 export type TransactionAnnouncementStatus =
-  | "idle"
-  | "submitting"
-  | "queued"
-  | "confirmed"
-  | "failed"
-  | "critical";
+  "idle" | "submitting" | "queued" | "confirmed" | "failed" | "critical";
 
 export type TransactionLifecycleStage =
-  | "simulating"
-  | "signing"
-  | "confirming"
-  | "settled"
-  | "failed";
+  "simulating" | "signing" | "confirming" | "settled" | "failed";
 
 export interface TransactionAnnouncement {
   id?: string;
@@ -246,7 +237,6 @@ export const TransactionStatusDrawer: React.FC<TransactionStatusDrawerProps> = (
     loadRecentConfirmedTxs(),
   );
   const [showHistory, setShowHistory] = useState(false);
-
   const activeNetwork = announcement.network || network;
   const stage = resolveTransactionStage(announcement);
   const txHash = announcement.transactionHash?.trim();
@@ -281,6 +271,12 @@ export const TransactionStatusDrawer: React.FC<TransactionStatusDrawerProps> = (
   const activeStepIndex =
     stage && stage !== "failed" ? LIFECYCLE_STEPS.findIndex((s) => s.key === stage) : -1;
 
+  const handleDismiss = () => {
+    onDismiss?.();
+  };
+
+  const canDismiss = Boolean(onDismiss);
+
   return (
     <aside
       aria-label="Live transaction status tracker"
@@ -309,10 +305,10 @@ export const TransactionStatusDrawer: React.FC<TransactionStatusDrawerProps> = (
                 )}
               </div>
             </div>
-            {onDismiss && (
+            {canDismiss && (
               <button
                 type="button"
-                onClick={onDismiss}
+                onClick={handleDismiss}
                 aria-label="Dismiss transaction status"
                 className="p-1 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-zinc-800"
               >
@@ -321,10 +317,7 @@ export const TransactionStatusDrawer: React.FC<TransactionStatusDrawerProps> = (
             )}
           </div>
 
-          <ol
-            aria-label="Transaction lifecycle stages"
-            className="grid grid-cols-4 gap-1.5"
-          >
+          <ol aria-label="Transaction lifecycle stages" className="grid grid-cols-4 gap-1.5">
             {LIFECYCLE_STEPS.map((step, index) => {
               const isCompleted = activeStepIndex > index || stage === "settled";
               const isCurrent = activeStepIndex === index && stage !== "settled";
@@ -362,7 +355,9 @@ export const TransactionStatusDrawer: React.FC<TransactionStatusDrawerProps> = (
               data-testid="active-tx-explorer-link"
               className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
             >
-              <span>View on Stellar Expert ({txHash.slice(0, 8)}...{txHash.slice(-6)})</span>
+              <span>
+                View on Stellar Expert ({txHash.slice(0, 8)}...{txHash.slice(-6)})
+              </span>
               <ExternalLink className="w-3 h-3" />
             </a>
           )}
@@ -370,7 +365,11 @@ export const TransactionStatusDrawer: React.FC<TransactionStatusDrawerProps> = (
       )}
 
       {recentTxs.length > 0 && (
-        <div className={hasActiveTx ? "mt-3 pt-2.5 border-t border-slate-200 dark:border-zinc-800" : ""}>
+        <div
+          className={
+            hasActiveTx ? "mt-3 pt-2.5 border-t border-slate-200 dark:border-zinc-800" : ""
+          }
+        >
           <button
             type="button"
             onClick={() => setShowHistory((prev) => !prev)}

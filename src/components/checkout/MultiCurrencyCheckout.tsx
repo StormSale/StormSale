@@ -2,9 +2,14 @@ import React, { useState, useEffect } from "react";
 import {
   fetchPathPaymentQuote,
   executePathPaymentCheckout,
+  fetchLivePathQuote,
+  executeLivePathPayment,
+  type LivePathQuote,
   type PathPaymentQuote,
   type PathPaymentExecutionReceipt,
 } from "../../lib/pathPayment";
+import { useSafeWeb3 } from "../../context/Web3Context";
+import { signWalletTransaction } from "../../lib/stellar";
 import { ShoppingCart, CheckCircle2, ArrowRight, RefreshCw, Zap, ShieldCheck } from "lucide-react";
 
 export interface CheckoutItem {
@@ -45,14 +50,40 @@ export const DEMO_BUYER_WALLET = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 interface MultiCurrencyCheckoutProps {
   onSuccess?: (receipt: PathPaymentExecutionReceipt) => void;
   buyerAddress?: string;
+  /**
+   * Where the payment is delivered. Live mode (real DEX quotes and a signed
+   * payment) needs an explicit escrow address and a passkey/passphrase
+   * account; otherwise the checkout runs on fixed demo rates and submits nothing.
+   */
   escrowAddress?: string;
+}
+
+function toDisplayQuote(q: LivePathQuote): PathPaymentQuote {
+  return {
+    sourceAsset: q.sourceAsset,
+    destAsset: q.destAsset,
+    destAmount: Number(q.destAmount).toFixed(2),
+    estimatedSourceAmount: q.sourceAmount,
+    sourceMax: q.limit,
+    guaranteedMinimumDest: Number(q.destAmount).toFixed(2),
+    exchangeRate: q.rate,
+    slippageBps: q.slippageBps,
+    path: q.path.map((a) => (a.isNative() ? "XLM" : a.getCode())),
+  };
 }
 
 export const MultiCurrencyCheckout: React.FC<MultiCurrencyCheckoutProps> = ({
   onSuccess,
-  buyerAddress = DEMO_BUYER_WALLET,
-  escrowAddress = DEMO_ADVERTISER_ESCROW,
+  buyerAddress: buyerAddressProp,
+  escrowAddress: escrowAddressProp,
 }) => {
+  const web3 = useSafeWeb3();
+  const canSign = web3?.connectorType === "passkey" || web3?.connectorType === "passphrase";
+  const live = Boolean(canSign && web3?.userAddress && escrowAddressProp);
+  const buyerAddress = live ? web3!.userAddress! : (buyerAddressProp ?? DEMO_BUYER_WALLET);
+  const escrowAddress = escrowAddressProp ?? DEMO_ADVERTISER_ESCROW;
+  const [liveQuote, setLiveQuote] = useState<LivePathQuote | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [selectedItemId, setSelectedItemId] = useState<string>("item-pro-50");
   const [paymentAsset, setPaymentAsset] = useState<"XLM" | "USDC" | "EURC">("XLM");
   const [quote, setQuote] = useState<PathPaymentQuote | null>(null);
@@ -67,32 +98,64 @@ export const MultiCurrencyCheckout: React.FC<MultiCurrencyCheckoutProps> = ({
   useEffect(() => {
     let active = true;
     setLoadingQuote(true);
+    setError(null);
 
-    fetchPathPaymentQuote({
-      sourceAsset: paymentAsset,
-      destAsset: selectedItem.priceAsset,
-      destAmount: selectedItem.priceAmount,
-      slippageBps: 50, // 0.5% max slippage
-    })
+    const request: Promise<PathPaymentQuote> =
+      live && paymentAsset !== selectedItem.priceAsset
+        ? fetchLivePathQuote({
+            sourceAsset: paymentAsset,
+            destAsset: selectedItem.priceAsset,
+            amount: selectedItem.priceAmount,
+            mode: "strict-receive",
+            slippageBps: 50,
+          }).then((q) => {
+            if (active) setLiveQuote(q);
+            return toDisplayQuote(q);
+          })
+        : fetchPathPaymentQuote({
+            sourceAsset: paymentAsset,
+            destAsset: selectedItem.priceAsset,
+            destAmount: selectedItem.priceAmount,
+            slippageBps: 50, // 0.5% max slippage
+          });
+
+    request
       .then((q) => {
         if (active) {
           setQuote(q);
           setLoadingQuote(false);
         }
       })
-      .catch(() => {
-        if (active) setLoadingQuote(false);
+      .catch((err) => {
+        if (active) {
+          setQuote(null);
+          setError(err instanceof Error ? err.message : "Could not get a quote");
+          setLoadingQuote(false);
+        }
       });
 
     return () => {
       active = false;
     };
-  }, [selectedItemId, paymentAsset, selectedItem]);
+  }, [selectedItemId, paymentAsset, selectedItem, live]);
 
   const handleCheckout = async () => {
     if (!quote) return;
     setSubmitting(true);
+    setError(null);
     try {
+      if (live && liveQuote && paymentAsset !== selectedItem.priceAsset) {
+        const walletType = web3!.connectorType as "passkey" | "passphrase";
+        const res = await executeLivePathPayment({
+          account: buyerAddress,
+          destination: escrowAddress,
+          quote: liveQuote,
+          sign: (xdr) => signWalletTransaction(xdr, walletType),
+        });
+        setReceipt(res);
+        onSuccess?.(res);
+        return;
+      }
       const res = await executePathPaymentCheckout({
         buyerAddress,
         sourceAsset: paymentAsset,
@@ -105,6 +168,8 @@ export const MultiCurrencyCheckout: React.FC<MultiCurrencyCheckoutProps> = ({
       if (onSuccess) {
         onSuccess(res);
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Payment failed");
     } finally {
       setSubmitting(false);
     }
@@ -125,10 +190,12 @@ export const MultiCurrencyCheckout: React.FC<MultiCurrencyCheckoutProps> = ({
               data-testid="checkout-success-receipt"
               className="text-xl font-extrabold text-zinc-900 dark:text-white"
             >
-              Path Payment Settled Successfully
+              {receipt.simulated ? "Demo Checkout Complete" : "Path Payment Settled Successfully"}
             </h3>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-              USDC delivered directly to advertiser escrow via Stellar DEX strict send.
+              {receipt.simulated
+                ? "Demo mode: nothing was submitted to the Stellar network."
+                : `${receipt.destAsset} delivered directly to the escrow via a Stellar DEX path payment.`}
             </p>
           </div>
         </div>
@@ -217,6 +284,16 @@ export const MultiCurrencyCheckout: React.FC<MultiCurrencyCheckoutProps> = ({
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
               Pay in XLM using Stellar Path Payments for USDC/EURC goods
             </p>
+            <span
+              data-testid="checkout-mode"
+              className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                live
+                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                  : "bg-amber-500/10 text-amber-700 dark:text-amber-400"
+              }`}
+            >
+              {live ? "Live DEX rates" : "Demo rates · nothing is submitted"}
+            </span>
           </div>
         </div>
         <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 text-[11px] font-bold">
@@ -324,6 +401,16 @@ export const MultiCurrencyCheckout: React.FC<MultiCurrencyCheckoutProps> = ({
           </span>
         </div>
       </div>
+
+      {error && (
+        <p
+          role="alert"
+          data-testid="checkout-error"
+          className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
+        >
+          {error}
+        </p>
+      )}
 
       {/* Submit Button */}
       <button

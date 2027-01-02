@@ -10,6 +10,7 @@ import {
   StrKey,
   xdr,
 } from "@stellar/stellar-sdk";
+import { Buffer } from "buffer";
 import { STELLAR_CONFIG, SUPPORTED_ESCROW_ASSETS } from "../config/stellar";
 import type { SupportedEscrowAssetCode } from "../config/stellar";
 import { CONTRACT_ADDRESSES } from "../config/contracts";
@@ -22,19 +23,12 @@ import type { TwoTierCommissionSplit } from "../types/referral";
 
 export type AuthMode = "passkey" | "passphrase" | "demo";
 /**
- * Legacy connector identifiers still passed by older components/tests.
- * They are accepted at API boundaries for compatibility, but only
- * passkey/passphrase can actually sign; see signWalletTransaction.
+ * How the connected account signs. StormSale signs only with the device key
+ * (passkey-unlocked or recovery passphrase); "demo"/"mock" are sandboxes and
+ * "readonly" watches an address without signing. External wallets
+ * (Freighter, Albedo, xBull, Ledger, WalletConnect) are not supported.
  */
-export type LegacyWalletType =
-  | "freighter"
-  | "albedo"
-  | "xbull"
-  | "ledger"
-  | "mock"
-  | "readonly"
-  | "walletconnect";
-export type WalletType = AuthMode | LegacyWalletType;
+export type WalletType = AuthMode | "mock" | "readonly";
 
 export interface StellarAccountInfo {
   address: string;
@@ -48,496 +42,25 @@ export interface SorobanInvokeResult {
   resultValue?: any;
 }
 
-export type AccountChangeCallback = (address: string, network?: string) => void;
-
-const FREIGHTER_EXTENSION_MISSING_MESSAGE =
-  "Freighter wallet extension is not detected. If on mobile, please use Albedo (Web Wallet) or Demo Account.";
+export type StellarNetworkName = "TESTNET" | "PUBLIC";
 
 /**
- * Checks if the Freighter wallet extension is installed and available in the browser.
- * The API is imported lazily so tests/configurations that only exercise other
- * connectors do not require every Freighter export at module load time.
- */
-export async function checkFreighterInstalled(): Promise<boolean> {
-  try {
-    const freighter = await import("@stellar/freighter-api");
-    const result = await freighter.isConnected();
-    return Boolean(result && !result.error);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Requests access from Freighter wallet and returns the active public key.
- */
-export async function connectFreighterWallet(): Promise<string> {
-  const isInstalled = await checkFreighterInstalled();
-  if (!isInstalled) {
-    throw new Error(FREIGHTER_EXTENSION_MISSING_MESSAGE);
-  }
-
-  const freighter = await import("@stellar/freighter-api");
-  const allowed = await freighter.isAllowed();
-  if (!allowed || allowed.error || !allowed.isAllowed) {
-    await freighter.setAllowed();
-  }
-
-  const access = await freighter.requestAccess();
-  if (access.error) {
-    throw new Error(
-      typeof access.error === "string" ? access.error : access.error.message || "Freighter access failed",
-    );
-  }
-
-  const addressResult = await freighter.getAddress();
-  if (addressResult.error || !addressResult.address) {
-    throw new Error(
-      typeof addressResult.error === "string"
-        ? addressResult.error
-        : addressResult.error?.message || "Failed to retrieve address from Freighter",
-    );
-  }
-
-  return addressResult.address;
-}
-
-/**
- * Connects to Albedo - Universal Web & Mobile Stellar Wallet.
- * Works on all iOS, Android, and Desktop browsers without extensions.
- */
-export async function connectAlbedoWallet(): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const width = 500;
-    const height = 700;
-    const left = window.screenLeft + (window.outerWidth - width) / 2;
-    const top = window.screenTop + (window.outerHeight - height) / 2;
-
-    const popup = window.open(
-      "https://albedo.link/confirm?intent=public_key",
-      "albedo_auth",
-      `width=${width},height=${height},top=${top},left=${left},status=no,resizable=yes`,
-    );
-
-    if (!popup) {
-      return reject(
-        new Error(
-          "Albedo window was blocked by your browser popup blocker. Please allow popups for this site.",
-        ),
-      );
-    }
-
-    const handler = (event: MessageEvent) => {
-      if (event.origin !== "https://albedo.link") return;
-      const data = event.data;
-      if (data && data.intent === "public_key") {
-        window.removeEventListener("message", handler);
-        if (data.pubkey) {
-          resolve(data.pubkey);
-        } else if (data.error) {
-          reject(new Error(data.error.message || "Albedo login was canceled."));
-        }
-      }
-    };
-
-    window.addEventListener("message", handler);
-
-    const checkClosed = setInterval(() => {
-      if (popup.closed) {
-        clearInterval(checkClosed);
-        window.removeEventListener("message", handler);
-      }
-    }, 1000);
-  });
-}
-
-/**
- * Signs a transaction with Freighter. Kept as an exported named helper for
- * compatibility with callers/tests that stub it at the Stellar boundary.
- */
-export async function signFreighterTransaction(
-  preparedXdr: string,
-  options: { networkPassphrase?: string } = {},
-): Promise<any> {
-  const freighter = await import("@stellar/freighter-api");
-  if (typeof (freighter as any).signTransaction !== "function") {
-    throw new Error("Freighter signing is not available.");
-  }
-  return await (freighter as any).signTransaction(preparedXdr, {
-    networkPassphrase: options.networkPassphrase || STELLAR_CONFIG.networkPassphrase,
-  });
-}
-
-/**
- * Signs a transaction with Albedo web popup.
- */
-export async function signAlbedoTransaction(
-  xdrBase64: string,
-  network: string = "testnet",
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const width = 500;
-    const height = 700;
-    const left = window.screenLeft + (window.outerWidth - width) / 2;
-    const top = window.screenTop + (window.outerHeight - height) / 2;
-
-    const popup = window.open(
-      `https://albedo.link/confirm?intent=tx&xdr=${encodeURIComponent(xdrBase64)}&network=${encodeURIComponent(network)}`,
-      "albedo_tx",
-      `width=${width},height=${height},top=${top},left=${left},status=no,resizable=yes`,
-    );
-
-    if (!popup) {
-      return reject(new Error("Albedo signature popup was blocked."));
-    }
-
-    const handler = (event: MessageEvent) => {
-      if (event.origin !== "https://albedo.link") return;
-      const data = event.data;
-      if (data && data.intent === "tx") {
-        window.removeEventListener("message", handler);
-        if (data.signed_envelope_xdr) {
-          resolve(data.signed_envelope_xdr);
-        } else if (data.error) {
-          reject(new Error(data.error.message || "Transaction signature declined in Albedo."));
-        }
-      }
-    };
-
-    window.addEventListener("message", handler);
-
-    const checkClosed = setInterval(() => {
-      if (popup.closed) {
-        clearInterval(checkClosed);
-        window.removeEventListener("message", handler);
-      }
-    }, 1000);
-  });
-}
-
-/**
- * Connects to xBull wallet (extension / web).
- */
-export async function connectXbullWallet(): Promise<string> {
-  const xbull = (window as any).xBullSDK || (window as any).xbull;
-  if (!xbull) {
-    throw new Error(
-      "xBull wallet extension is not installed. Please install xBull from https://xbull.app or use Albedo on mobile.",
-    );
-  }
-  try {
-    const address = await (typeof xbull.getPublicKey === "function"
-      ? xbull.getPublicKey()
-      : xbull.getAddress?.());
-    if (!address || typeof address !== "string") {
-      throw new Error("xBull did not return a public key.");
-    }
-    return address;
-  } catch (err: any) {
-    throw new Error(err.message || "xBull connection failed.", { cause: err });
-  }
-}
-
-/**
- * Retrieves the current connected network from Freighter.
- */
-export async function getCurrentNetwork(): Promise<string> {
-  try {
-    const freighter = await import("@stellar/freighter-api");
-    const netResult = await freighter.getNetwork();
-    if (netResult.error) return STELLAR_CONFIG.network;
-    return netResult.network || STELLAR_CONFIG.network;
-  } catch {
-    return STELLAR_CONFIG.network;
-  }
-}
-
-function attachAccountChangeDomListeners(check: () => void): () => void {
-  if (typeof window === "undefined") return () => {};
-  const onFocus = () => check();
-  const onVisibilityChange = () => {
-    if (typeof document === "undefined" || document.visibilityState === "visible") {
-      check();
-    }
-  };
-  window.addEventListener("focus", onFocus);
-  if (typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", onVisibilityChange);
-  }
-  return () => {
-    window.removeEventListener("focus", onFocus);
-    if (typeof document !== "undefined") {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    }
-  };
-}
-
-/**
- * Subscribes to live Freighter account changes.
- *
- * Uses Freighter's `WatchWalletChanges` polling watcher in browsers and also
- * re-checks `getAddress()`/`getNetwork()` when the tab regains focus or becomes
- * visible again. The returned cleanup stops the watcher and removes DOM
- * listeners so switching connectors/unmounting never leaks background polls.
- */
-export function subscribeToFreighterAccountChanges(
-  onChange: AccountChangeCallback,
-): () => void {
-  let stopped = false;
-  let lastAddress = "";
-  let lastNetwork = "";
-  let watcher: { stop?: () => void } | null = null;
-
-  const emit = (rawAddress: unknown, rawNetwork?: unknown) => {
-    if (stopped) return;
-    const address = typeof rawAddress === "string" ? rawAddress.trim() : "";
-    const network = typeof rawNetwork === "string" ? rawNetwork.trim() : "";
-    if (!address) return;
-    const addressChanged = address !== lastAddress;
-    const networkChanged = Boolean(network) && network !== lastNetwork;
-    if (!addressChanged && !networkChanged) return;
-    lastAddress = address;
-    if (network) lastNetwork = network;
-    onChange(address, network || undefined);
-  };
-
-  const checkAddress = async () => {
-    if (stopped) return;
-    try {
-      const freighter = (await import("@stellar/freighter-api")) as any;
-      if (stopped) return;
-      if (typeof freighter.getAddress !== "function") return;
-      const addressResult = await freighter.getAddress();
-      if (stopped || !addressResult) return;
-      if (typeof addressResult === "object" && addressResult.error) return;
-      const address =
-        typeof addressResult === "string" ? addressResult : addressResult.address;
-      if (!address) return;
-
-      let network: string | undefined;
-      if (typeof freighter.getNetwork === "function") {
-        try {
-          const netResult = await freighter.getNetwork();
-          if (typeof netResult === "string") {
-            network = netResult;
-          } else if (netResult && !netResult.error && netResult.network) {
-            network = netResult.network;
-          }
-        } catch {
-          // Network refresh is best-effort; the account change still applies.
-        }
-      }
-      emit(address, network);
-    } catch {
-      // The extension may be temporarily unavailable; focus checks are best-effort.
-    }
-  };
-
-  const removeDomListeners = attachAccountChangeDomListeners(() => {
-    void checkAddress();
-  });
-
-  void (async () => {
-    try {
-      const freighter = (await import("@stellar/freighter-api")) as any;
-      if (stopped) return;
-      const WatchWalletChanges = freighter.WatchWalletChanges;
-      if (typeof WatchWalletChanges !== "function") return;
-      const instance = new WatchWalletChanges();
-      if (stopped) {
-        try {
-          instance.stop?.();
-        } catch {
-          // ignore
-        }
-        return;
-      }
-      watcher = instance;
-      const watchResult = instance.watch((params: any) => {
-        if (stopped || !params || params.error) return;
-        emit(params.address, params.network);
-      });
-      if (watchResult?.error) {
-        try {
-          instance.stop?.();
-        } catch {
-          // ignore
-        }
-        watcher = null;
-      }
-    } catch {
-      // Focus/visibility re-checks remain available when the watcher cannot start.
-    }
-  })();
-
-  return () => {
-    stopped = true;
-    removeDomListeners();
-    try {
-      watcher?.stop?.();
-    } catch {
-      // ignore
-    }
-    watcher = null;
-  };
-}
-
-async function resolveAlbedoCurrentAddress(): Promise<string | null> {
-  if (typeof window === "undefined") return null;
-  const win = window as any;
-  const provider = win.albedo || win.albedoApi;
-  if (provider) {
-    try {
-      const getter = provider.getAddress || provider.getPublicKey || provider.publicKey;
-      if (typeof getter === "function") {
-        const result = await getter.call(provider);
-        if (typeof result === "string" && result.trim()) return result.trim();
-        if (result && typeof result === "object") {
-          const address = result.address || result.pubkey || result.publicKey;
-          if (typeof address === "string" && address.trim()) return address.trim();
-        }
-      } else if (typeof getter === "string" && getter.trim()) {
-        return getter.trim();
-      }
-    } catch {
-      // Provider lookup is best-effort.
-    }
-  }
-
-  // Albedo sessions created by its web intent SDK are stored as
-  // `albedo_session_<id>` with JSON containing { pubkey, valid_until }.
-  const storages: Storage[] = [];
-  try {
-    if (win.sessionStorage) storages.push(win.sessionStorage);
-  } catch {
-    // ignore inaccessible storage
-  }
-  try {
-    if (win.localStorage) storages.push(win.localStorage);
-  } catch {
-    // ignore inaccessible storage
-  }
-  for (const storage of storages) {
-    try {
-      const direct = storage.getItem("albedo_public_key") || storage.getItem("albedo_current_address");
-      if (direct && direct.trim()) return direct.trim();
-      let best: { pubkey: string; validUntil: number } | null = null;
-      for (let i = 0; i < storage.length; i++) {
-        const key = storage.key(i);
-        if (!key || !key.startsWith("albedo_session_")) continue;
-        const raw = storage.getItem(key);
-        if (!raw) continue;
-        try {
-          const parsed = JSON.parse(raw);
-          const pubkey = parsed?.pubkey || parsed?.publicKey || parsed?.address;
-          const validUntil = Number(parsed?.valid_until ?? parsed?.validUntil ?? 0);
-          if (typeof pubkey === "string" && pubkey.trim()) {
-            if (!best || validUntil > best.validUntil) {
-              best = { pubkey: pubkey.trim(), validUntil };
-            }
-          }
-        } catch {
-          // Ignore malformed session entries.
-        }
-      }
-      if (best) return best.pubkey;
-    } catch {
-      // ignore storage errors
-    }
-  }
-  return null;
-}
-
-/**
- * Subscribes to Albedo account changes.
- *
- * Albedo's web wallet does not expose an official account-change event API,
- * so this re-checks the active Albedo account when the tab regains focus or
- * becomes visible again. The returned cleanup removes those listeners.
- */
-export function subscribeToAlbedoAccountChanges(
-  onChange: AccountChangeCallback,
-  resolveAddress: () => Promise<string | null> = resolveAlbedoCurrentAddress,
-): () => void {
-  let stopped = false;
-  let lastAddress = "";
-
-  const checkAddress = async () => {
-    if (stopped) return;
-    try {
-      const address = await resolveAddress();
-      if (stopped || !address) return;
-      const normalized = address.trim();
-      if (!normalized || normalized === lastAddress) return;
-      lastAddress = normalized;
-      onChange(normalized);
-    } catch {
-      // Best-effort focus refresh.
-    }
-  };
-
-  const removeDomListeners = attachAccountChangeDomListeners(() => {
-    void checkAddress();
-  });
-
-  return () => {
-    stopped = true;
-    removeDomListeners();
-  };
-}
-
-/**
- * Unified cryptographic transaction signing dispatcher
- * (Passkey / Passphrase / Freighter / Albedo / xBull / Ledger / Demo).
+ * Unified cryptographic transaction signing dispatcher (Passkey / Passphrase / Demo).
  */
 export async function signWalletTransaction(
   preparedXdr: string,
   walletType: WalletType,
+  signerAddress?: string,
 ): Promise<string> {
-  if (walletType === "freighter") {
-    const signResult = await signFreighterTransaction(preparedXdr, {
-      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
-    });
-    if (
-      !signResult ||
-      (typeof signResult === "object" && "error" in signResult && signResult.error)
-    ) {
-      const error: any = (signResult as any)?.error;
-      throw new Error(
-        typeof error === "string" ? error : error?.message || "User declined transaction in Freighter.",
-      );
-    }
-    const signedXdr =
-      typeof signResult === "string"
-        ? signResult
-        : (signResult as any).signedTxXdr || (signResult as any).signedXdr;
-    if (!signedXdr) throw new Error("No signed transaction XDR returned from Freighter.");
-    return signedXdr;
-  }
-  if (walletType === "albedo") {
-    const netParam = STELLAR_CONFIG.network.toLowerCase() === "public" ? "public" : "testnet";
-    return await signAlbedoTransaction(preparedXdr, netParam);
-  }
-  if (walletType === "xbull") {
-    const xbull = (window as any).xBullSDK || (window as any).xbull;
-    if (!xbull) throw new Error("xBull extension is not available.");
-    if (typeof xbull.signXDR !== "function") {
-      throw new Error("xBull signing is not available in this build.");
-    }
-    return await xbull.signXDR(preparedXdr);
-  }
-  if (walletType === "ledger") {
-    const { signLedgerTransaction } = await import("./ledgerBridge");
-    return await signLedgerTransaction(preparedXdr);
-  }
   if (walletType === "passkey") {
-    const { signXdrWithPasskey } = await import("./passkeySigner");
-    return await signXdrWithPasskey(preparedXdr, STELLAR_CONFIG.networkPassphrase);
+    const { signXdrWithPasskey, getActivePasskeyAccount } = await import("./passkeySigner");
+    const targetAddress = signerAddress ?? getActivePasskeyAccount() ?? undefined;
+    return await signXdrWithPasskey(preparedXdr, STELLAR_CONFIG.networkPassphrase, targetAddress);
   }
   if (walletType === "passphrase") {
     const { loadPassphraseFromVault, deriveKeypairFromPassphrase } =
       await import("./passphraseVault");
-    const entry = await loadPassphraseFromVault();
+    const entry = await loadPassphraseFromVault(signerAddress);
     if (!entry) {
       throw new Error(
         "No passphrase vault entry found. Unlock or restore your passphrase account and retry.",
@@ -546,6 +69,9 @@ export async function signWalletTransaction(
     const keypair = await deriveKeypairFromPassphrase(entry.passphrase);
     if (keypair.publicKey() !== entry.stellarAddress) {
       throw new Error("Passphrase vault entry does not match its Stellar address.");
+    }
+    if (signerAddress && entry.stellarAddress !== signerAddress) {
+      throw new Error("Passphrase vault entry does not match the selected Stellar account.");
     }
     const tx = TransactionBuilder.fromXDR(preparedXdr, STELLAR_CONFIG.networkPassphrase);
     tx.sign(keypair);
@@ -556,36 +82,111 @@ export async function signWalletTransaction(
     return preparedXdr;
   }
   throw new Error(
-    `Wallet type "${walletType}" cannot sign. Connect with Freighter, Albedo, xBull, Ledger, Passkey, or Passphrase and retry.`,
+    `Sign-in method "${walletType}" cannot sign. Sign in with your passkey or recovery passphrase and retry.`,
   );
+}
+
+export type HorizonAccountState = "active" | "unfunded" | "offline";
+
+export interface XlmBalanceResult {
+  state: HorizonAccountState;
+  balance: string;
+}
+
+export interface AssetBalancesResult {
+  state: HorizonAccountState;
+  balances: Record<SupportedEscrowAssetCode, string>;
+}
+
+interface HorizonAccountData {
+  balances: HorizonAccountBalance[];
+}
+
+export function parseHorizonAccountState(status?: number): HorizonAccountState {
+  if (status === 404) return "unfunded";
+  if (typeof status === "number" && status >= 200 && status < 300) return "active";
+  return "offline";
+}
+
+interface HorizonAccountFetch {
+  state: HorizonAccountState;
+  data: HorizonAccountData | null;
+  /** Human-readable reason when state is "offline". */
+  error?: string;
+}
+
+async function fetchHorizonAccountData(address: string): Promise<HorizonAccountFetch> {
+  try {
+    const response = await rpcFallbackManager.executeHorizonFetchWithFallback(
+      (horizonBaseUrl) => `${horizonBaseUrl}/accounts/${address}`,
+    );
+    const state = parseHorizonAccountState(response.status);
+    if (state !== "active") {
+      return {
+        state,
+        data: null,
+        error: state === "offline" ? `Horizon request failed: HTTP ${response.status}` : undefined,
+      };
+    }
+    const payload = (await response.json()) as HorizonAccountData | null;
+    if (
+      !payload ||
+      typeof payload !== "object" ||
+      !Array.isArray(payload.balances) ||
+      payload.balances.some(
+        (entry) =>
+          !entry ||
+          typeof entry !== "object" ||
+          (entry.balance !== undefined && typeof entry.balance !== "string"),
+      )
+    ) {
+      return { state: "offline", data: null, error: "Horizon returned a malformed account." };
+    }
+    return { state: "active", data: payload };
+  } catch (error) {
+    console.warn("Error fetching Horizon account:", error);
+    return {
+      state: "offline",
+      data: null,
+      error: error instanceof Error ? error.message : "Horizon is unreachable.",
+    };
+  }
+}
+
+export interface HorizonFetchOptions {
+  /** Throw when Horizon is unreachable instead of returning a zero balance. */
+  throwOnError?: boolean;
+}
+
+export async function fetchXlmBalanceWithState(
+  address: string,
+  options?: HorizonFetchOptions,
+): Promise<XlmBalanceResult> {
+  const { state, data, error } = await fetchHorizonAccountData(address);
+  if (state === "unfunded") {
+    return { state, balance: "0.0000000 (Unfunded)" };
+  }
+  if (state === "offline") {
+    if (options?.throwOnError) throw new Error(error ?? "Horizon is unreachable.");
+    return { state, balance: "0.00" };
+  }
+  const nativeBalance = data?.balances.find((b) => b.asset_type === "native");
+  return {
+    state,
+    balance: nativeBalance?.balance ? parseFloat(nativeBalance.balance).toFixed(4) : "0.0000",
+  };
 }
 
 /**
  * Queries the Stellar Horizon API for the account's XLM balance with silent multi-endpoint failover.
  */
-export async function fetchXlmBalance(address: string): Promise<string> {
-  try {
-    const response = await rpcFallbackManager.executeHorizonFetchWithFallback(
-      (horizonBaseUrl) => `${horizonBaseUrl}/accounts/${address}`,
-    );
-    if (!response.ok) {
-      if (response.status === 404) {
-        return "0.0000000 (Unfunded)";
-      }
-      return "0.00";
-    }
-    const data = await response.json();
-    const nativeBalance = data.balances?.find((b: any) => b.asset_type === "native");
-    return nativeBalance ? parseFloat(nativeBalance.balance).toFixed(4) : "0.0000";
-  } catch (error) {
-    console.warn("Error fetching Horizon account balance:", error);
-    return "0.00";
-  }
+export async function fetchXlmBalance(
+  address: string,
+  options?: HorizonFetchOptions,
+): Promise<string> {
+  return (await fetchXlmBalanceWithState(address, options)).balance;
 }
 
-/**
- * Queries the Stellar Horizon API for all supported escrow assets (XLM, USDC, EURC).
- */
 /**
  * Helper to convert decimal amount string/number to BigInt stroops/units at given decimal precision
  * without floating-point inaccuracies.
@@ -604,41 +205,56 @@ export function parseUnitsToBigInt(amount: number | string, decimals: number = 7
   return BigInt(combined);
 }
 
+export async function fetchAssetBalancesWithState(
+  address: string,
+  options?: HorizonFetchOptions,
+): Promise<AssetBalancesResult> {
+  const { state, data, error } = await fetchHorizonAccountData(address);
+  if (state === "offline" && options?.throwOnError) {
+    throw new Error(error ?? "Horizon is unreachable.");
+  }
+  if (state !== "active") {
+    return {
+      state,
+      balances: { XLM: "0.00", USDC: "0.00", EURC: "0.00" },
+    };
+  }
+
+  const balances = data?.balances ?? [];
+
+  const native = balances.find((b) => b.asset_type === "native");
+  const usdc = balances.find(
+    (b) =>
+      b.asset_code === "USDC" &&
+      (!SUPPORTED_ESCROW_ASSETS.USDC.issuer ||
+        b.asset_issuer === SUPPORTED_ESCROW_ASSETS.USDC.issuer),
+  );
+
+  const eurc = balances.find(
+    (b) =>
+      b.asset_code === "EURC" &&
+      (!SUPPORTED_ESCROW_ASSETS.EURC.issuer ||
+        b.asset_issuer === SUPPORTED_ESCROW_ASSETS.EURC.issuer),
+  );
+
+  return {
+    state,
+    balances: {
+      XLM: native?.balance ? parseFloat(native.balance).toFixed(4) : "0.00",
+      USDC: usdc?.balance ? parseFloat(usdc.balance).toFixed(2) : "0.00",
+      EURC: eurc?.balance ? parseFloat(eurc.balance).toFixed(2) : "0.00",
+    },
+  };
+}
+
+/**
+ * Queries the Stellar Horizon API for all supported escrow assets (XLM, USDC, EURC).
+ */
 export async function fetchAssetBalances(
   address: string,
+  options?: HorizonFetchOptions,
 ): Promise<Record<SupportedEscrowAssetCode, string>> {
-  try {
-    const response = await fetch(`${STELLAR_CONFIG.horizonUrl}/accounts/${address}`);
-    if (!response.ok) {
-      return { XLM: "0.00", USDC: "0.00", EURC: "0.00" };
-    }
-    const data = await response.json();
-    const balances = data.balances || [];
-
-    const native = balances.find((b: any) => b.asset_type === "native");
-    const usdc = balances.find(
-      (b: any) =>
-        b.asset_code === "USDC" &&
-        (!SUPPORTED_ESCROW_ASSETS.USDC.issuer ||
-          b.asset_issuer === SUPPORTED_ESCROW_ASSETS.USDC.issuer),
-    );
-
-    const eurc = balances.find(
-      (b: any) =>
-        b.asset_code === "EURC" &&
-        (!SUPPORTED_ESCROW_ASSETS.EURC.issuer ||
-          b.asset_issuer === SUPPORTED_ESCROW_ASSETS.EURC.issuer),
-    );
-
-    return {
-      XLM: native ? parseFloat(native.balance).toFixed(4) : "0.00",
-      USDC: usdc ? parseFloat(usdc.balance).toFixed(2) : "0.00",
-      EURC: eurc ? parseFloat(eurc.balance).toFixed(2) : "0.00",
-    };
-  } catch (error) {
-    console.warn("Error fetching multi-asset Horizon balances:", error);
-    return { XLM: "0.00", USDC: "0.00", EURC: "0.00" };
-  }
+  return (await fetchAssetBalancesWithState(address, options)).balances;
 }
 
 export const stellarOperations = {
@@ -649,15 +265,20 @@ export const stellarOperations = {
     scValArgs: xdr.ScVal[],
     walletType: WalletType = "passkey",
     contractIdOverride?: string,
+    onSubmitted?: (txHash: string) => void,
   ): Promise<SorobanInvokeResult> =>
-    invokeSorobanMethod(callerAddress, methodName, scValArgs, walletType, contractIdOverride),
+    invokeSorobanMethod(
+      callerAddress,
+      methodName,
+      scValArgs,
+      walletType,
+      contractIdOverride,
+      onSubmitted,
+    ),
 };
 
 const ALLOWANCE_LEDGER_OFFSET = 100_000;
 
-/**
- * Queries the token allowance granted to the contract for a given owner and asset.
- */
 async function getAllowanceExpirationLedger(server: rpc.Server): Promise<number> {
   const latest = await server.getLatestLedger();
   if (typeof latest?.sequence !== "number") {
@@ -679,7 +300,7 @@ export async function approveTokenAllowance(
 ): Promise<{ success: boolean; txHash: string }> {
   const amountStroops = parseUnitsToBigInt(amount, decimals);
 
-  if (walletType === "demo" || walletType === "mock") {
+  if (walletType === "demo") {
     return {
       success: true,
       txHash: "SIM_ALLOWANCE_" + Math.random().toString(36).substring(2, 10).toUpperCase(),
@@ -831,6 +452,8 @@ export function calculateSpendableBalance(
 /** Minimal shape of a Horizon account balance entry. */
 interface HorizonAccountBalance {
   asset_type?: string;
+  asset_code?: string;
+  asset_issuer?: string;
   balance?: string;
   selling_liabilities?: string;
 }
@@ -1159,15 +782,36 @@ export async function resolveRecipient(
   }
 }
 
+export const FRIENDBOT_REQUEST_TIMEOUT_MS = 15_000;
+
 /**
  * Helper to request friendbot testnet XLM funding for new testnet accounts.
  */
-export async function fundTestnetAccount(address: string): Promise<boolean> {
+export async function fundTestnetAccount(
+  address: string,
+  options?: { onTimeout?: () => void },
+): Promise<boolean> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const response = await fetch(`https://friendbot.stellar.org?addr=${address}`);
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        options?.onTimeout?.();
+        reject(new Error("Friendbot request timed out"));
+      }, FRIENDBOT_REQUEST_TIMEOUT_MS);
+    });
+    const response = await Promise.race([
+      fetch(`https://friendbot.stellar.org?addr=${address}`, {
+        signal: controller.signal,
+      }),
+      timeoutPromise,
+    ]);
     return response.ok;
   } catch {
     return false;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -1179,13 +823,46 @@ export function getSorobanRpcServer(): rpc.Server {
 }
 
 /**
+ * Returns true if an error represents a user wallet signature rejection or
+ * an on-chain contract/host error that must fail fast without retrying.
+ */
+export function isNonRetryableSorobanError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  return /Error\(Contract,\s*#\d+\)|HostError|reverted on ledger|user\s*(rejected|declined|denied|cancel)|cancel(l)?ed|rejected|declined/i.test(
+    message,
+  );
+}
+
+/**
+ * Detects Stellar/Soroban `tx_bad_seq` (`txBadSeq`) errors from either
+ * `sendTransaction` `errorResult` XDR or thrown error messages.
+ */
+export function isTxBadSeqError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof err === "object" && err !== null) {
+    const maybeResult = err as { result?: () => { switch?: () => { name?: string } } };
+    try {
+      if (maybeResult.result?.()?.switch?.()?.name === "txBadSeq") {
+        return true;
+      }
+    } catch {
+      // Ignore malformed XDR shapes and fall back to string matching
+    }
+  }
+  const text =
+    err instanceof Error ? err.message : typeof err === "string" ? err : JSON.stringify(err);
+  return /tx_bad_seq|txBadSeq/i.test(text || "");
+}
+
+/**
  * Core Soroban Contract Invocation Engine:
  * 1. Fetches caller account sequence from Soroban RPC.
  * 2. Builds preliminary transaction with contract call.
  * 3. Simulates transaction to resolve footprint, resource fees, and auth.
  * 4. Assembles transaction with simulation response.
- * 5. Signs transaction via active Stellar wallet (Freighter / Albedo / xBull).
- * 6. Submits to Soroban RPC and polls ledger until confirmed.
+ * 5. Signs the transaction with the account key (passkey or passphrase).
+ * 6. Submits to Soroban RPC (retrying once with a fresh account sequence on `tx_bad_seq`)
+ *    and polls ledger until confirmed.
  */
 export async function invokeSorobanMethod(
   callerAddress: string,
@@ -1193,9 +870,15 @@ export async function invokeSorobanMethod(
   scValArgs: xdr.ScVal[],
   walletType: WalletType = "passkey",
   contractIdOverride?: string,
+  /**
+   * Called with the tx hash as soon as submission is accepted, before
+   * confirmation polling — callers persisting recovery evidence must not
+   * wait for the receipt (the page may die while polling).
+   */
+  onSubmitted?: (txHash: string) => void,
 ): Promise<SorobanInvokeResult> {
-  // If demo/mock sandbox is active, return simulated success
-  if (walletType === "demo" || walletType === "mock") {
+  // If demo sandbox is active, return simulated success
+  if (walletType === "demo") {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1205,6 +888,8 @@ export async function invokeSorobanMethod(
     };
   }
 
+  // Fail fast with a clear message instead of a confusing simulation error.
+
   const targetContractId = contractIdOverride || STELLAR_CONFIG.contractId;
 
   addErrorBreadcrumb("contract.invoke", `Invoking ${methodName}`, {
@@ -1213,55 +898,100 @@ export async function invokeSorobanMethod(
     walletType,
   });
 
-  // 1-5. Fetch account, simulate and assemble transaction with silent RPC failover
-  let preparedTx: any;
-  try {
-    const { preliminaryTx, simResponse } = await rpcFallbackManager.executeWithFallback(
-      async (activeServer) => {
-        const account = await activeServer.getAccount(callerAddress);
-        const contract = new Contract(targetContractId);
-        const callOp = contract.call(methodName, ...scValArgs);
-        const preliminaryTx = new TransactionBuilder(account, {
-          fee: BASE_FEE,
-          networkPassphrase: STELLAR_CONFIG.networkPassphrase,
-        })
-          .addOperation(callOp)
-          .setTimeout(60)
-          .build();
+  let sendResponse: any;
+  const maxSubmissionAttempts = 2;
 
-        const simResponse = await activeServer.simulateTransaction(preliminaryTx);
-        return { preliminaryTx, simResponse };
-      },
-    );
+  for (let attempt = 0; attempt < maxSubmissionAttempts; attempt++) {
+    // 1-5. Fetch account, simulate and assemble transaction with silent RPC failover
+    let preparedTx: any;
+    try {
+      const { preliminaryTx, simResponse } = await rpcFallbackManager.executeWithFallback(
+        async (activeServer) => {
+          const account = await activeServer.getAccount(callerAddress);
+          const contract = new Contract(targetContractId);
+          const callOp = contract.call(methodName, ...scValArgs);
+          const preliminaryTx = new TransactionBuilder(account, {
+            fee: BASE_FEE,
+            networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+          })
+            .addOperation(callOp)
+            .setTimeout(60)
+            .build();
 
-    if (rpc.Api.isSimulationError(simResponse)) {
-      throw new Error(`Soroban simulation failed: ${simResponse.error}`);
+          const simResponse = await activeServer.simulateTransaction(preliminaryTx);
+          return { preliminaryTx, simResponse };
+        },
+      );
+
+      if (rpc.Api.isSimulationError(simResponse)) {
+        throw new Error(`Soroban simulation failed: ${simResponse.error}`);
+      }
+
+      preparedTx = rpc.assembleTransaction(preliminaryTx, simResponse).build();
+    } catch (err: any) {
+      throw new Error(
+        `Soroban invocation preparation failed for ${callerAddress}: ${err?.message || err}`,
+        { cause: err },
+      );
     }
 
-    preparedTx = rpc.assembleTransaction(preliminaryTx, simResponse).build();
-  } catch (err: any) {
-    throw new Error(
-      `Soroban invocation preparation failed for ${callerAddress}: ${err?.message || err}`,
-      { cause: err },
+    // 6. Sign transaction via the unified cryptographic signer (Passkey / Passphrase)
+    const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType, callerAddress);
+    const { verifyTransactionSignature } = await import("./passkeySigner");
+    const signedTx = verifyTransactionSignature(
+      signedXdr,
+      STELLAR_CONFIG.networkPassphrase,
+      callerAddress,
     );
-  }
+    if (Buffer.compare(Buffer.from(signedTx.hash()), Buffer.from(preparedTx.hash())) !== 0) {
+      throw new Error("Signed transaction hash mismatch; aborting submission.");
+    }
 
-  // 6. Sign transaction via the unified cryptographic signer (Passkey / Passphrase)
-  const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType);
-  const signedTx = TransactionBuilder.fromXDR(signedXdr, STELLAR_CONFIG.networkPassphrase);
+    // 7. Submit transaction to Soroban RPC with silent fallback
+    try {
+      sendResponse = await rpcFallbackManager.executeWithFallback(async (activeServer) => {
+        return await activeServer.sendTransaction(signedTx);
+      });
+    } catch (submitErr: any) {
+      if (attempt === 0 && !isNonRetryableSorobanError(submitErr) && isTxBadSeqError(submitErr)) {
+        addErrorBreadcrumb("contract.retry", `Retrying ${methodName} after tx_bad_seq`, {
+          method: methodName,
+          attempt: attempt + 1,
+        });
+        continue;
+      }
+      throw submitErr;
+    }
 
-  // 7. Submit transaction to Soroban RPC with silent fallback
-  const sendResponse = await rpcFallbackManager.executeWithFallback(async (activeServer) => {
-    return await activeServer.sendTransaction(signedTx);
-  });
-  if (sendResponse.status === "ERROR") {
-    throw new Error(`Failed to submit transaction: ${JSON.stringify(sendResponse.errorResult)}`);
+    if (sendResponse.status === "ERROR") {
+      const errorDetail = sendResponse.errorResult;
+      if (
+        attempt === 0 &&
+        !isNonRetryableSorobanError(errorDetail) &&
+        isTxBadSeqError(errorDetail)
+      ) {
+        addErrorBreadcrumb("contract.retry", `Retrying ${methodName} after tx_bad_seq`, {
+          method: methodName,
+          attempt: attempt + 1,
+        });
+        continue;
+      }
+      throw new Error(`Failed to submit transaction: ${JSON.stringify(errorDetail)}`);
+    }
+
+    break;
   }
 
   // 8. Poll for ledger confirmation with silent fallback
   const txHash = sendResponse.hash;
   if (!txHash) {
     throw new Error("Soroban submission returned no transaction hash; not confirmed on-chain.");
+  }
+  // Persist recovery evidence before the confirmation-polling window.
+  try {
+    onSubmitted?.(txHash);
+  } catch {
+    // Evidence persistence is best-effort here; never fail a submitted tx.
   }
   let attempts = 0;
   const maxAttempts = 25;
@@ -1303,6 +1033,66 @@ export async function invokeSorobanMethod(
 }
 
 /**
+ * Resolves a creation transaction on the configured deployment and returns
+ * the campaign id it confirmed, or null when the tx is not a successful
+ * create (unknown/failed/unreadable return value). Manual tier recovery
+ * uses this so a schedule is only attached to the campaign the recorded
+ * creation tx actually created — never to an id entered on trust.
+ */
+const CAMPAIGN_CREATION_ENTRYPOINTS = new Set(["create_campaign", "create_targeted_campaign"]);
+
+/**
+ * True only when the envelope invokes a campaign-creation entrypoint on
+ * the deployment escrow contract. A successful tx returning a number is
+ * not enough: any other contract/function could return a value that
+ * parses as a campaign id.
+ */
+export function isCampaignCreationEnvelope(
+  envelope: xdr.TransactionEnvelope,
+  contractId: string = STELLAR_CONFIG.contractId,
+): boolean {
+  try {
+    const operations =
+      envelope.type === "envelopeTypeTxFeeBump"
+        ? envelope.feeBump.tx.innerTx.v1.tx.operations
+        : envelope.type === "envelopeTypeTx"
+          ? envelope.v1.tx.operations
+          : [];
+    return operations.some((operation) => {
+      if (operation.body.type !== "invokeHostFunction") return false;
+      const hostFunction = operation.body.invokeHostFunctionOp.hostFunction;
+      if (hostFunction.type !== "hostFunctionTypeInvokeContract") return false;
+      const invocation = hostFunction.invokeContract;
+      const invokedContract = Address.fromScAddress(invocation.contractAddress).toString();
+      return (
+        invokedContract === contractId &&
+        CAMPAIGN_CREATION_ENTRYPOINTS.has(String(invocation.functionName))
+      );
+    });
+  } catch {
+    return false;
+  }
+}
+
+export async function verifyCampaignCreationTx(
+  txHash: string,
+): Promise<{ campaignId: number } | null> {
+  const normalized = txHash.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(normalized)) return null;
+  try {
+    const statusResponse = await rpcFallbackManager.executeWithFallback(async (activeServer) => {
+      return await activeServer.getTransaction(normalized);
+    });
+    if (statusResponse.status !== "SUCCESS" || !statusResponse.returnValue) return null;
+    if (!isCampaignCreationEnvelope(statusResponse.envelopeXdr)) return null;
+    const campaignId = parseCampaignId(scValToNative(statusResponse.returnValue));
+    return campaignId === null ? null : { campaignId };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Creates an on-chain campaign with an XLM or SAC stablecoin (USDC, EURC) escrow deposit.
  */
 export async function createCampaignContractCall(
@@ -1312,6 +1102,7 @@ export async function createCampaignContractCall(
   budgetAmount: number,
   walletType: WalletType = "passkey",
   assetCode: SupportedEscrowAssetCode = "XLM",
+  onSubmitted?: (txHash: string) => void,
 ): Promise<{
   success: boolean;
   campaignId: number | null;
@@ -1331,7 +1122,7 @@ export async function createCampaignContractCall(
     // Simulated creation must never mint a campaign id/tx hash that live
     // metadata or visibility could bind to.
     throw new Error(
-      "Campaign creation requires a connected Stellar signing wallet; simulated/demo creation does not create an on-chain campaign.",
+      "Campaign creation requires signing in with your passkey or recovery passphrase; demo sessions do not create on-chain campaigns.",
     );
   }
   // The deployed Soroban contract's create_campaign entrypoint accepts exactly 4 arguments:
@@ -1349,6 +1140,8 @@ export async function createCampaignContractCall(
     "create_campaign",
     args,
     walletType,
+    undefined,
+    onSubmitted,
   );
   // create_campaign returns the new id (u32). If it cannot be read, report
   // that instead of inventing one: the escrow is already locked, and a share
@@ -1377,6 +1170,7 @@ export async function createTargetedCampaignContractCall(
   audience: AudienceType = "B2C",
   walletType: WalletType = "passkey",
   assetCode: SupportedEscrowAssetCode = "XLM",
+  onSubmitted?: (txHash: string) => void,
 ): Promise<{
   success: boolean;
   campaignId: number | null;
@@ -1397,7 +1191,7 @@ export async function createTargetedCampaignContractCall(
     // Simulated creation must never mint a campaign id/tx hash that live
     // metadata or visibility could bind to.
     throw new Error(
-      "Campaign creation requires a connected Stellar signing wallet; simulated/demo creation does not create an on-chain campaign.",
+      "Campaign creation requires signing in with your passkey or recovery passphrase; demo sessions do not create on-chain campaigns.",
     );
   }
 
@@ -1415,6 +1209,8 @@ export async function createTargetedCampaignContractCall(
     "create_targeted_campaign",
     args,
     walletType,
+    undefined,
+    onSubmitted,
   );
   // As with create_campaign: an unreadable id is reported, never invented.
   const campaignId = parseCampaignId(result.resultValue);
@@ -1452,11 +1248,7 @@ export async function logSaleContractCall(
     affiliateAddress,
   );
 
-  if (
-    walletType === "demo" ||
-    walletType === "mock" ||
-    advertiserAddress.startsWith("GASTORMSALE7")
-  ) {
+  if (walletType === "demo" || advertiserAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1488,7 +1280,7 @@ export async function logSaleContractCall(
 const SOROBAN_CONTRACT_ERRORS: Record<number, string> = {
   1: "Contract is already initialized. No action is needed — refresh and continue with the existing contract.",
   2: "Escrow contract is not initialized yet. Ask the contract admin to initialize it before retrying.",
-  3: "Unauthorized: this wallet does not have the required on-chain role. Use Request Role to ask for the Advertiser or Auditor role, then retry.",
+  3: "Unauthorized: this account does not have the required on-chain role. Use Request Role to ask for the Advertiser or Auditor role, then retry.",
   4: "Invalid amount: the value must be greater than zero. Check the amount and try again.",
   5: "Campaign not found on-chain. Verify the campaign ID and try again.",
   6: "No recorded sale found for this campaign and affiliate. Log the sale first, then retry.",
@@ -1552,12 +1344,7 @@ export async function claimPayoutContractCall(
     : undefined;
 
   // When not explicitly provided by the caller, attempt to query the campaign's settlement asset from contract storage
-  if (
-    !resolvedAssetCode &&
-    !affiliateAddress.startsWith("GASTORMSALE7") &&
-    walletType !== "demo" &&
-    walletType !== "mock"
-  ) {
+  if (!resolvedAssetCode && !affiliateAddress.startsWith("GASTORMSALE7") && walletType !== "demo") {
     try {
       const campaign = await getCampaignContractQuery(campaignId);
       if (campaign && campaign.asset) {
@@ -1574,11 +1361,7 @@ export async function claimPayoutContractCall(
     }
   }
 
-  if (
-    walletType === "demo" ||
-    walletType === "mock" ||
-    affiliateAddress.startsWith("GASTORMSALE7")
-  ) {
+  if (walletType === "demo" || affiliateAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -1761,39 +1544,9 @@ export function normalizeCampaignContractData(
  * cannot produce a recognizable campaign struct); transport failures reject
  * so callers can offer a retry instead of a misleading empty state.
  */
-export interface Campaign {
-  id: number;
-  advertiser: string;
-  commissionRate: number;
-  clearingPeriod: number;
-  budget: bigint;
-  remainingBudget: bigint;
-  isActive: boolean;
-  asset: string;
-  audience?: string;
-}
-
-export interface SaleRecord {
-  campaignId: number;
-  affiliate: string;
-  amount: bigint;
-  timestamp: number;
-  approved: boolean;
-  claimed: boolean;
-}
-
-export interface SplitRecord {
-  recipients: string[];
-  shares: number[];
-  totalAmount: bigint;
-}
-
-export type RoleType = "Advertiser" | "Auditor" | "Operator" | "None";
-
-/**
- * Unified read-only contract query simulation helper using rpcFallbackManager.
- */
-export async function simulateContractRead(methodName: string, args: xdr.ScVal[] = []): Promise<any> {
+export async function getCampaignContractQuery(
+  campaignId: number,
+): Promise<CampaignContractData | null> {
   return rpcFallbackManager.executeWithFallback(async (server) => {
     const contract = new Contract(STELLAR_CONFIG.contractId);
     const dummyAccount = new Account(
@@ -1805,7 +1558,7 @@ export async function simulateContractRead(methodName: string, args: xdr.ScVal[]
       fee: BASE_FEE,
       networkPassphrase: STELLAR_CONFIG.networkPassphrase,
     })
-      .addOperation(contract.call(methodName, ...args))
+      .addOperation(contract.call("get_campaign", nativeToScVal(campaignId, { type: "u32" })))
       .setTimeout(30)
       .build();
 
@@ -2015,7 +1768,13 @@ export function normalizeSaleContractData(
     "approved",
     "is_approved",
   ]);
-  const claimedValue = campaignField(raw, ["claimed", "is_claimed", "isClaimed", "paid", "is_paid"]);
+  const claimedValue = campaignField(raw, [
+    "claimed",
+    "is_claimed",
+    "isClaimed",
+    "paid",
+    "is_paid",
+  ]);
   const rawCampaignId = campaignIntegerToNumber(campaignField(raw, ["campaign_id", "campaignId"]));
 
   return {
@@ -2084,83 +1843,6 @@ export async function getSaleContractQuery(
 }
 
 /**
-/**
- * Reads campaign metadata directly from Soroban contract storage with silent RPC failover.
- */
-export async function getCampaignContractQuery(campaignId: number): Promise<Campaign | null> {
-  try {
-    const raw = await simulateContractRead("get_campaign", [nativeToScVal(campaignId, { type: "u32" })]);
-    if (!raw) return null;
-    return {
-      id: Number(raw.id ?? campaignId),
-      advertiser: String(raw.advertiser ?? ""),
-      commissionRate: Number(raw.commission_rate ?? raw.commissionRate ?? 0),
-      clearingPeriod: Number(raw.clearing_period ?? raw.clearingPeriod ?? 0),
-      budget: BigInt(raw.budget ?? 0),
-      remainingBudget: BigInt(raw.remaining_budget ?? raw.remainingBudget ?? 0),
-      isActive: Boolean(raw.is_active ?? raw.isActive ?? true),
-      asset: String(raw.asset ?? ""),
-      audience: raw.audience ? String(raw.audience) : undefined,
-    };
-  } catch (error) {
-    console.warn("Failed to query campaign contract:", error);
-    return null;
-  }
-}
-
-/**
- * Reads sale record metadata directly from Soroban contract storage with silent RPC failover.
- */
-export async function getSaleContractQuery(campaignId: number, affiliateAddress: string, campaignClearingPeriodSecs?: number): Promise<SaleRecord | null> {
-  try {
-    const raw = await simulateContractRead("get_sale", [
-      nativeToScVal(campaignId, { type: "u32" }),
-      new Address(affiliateAddress).toScVal(),
-    ]);
-    if (!raw) return null;
-    return normalizeSaleContractData(raw, campaignId, affiliateAddress, campaignClearingPeriodSecs);
-  } catch (error) {
-    console.warn("Failed to query sale contract:", error);
-    return null;
-  }
-}
-
-/**
- * Reads on-chain role type for an address with silent RPC failover.
- */
-export async function getRoleContractQuery(accountAddress: string): Promise<RoleType> {
-  if (!accountAddress) return "None";
-  try {
-    const raw = await simulateContractRead("get_role", [new Address(accountAddress).toScVal()]);
-    if (!raw) return "None";
-    const roleStr = typeof raw === "string" ? raw : raw.tag || raw.role;
-    if (roleStr === "Advertiser" || roleStr === "Auditor" || roleStr === "Operator") {
-      return roleStr;
-    }
-    return "None";
-  } catch {
-    return "None";
-  }
-}
-
-/**
- * Reads split record contract storage with silent RPC failover.
- */
-export async function getSplitContractQuery(campaignId: number): Promise<SplitRecord | null> {
-  try {
-    const raw = await simulateContractRead("get_split", [nativeToScVal(campaignId, { type: "u32" })]);
-    if (!raw) return null;
-    return {
-      recipients: (raw.recipients || []).map((r: any) => String(r)),
-      shares: (raw.shares || []).map((s: any) => Number(s)),
-      totalAmount: BigInt(raw.total_amount ?? raw.totalAmount ?? 0),
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Exact commission a sale deducts from escrow: integer stroops math with
  * truncating division, mirroring the contract's basis-point calculation.
  */
@@ -2199,6 +1881,8 @@ export function formatStroopsAsXlm(stroops: bigint): string {
   const fraction = (absolute % 10_000_000n).toString().padStart(7, "0").replace(/0+$/, "");
   return `${negative ? "-" : ""}${whole}${fraction ? `.${fraction}` : ""} XLM`;
 }
+
+/**
  * Queries the token allowance granted by owner to spender on Soroban SEP-41 / SAC.
  * Defaults spender to CAMPAIGN_ESCROW and token to NATIVE_XLM_SAC.
  */
@@ -2207,6 +1891,7 @@ export async function getTokenAllowanceQuery(
   spenderAddress: string = CONTRACT_ADDRESSES.CAMPAIGN_ESCROW,
   tokenContractId: string = CONTRACT_ADDRESSES.NATIVE_XLM_SAC,
   decimals: number = 7,
+  options?: { throwOnError?: boolean },
 ): Promise<number> {
   if (!ownerAddress) return 0;
 
@@ -2259,6 +1944,9 @@ export async function getTokenAllowanceQuery(
     });
   } catch (error) {
     console.warn("Failed to query token allowance:", error);
+    if (options?.throwOnError) {
+      throw error instanceof Error ? error : new Error("Failed to query token allowance.");
+    }
     if (typeof window !== "undefined" && window.localStorage) {
       const fallback = window.localStorage.getItem(
         `mock_allowance_${ownerAddress}_${spenderAddress}`,
@@ -2280,12 +1968,11 @@ export async function approveTokenContractCall(
   tokenContractId: string = CONTRACT_ADDRESSES.NATIVE_XLM_SAC,
   decimals: number = 7,
 ): Promise<{ success: boolean; txHash: string; allowance: number }> {
-  if (!ownerAddress) throw new Error("Wallet not connected");
+  if (!ownerAddress) throw new Error("Not signed in");
   if (amount <= 0) throw new Error("Approval amount must be greater than zero");
 
   if (
     walletType === "demo" ||
-    walletType === "mock" ||
     ownerAddress.startsWith("GASTORMSALE7") ||
     (typeof (globalThis as any).process !== "undefined" &&
       (globalThis as any).process?.env?.NODE_ENV === "test")
@@ -2347,12 +2034,7 @@ export async function refundCampaignEscrowContractCall(
   campaignId: number,
   walletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string; refundedAmount?: number }> {
-  if (
-    walletType === "demo" ||
-    walletType === "mock" ||
-    advertiserAddress.startsWith("GASTORMSALE7") ||
-    !advertiserAddress
-  ) {
+  if (walletType === "demo" || advertiserAddress.startsWith("GASTORMSALE7") || !advertiserAddress) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -2374,31 +2056,92 @@ export async function refundCampaignEscrowContractCall(
 }
 
 /**
- * Mints an on-chain non-transferable soulbound achievement badge on Soroban / Stellar.
- * Badges cannot be transferred and cryptographically verify affiliate milestone sales volume.
+ * Approves an affiliate sale on-chain as an Auditor or Admin (`audit_sale`).
+ * Invokes `audit_sale(auditor, campaign_id, affiliate)` on the Soroban escrow contract
+ * so `sale.approved_by_auditor` becomes `true` and `claim_payout` can proceed.
  */
+export async function auditSaleContractCall(
+  auditorAddress: string,
+  campaignId: number,
+  affiliateAddress: string,
+  walletType?: WalletType,
+): Promise<{ success: boolean; txHash: string }>;
 export async function auditSaleContractCall(
   auditorAddress: string,
   campaignId: number,
   saleId: string,
   approved: boolean,
-  walletType: WalletType = "passkey",
+  walletType?: WalletType,
+): Promise<{ success: boolean; txHash: string }>;
+export async function auditSaleContractCall(
+  auditorAddress: string,
+  campaignId: number,
+  affiliateOrSaleId: string,
+  approvedOrWalletType?: boolean | WalletType,
+  legacyWalletType: WalletType = "passkey",
 ): Promise<{ success: boolean; txHash: string }> {
-  if (walletType === "demo" || walletType === "mock" || auditorAddress.startsWith("GASTORMSALE7")) {
+  // Legacy 5-arg signature used by useSorobanOperations
+  if (typeof approvedOrWalletType === "boolean") {
+    const saleId = affiliateOrSaleId;
+    const approved = approvedOrWalletType;
+    const walletType = legacyWalletType;
+    if (walletType === "demo" || auditorAddress.startsWith("GASTORMSALE7")) {
+      const mockHash =
+        "0x" +
+        Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+      return { success: true, txHash: mockHash };
+    }
+
+    const args: xdr.ScVal[] = [
+      new Address(auditorAddress).toScVal(),
+      nativeToScVal(campaignId, { type: "u32" }),
+      nativeToScVal(saleId, { type: "string" }),
+      nativeToScVal(approved, { type: "bool" }),
+    ];
+
+    const result = await invokeSorobanMethod(auditorAddress, "audit_sale", args, walletType);
+    return { success: true, txHash: result.txHash };
+  }
+
+  // Issue #722 live signature: (auditorAddress, campaignId, affiliateAddress, walletType)
+  const affiliateAddress = affiliateOrSaleId;
+  const walletType: WalletType = approvedOrWalletType ?? "passkey";
+
+  if (walletType === "mock") {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-    return { success: true, txHash: mockHash };
+    return {
+      success: true,
+      txHash: mockHash,
+    };
+  }
+
+  if (!isValidStellarAddress(auditorAddress)) {
+    throw new Error("Invalid auditor Stellar address.");
+  }
+  if (!isValidStellarAddress(affiliateAddress)) {
+    throw new Error("Invalid affiliate Stellar address.");
+  }
+  if (!Number.isInteger(campaignId) || campaignId <= 0) {
+    throw new Error("Campaign ID must be a positive integer.");
   }
 
   const args: xdr.ScVal[] = [
-    new Address(auditorAddress).toScVal(),
+    new Address(auditorAddress.trim()).toScVal(),
     nativeToScVal(campaignId, { type: "u32" }),
-    nativeToScVal(saleId, { type: "string" }),
-    nativeToScVal(approved, { type: "bool" }),
+    new Address(affiliateAddress.trim()).toScVal(),
   ];
 
-  const result = await invokeSorobanMethod(auditorAddress, "audit_sale", args, walletType);
-  return { success: true, txHash: result.txHash };
+  const result = await stellarOperations.invokeSorobanMethod(
+    auditorAddress.trim(),
+    "audit_sale",
+    args,
+    walletType,
+  );
+  return {
+    success: true,
+    txHash: result.txHash,
+  };
 }
 
 export async function executeSplitContractCall(
@@ -2416,24 +2159,46 @@ export async function executeSplitContractCall(
   walletType?: WalletType,
 ): Promise<{ success: boolean; txHash: string }>;
 export async function executeSplitContractCall(
+  payerAddress: string,
+  assetCode: SupportedEscrowAssetCode,
+  totalAmount: number,
+  recipients: SplitRecipientInput[],
+  walletType?: WalletType,
+): Promise<ExecuteSplitResult>;
+export async function executeSplitContractCall(
   callerAddress: string,
-  campaignIdOrRecipients: number | string[],
+  campaignIdOrRecipients: number | string[] | SupportedEscrowAssetCode,
   amountOrBpsShares: number | number[],
-  walletTypeOrTotalAmount: WalletType | number = "passkey",
+  walletTypeOrTotalAmount: WalletType | number | SplitRecipientInput[] = "passkey",
   decimalsOrWalletType: number | WalletType = 7,
-): Promise<{ success: boolean; txHash: string }> {
+): Promise<{ success: boolean; txHash: string } | ExecuteSplitResult> {
+  // Asset-code form from #778: (payer, assetCode, totalAmount, recipients, walletType).
+  if (typeof campaignIdOrRecipients === "string") {
+    return executeAssetSplitContractCall(
+      callerAddress,
+      campaignIdOrRecipients,
+      amountOrBpsShares as number,
+      walletTypeOrTotalAmount as SplitRecipientInput[],
+      typeof decimalsOrWalletType === "string" ? decimalsOrWalletType : undefined,
+    );
+  }
   if (Array.isArray(campaignIdOrRecipients)) {
     const recipients = campaignIdOrRecipients;
     const bpsShares = amountOrBpsShares as number[];
     const totalAmountXlm = walletTypeOrTotalAmount as number;
-    const walletType = (typeof decimalsOrWalletType === "string"
-      ? decimalsOrWalletType
-      : "passkey") as WalletType;
+    const walletType = (
+      typeof decimalsOrWalletType === "string" ? decimalsOrWalletType : "passkey"
+    ) as WalletType;
     // Validation first: invalid configs reject before any signing/sandbox.
     validateSplitConfig(recipients, bpsShares);
-    if (walletType === "demo" || walletType === "mock" || callerAddress.startsWith("GASTORMSALE7")) {
+    if (
+      walletType === "demo" ||
+      walletType === "mock" ||
+      callerAddress.startsWith("GASTORMSALE7")
+    ) {
       const mockHash =
-        "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+        "0x" +
+        Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
       return { success: true, txHash: mockHash };
     }
     return executeBatchSplitContractCall(
@@ -2448,7 +2213,7 @@ export async function executeSplitContractCall(
   const amount = amountOrBpsShares as number;
   const walletType = walletTypeOrTotalAmount as WalletType;
   const decimals = decimalsOrWalletType as number;
-  if (walletType === "demo" || walletType === "mock" || callerAddress.startsWith("GASTORMSALE7")) {
+  if (walletType === "demo" || callerAddress.startsWith("GASTORMSALE7")) {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return { success: true, txHash: mockHash };
@@ -2474,7 +2239,7 @@ export async function mintMilestoneBadgeContractCall(
   const tokenId = `SBT-STORM-${tierFormatted}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
   // If demo sandbox or automated testing
-  if (walletType === "demo" || walletType === "mock") {
+  if (walletType === "demo") {
     const mockHash =
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     return {
@@ -2523,8 +2288,26 @@ export async function mintMilestoneBadgeContractCall(
  */
 export async function isPausedContractQuery(): Promise<boolean> {
   try {
-    const raw = await simulateContractRead("is_paused");
-    return Boolean(raw);
+    return await rpcFallbackManager.executeWithFallback(async (server) => {
+      const contract = new Contract(STELLAR_CONFIG.contractId);
+      const dummyAccount = new Account(
+        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        "0",
+      );
+      const tx = new TransactionBuilder(dummyAccount, {
+        fee: BASE_FEE,
+        networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+      })
+        .addOperation(contract.call("is_paused"))
+        .setTimeout(30)
+        .build();
+
+      const sim = await server.simulateTransaction(tx);
+      if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+        return Boolean(scValToNative(sim.result.retval));
+      }
+      return false;
+    });
   } catch {
     return false;
   }
@@ -2656,185 +2439,16 @@ export async function isOperatorContractQuery(
     return false;
   }
 }
-/* -------------------------------------------------------------------------- */
-/* Live Escrow Solvency Verification                                          */
-/* -------------------------------------------------------------------------- */
-
-/** Outcome of comparing the live contract token balance against the required payout. */
-export type EscrowSolvencyStatus = "verified" | "insufficient" | "unavailable";
-
-/** Live on-chain escrow solvency snapshot for a pending payout claim. */
-export interface EscrowSolvencyCheck {
-  status: EscrowSolvencyStatus;
-  /** Live token balance held by the campaign contract, in base units. */
-  contractBalance: bigint | null;
-  /** Required commission amount, normalized to base units. */
-  requiredAmount: bigint;
-  /** Unix timestamp (ms) when the check completed. */
-  checkedAt: number;
-  error?: string;
-}
-
-export interface ContractTokenBalanceParams {
-  contractId?: string;
-  tokenAddress?: string;
-  network?: string;
-}
-
-export interface ContractEscrowSolvencyParams extends ContractTokenBalanceParams {
-  requiredAmount: bigint | number | string;
-  /** Optional balance fetcher override (used by tests). */
-  fetchBalance?: (params: ContractTokenBalanceParams) => Promise<bigint>;
-}
-
-/**
- * Normalizes a required escrow amount into bigint base units.
- */
-export function normalizeEscrowAmount(amount: bigint | number | string): bigint {
-  if (typeof amount === "bigint") return amount;
-  if (typeof amount === "number") {
-    if (!Number.isFinite(amount)) {
-      throw new Error("Invalid required escrow amount: value must be finite.");
-    }
-    if (!Number.isInteger(amount)) {
-      throw new Error(`Invalid required escrow amount: ${amount}`);
-  }
-    return BigInt(amount);
-  }
-  const trimmed = amount.trim();
-  if (!/^-?\d+$/.test(trimmed)) {
-    throw new Error(`Invalid required escrow amount: ${amount}`);
-  }
-  return BigInt(trimmed);
-}
-
-/**
- * Queries the live token contract balance held by a campaign escrow contract.
- * Throws on missing configuration or a failed Soroban simulation — never returns
- * a synthesized or cached balance.
- */
-export async function fetchContractTokenBalance({
-  contractId,
-  tokenAddress,
-  network,
-}: ContractTokenBalanceParams): Promise<bigint> {
-  const resolvedContractId = (contractId ?? STELLAR_CONFIG.contractId ?? "").trim();
-  if (!resolvedContractId) {
-    throw new Error("Missing campaign contract id for escrow solvency query.");
-  }
-
-  const resolvedTokenAddress = (
-    tokenAddress ??
-    SUPPORTED_ESCROW_ASSETS.XLM?.contractAddress ??
-    CONTRACT_ADDRESSES.NATIVE_XLM_SAC ??
-    ""
-  ).trim();
-  if (!resolvedTokenAddress) {
-    throw new Error("Missing token contract address for escrow solvency query.");
-  }
-
-  const resolvedNetwork = (network ?? STELLAR_CONFIG.network ?? "").trim();
-  const configuredNetwork = (STELLAR_CONFIG.network ?? "").trim();
-  if (resolvedNetwork && resolvedNetwork.toUpperCase() !== configuredNetwork.toUpperCase()) {
-    throw new Error(
-      `Escrow solvency query requested network ${resolvedNetwork}, but the configured network is ${STELLAR_CONFIG.network}.`,
-    );
-  }
-  if (!STELLAR_CONFIG.networkPassphrase) {
-    throw new Error(
-      `Missing Stellar network passphrase for escrow solvency query (${resolvedNetwork || "unknown network"}).`,
-    );
-  }
-
-  return rpcFallbackManager.executeWithFallback(async (server) => {
-    const tokenContract = new Contract(resolvedTokenAddress);
-    const dummyAccount = new Account(
-      "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
-      "0",
-    );
-
-    const tx = new TransactionBuilder(dummyAccount, {
-      fee: BASE_FEE,
-      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
-    })
-      .addOperation(tokenContract.call("balance", new Address(resolvedContractId).toScVal()))
-      .setTimeout(30)
-      .build();
-
-    const sim = await server.simulateTransaction(tx);
-    if (rpc.Api.isSimulationError(sim)) {
-      throw new Error(`Soroban token balance query failed: ${sim.error}`);
-    }
-    if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) {
-      throw new Error("Soroban token balance query returned no result.");
-    }
-
-    const nativeBalance = scValToNative(sim.result.retval);
-    if (typeof nativeBalance === "bigint") return nativeBalance;
-    if (typeof nativeBalance === "number" && Number.isFinite(nativeBalance)) {
-      return BigInt(Math.trunc(nativeBalance));
-    }
-    if (typeof nativeBalance === "string" && /^-?\d+$/.test(nativeBalance.trim())) {
-      return BigInt(nativeBalance.trim());
-    }
-
-    throw new Error("Token contract returned a non-numeric balance.");
-  });
-}
-
-/**
- * Verifies whether the campaign contract's live token balance covers the
- * affiliate's required payout (`sale.commission`). Any RPC/lookup failure is
- * reported as `unavailable` rather than fabricating a mock balance.
- */
-export async function checkContractEscrowSolvency({
-  contractId,
-  tokenAddress,
-  requiredAmount,
-  network,
-  fetchBalance,
-}: ContractEscrowSolvencyParams): Promise<EscrowSolvencyCheck> {
-  let normalizedRequired: bigint;
-  try {
-    normalizedRequired = normalizeEscrowAmount(requiredAmount);
-  } catch (error) {
-    return {
-      status: "unavailable",
-      contractBalance: null,
-      requiredAmount: 0n,
-      checkedAt: Date.now(),
-      error: error instanceof Error ? error.message : String(error),
-    };
-  }
-
-  try {
-    const balanceFetcher = fetchBalance ?? fetchContractTokenBalance;
-    const contractBalance = await balanceFetcher({
-      contractId,
-      tokenAddress,
-      network,
-    });
-    return {
-      status: contractBalance >= normalizedRequired ? "verified" : "insufficient",
-      contractBalance,
-      requiredAmount: normalizedRequired,
-      checkedAt: Date.now(),
-    };
-  } catch (error) {
-    return {
-      status: "unavailable",
-      contractBalance: null,
-      requiredAmount: normalizedRequired,
-      checkedAt: Date.now(),
-      error: error instanceof Error ? error.message : String(error),
-    };
-  }
-}
 
 /**
  * Queries an address's on-chain role (`get_role`).
+ * When `options.throwOnError` is true, unsuccessful Soroban simulations throw so
+ * callers can distinguish a failed role read from a confirmed absent role (`null`).
  */
-export async function getRoleContractQuery(targetAddress: string): Promise<string | null> {
+export async function getRoleContractQuery(
+  targetAddress: string,
+  options?: { throwOnError?: boolean },
+): Promise<string | null> {
   if (!targetAddress || !/^G[A-Z0-9]{55}$/.test(targetAddress.trim())) {
     return null;
   }
@@ -2854,12 +2468,31 @@ export async function getRoleContractQuery(targetAddress: string): Promise<strin
       .build();
 
     const sim = await server.simulateTransaction(tx);
-    if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+    if (rpc.Api.isSimulationSuccess(sim)) {
+      if (!sim.result) return null;
       const val = scValToNative(sim.result.retval);
-      return val != null ? String(val) : null;
+      const name = Array.isArray(val) ? val[0] : val;
+      return typeof name === "string" ? name : null;
+    }
+    if (options?.throwOnError) {
+      const reason =
+        "error" in sim && sim.error ? String(sim.error) : "unsuccessful Soroban role simulation";
+      throw new Error(`On-chain role query failed: ${reason}`);
     }
     return null;
   });
+}
+
+/** On-chain RoleType variants, exactly as declared in the contract. */
+export const CONTRACT_ROLES = ["Admin", "Advertiser", "Affiliate", "Auditor"] as const;
+export type ContractRole = (typeof CONTRACT_ROLES)[number];
+
+/** Encodes a RoleType unit variant the way Soroban expects: Vec[Symbol(name)]. */
+export function encodeRoleTypeScVal(role: string): xdr.ScVal {
+  const match = CONTRACT_ROLES.find((r) => r.toLowerCase() === role.trim().toLowerCase());
+  if (!match)
+    throw new Error(`Unknown role "${role}". Expected one of ${CONTRACT_ROLES.join(", ")}.`);
+  return xdr.ScVal.scvVec([nativeToScVal(match, { type: "symbol" })]);
 }
 
 /**
@@ -2874,7 +2507,7 @@ export async function grantRoleContractCall(
   const args: xdr.ScVal[] = [
     new Address(adminAddress.trim()).toScVal(),
     new Address(targetAddress.trim()).toScVal(),
-    nativeToScVal(role, { type: "symbol" }),
+    encodeRoleTypeScVal(role),
   ];
   const result = await invokeSorobanMethod(adminAddress, "grant_role", args, walletType);
   return { txHash: result.txHash };
@@ -2941,4 +2574,284 @@ export async function isAccountFundedOnHorizon(address: string): Promise<boolean
   } catch {
     return false;
   }
+}
+
+export interface SplitRecipientInput {
+  recipient: string;
+  shareBps: number;
+}
+
+export interface ExecuteSplitResult {
+  success: boolean;
+  /** Null when the contract result could not be read; never invented. */
+  splitId: number | null;
+  txHash: string;
+  totalAmount: number;
+  asset: SupportedEscrowAssetCode;
+}
+
+/**
+ * Encodes a list of split recipients into a Soroban `Vec<SplitRecipient>` ScVal
+ * matching `{ recipient: Address, share_bps: u32 }`.
+ */
+export function encodeSplitRecipientsScVal(recipients: SplitRecipientInput[]): xdr.ScVal {
+  if (recipients.length < 1 || recipients.length > 25) {
+    throw new Error("Split requires between 1 and 25 recipients");
+  }
+  const entries = recipients.map((entry) =>
+    xdr.ScVal.scvMap([
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol("recipient"),
+        val: new Address(entry.recipient).toScVal(),
+      }),
+      new xdr.ScMapEntry({
+        key: xdr.ScVal.scvSymbol("share_bps"),
+        val: nativeToScVal(entry.shareBps, { type: "u32" }),
+      }),
+    ]),
+  );
+  return xdr.ScVal.scvVec(entries);
+}
+
+/**
+ * Invokes `execute_split(payer, token, total_amount, recipients)` on Soroban.
+ * Reached through the asset-code overload of {@link executeSplitContractCall}.
+ */
+async function executeAssetSplitContractCall(
+  payerAddress: string,
+  assetCode: SupportedEscrowAssetCode,
+  totalAmount: number,
+  recipients: SplitRecipientInput[],
+  walletType: WalletType = "passkey",
+): Promise<ExecuteSplitResult> {
+  const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
+  const totalStroops = parseUnitsToBigInt(totalAmount, assetConfig.decimals);
+
+  const args: xdr.ScVal[] = [
+    new Address(payerAddress).toScVal(),
+    new Address(assetConfig.contractAddress).toScVal(),
+    nativeToScVal(totalStroops, { type: "i128" }),
+    encodeSplitRecipientsScVal(recipients),
+  ];
+
+  const result = await invokeSorobanMethod(payerAddress, "execute_split", args, walletType);
+  const splitId = parseCampaignId(result.resultValue);
+
+  return {
+    success: true,
+    splitId,
+    txHash: result.txHash,
+    totalAmount,
+    asset: assetConfig.code,
+  };
+}
+
+/**
+ * Queries `get_split(split_id)` on Soroban via simulation.
+ */
+export async function getSplitContractQuery(splitId: number): Promise<unknown> {
+  return rpcFallbackManager.executeWithFallback(async (server) => {
+    const contract = new Contract(STELLAR_CONFIG.contractId);
+    const dummyAccount = new Account(
+      "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "0",
+    );
+
+    const tx = new TransactionBuilder(dummyAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+      .addOperation(contract.call("get_split", nativeToScVal(splitId, { type: "u32" })))
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+      return scValToNative(sim.result.retval);
+    }
+    return null;
+  });
+}
+
+export interface SplitPrecheckResult {
+  sufficientBalance: boolean;
+  availableBalance: number;
+  requiredAmount: number;
+  shortfall: number;
+  allowance: number;
+  missingTrustlines: string[];
+}
+
+async function fetchAssetBalanceForAccount(
+  address: string,
+  assetCode: SupportedEscrowAssetCode,
+): Promise<{ balance: number; hasTrustline: boolean }> {
+  try {
+    const res = await fetch(`${STELLAR_CONFIG.horizonUrl}/accounts/${address}`);
+    if (!res.ok) return { balance: 0, hasTrustline: false };
+    const data = (await res.json()) as {
+      balances?: HorizonAccountBalance[];
+      subentry_count?: number;
+      num_sponsoring?: number;
+      num_sponsored?: number;
+    };
+    const balances = data.balances ?? [];
+    if (assetCode === "XLM") {
+      const native = balances.find((b) => b.asset_type === "native");
+      const balanceXlm = native?.balance ? parseFloat(native.balance) : 0;
+      // Spendable, not gross: the minimum reserve (2 + subentries, adjusted
+      // for sponsorship) and selling liabilities cannot fund the split.
+      const reserveXlm = calculateAccountReserve(Number(data.subentry_count) || 0, {
+        numSponsoring: Number(data.num_sponsoring) || 0,
+        numSponsored: Number(data.num_sponsored) || 0,
+      });
+      const sellingLiabilities = native?.selling_liabilities
+        ? parseFloat(native.selling_liabilities) || 0
+        : 0;
+      return {
+        balance: Math.max(0, balanceXlm - reserveXlm - sellingLiabilities),
+        hasTrustline: true,
+      };
+    }
+    // Match issuer as well as code: a same-code asset from another issuer
+    // is not the configured settlement token or its trustline.
+    const issuer = SUPPORTED_ESCROW_ASSETS[assetCode]?.issuer;
+    const match = balances.find(
+      (b) => b.asset_code === assetCode && (issuer === undefined || b.asset_issuer === issuer),
+    );
+    return {
+      balance: match?.balance ? parseFloat(match.balance) : 0,
+      hasTrustline: Boolean(match),
+    };
+  } catch {
+    return { balance: 0, hasTrustline: false };
+  }
+}
+
+/**
+ * Checks payer Horizon balance, Soroban token allowance, and recipient trustlines
+ * before enabling `execute_split`.
+ */
+export async function checkSplitPayerPreconditions(
+  payerAddress: string,
+  assetCode: SupportedEscrowAssetCode,
+  totalAmount: number,
+  recipients: string[],
+  estimatedFeeXlm: number = 0.05,
+): Promise<SplitPrecheckResult> {
+  const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
+  const { balance: availableBalance } = await fetchAssetBalanceForAccount(payerAddress, assetCode);
+  const requiredAmount = assetCode === "XLM" ? totalAmount + estimatedFeeXlm : totalAmount;
+  const shortfall = Math.max(0, requiredAmount - availableBalance);
+
+  const allowance = await getTokenAllowanceQuery(
+    payerAddress,
+    STELLAR_CONFIG.contractId,
+    assetConfig.contractAddress,
+    assetConfig.decimals,
+  );
+
+  const missingTrustlines: string[] = [];
+  if (assetCode !== "XLM") {
+    const checks = await Promise.all(
+      recipients.map(async (addr) => ({
+        addr,
+        info: await fetchAssetBalanceForAccount(addr, assetCode),
+      })),
+    );
+    for (const c of checks) {
+      if (!c.info.hasTrustline) {
+        missingTrustlines.push(c.addr);
+      }
+    }
+  }
+
+  return {
+    sufficientBalance: shortfall <= 0,
+    availableBalance,
+    requiredAmount,
+    shortfall,
+    allowance,
+    missingTrustlines,
+  };
+}
+
+export interface SplitStroopPayout {
+  recipient: string;
+  shareBps: number;
+  stroops: bigint;
+  formattedAmount: string;
+}
+
+/**
+ * Computes exact integer-division payouts in stroops, assigning any 1-stroop
+ * dust remainder to the final recipient so the sum equals `totalAmount`.
+ */
+export function computeSplitStroopPayouts(
+  totalAmount: number,
+  decimals: number,
+  recipients: SplitRecipientInput[],
+): SplitStroopPayout[] {
+  if (recipients.length === 0) return [];
+  const totalStroops = parseUnitsToBigInt(totalAmount, decimals);
+  const divisor = 10 ** decimals;
+  let allocated = 0n;
+
+  return recipients.map((r, index) => {
+    const isLast = index === recipients.length - 1;
+    const stroops = isLast
+      ? totalStroops - allocated
+      : (totalStroops * BigInt(r.shareBps)) / 10000n;
+    allocated += stroops;
+    return {
+      recipient: r.recipient,
+      shareBps: r.shareBps,
+      stroops,
+      formattedAmount: (Number(stroops) / divisor).toFixed(decimals),
+    };
+  });
+}
+
+/**
+ * Runs Soroban `simulateTransaction` for `execute_split` to retrieve the live
+ * resource fee in stroops and XLM.
+ */
+export async function simulateSplitFee(
+  payerAddress: string,
+  assetCode: SupportedEscrowAssetCode,
+  totalAmount: number,
+  recipients: SplitRecipientInput[],
+): Promise<{ feeStroops: number; feeXlm: number }> {
+  const assetConfig = SUPPORTED_ESCROW_ASSETS[assetCode] || SUPPORTED_ESCROW_ASSETS.XLM;
+  const totalStroops = parseUnitsToBigInt(totalAmount, assetConfig.decimals);
+
+  return rpcFallbackManager.executeWithFallback(async (server) => {
+    const contract = new Contract(STELLAR_CONFIG.contractId);
+    const sourceAccount = await server.getAccount(payerAddress);
+    const args: xdr.ScVal[] = [
+      new Address(payerAddress).toScVal(),
+      new Address(assetConfig.contractAddress).toScVal(),
+      nativeToScVal(totalStroops, { type: "i128" }),
+      encodeSplitRecipientsScVal(recipients),
+    ];
+
+    const tx = new TransactionBuilder(sourceAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: STELLAR_CONFIG.networkPassphrase,
+    })
+      .addOperation(contract.call("execute_split", ...args))
+      .setTimeout(30)
+      .build();
+
+    const sim = await server.simulateTransaction(tx);
+    if (!rpc.Api.isSimulationSuccess(sim)) {
+      throw new Error(rpc.Api.isSimulationError(sim) ? sim.error : "Simulation failed");
+    }
+    const minResourceFee = Number(sim.minResourceFee ?? 0);
+    const feeStroops = Number(BASE_FEE) + minResourceFee;
+    return {
+      feeStroops,
+      feeXlm: feeStroops / 10_000_000,
+    };
+  });
 }

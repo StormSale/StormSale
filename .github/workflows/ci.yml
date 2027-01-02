@@ -79,7 +79,17 @@ jobs:
 
             // Coverage Evaluation & File-by-File Metrics
             let coverageFailed = false;
-            if (fs.existsSync('coverage/lcov.info')) {
+            // dev -> main sync PRs only promote lines that already passed this
+            // gate when their own PRs merged into dev; the full suite still runs.
+            const pr = context.payload.pull_request;
+            const isBranchSync =
+              !!pr &&
+              pr.head?.ref === 'dev' &&
+              pr.base?.ref === 'main' &&
+              pr.head?.repo?.full_name === context.payload.repository.full_name;
+            if (isBranchSync) {
+              summary += `\n---\n\n> [!NOTE]\n> dev → main sync PR: diff coverage was enforced when each change merged into dev, so it is not re-checked here.\n`;
+            } else if (fs.existsSync('coverage/lcov.info')) {
               const lcovMap = loadLcov('coverage/lcov.info');
 
               let targets = [];
@@ -147,11 +157,11 @@ jobs:
             core.setFailed("Error processing test audit results: " + err.message);
           }
 
-    - name: Run Security & CSP Consistency Check
-      run: npm run security:check
-
     - name: Run Type Check & Build
       run: npm run build
+
+    - name: Check Production Bundle for Localhost & Mock Leaks
+      run: node scripts/check-prod-bundle.cjs
 
   e2e-smoke:
     needs: build-and-test

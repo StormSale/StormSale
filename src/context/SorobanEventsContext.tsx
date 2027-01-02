@@ -112,19 +112,19 @@ export const SorobanEventsProvider: React.FC<SorobanEventsProviderProps> = ({
 
     // Show subtle toast notification
     const label =
-      topicName === "create_campaign" || topicName === "camp/created"
+      topicName === "create_campaign"
         ? "New Campaign Created"
-: topicName === "sale/logged" || topicName === "log_sale" || topicName === "sale_logged"
+        : topicName === "log_sale" || topicName === "sale_logged"
           ? "Affiliate Sale Logged"
-          : topicName === "sale/audited" || topicName === "sale_audited"
+          : topicName === "sale_audited"
             ? "Sale Approved by Auditor"
-            : topicName === "payout/claimed" || topicName === "claim_payout"
+            : topicName === "claim_payout"
+              ? "Payout Claim Settled"
+          : topicName === "claim_payout"
             ? "Payout Claim Settled"
-: topicName === "split/executed"
-                ? "Split Executed"
-                : topicName === "deposit_escrow"
-                  ? "Escrow Deposit Received"
-                  : `Event: ${topicName || "Soroban Contract"}`;
+            : topicName === "deposit_escrow"
+              ? "Escrow Deposit Received"
+              : `Event: ${topicName || "Soroban Contract"}`;
 
     showNotification({
       type: "info",

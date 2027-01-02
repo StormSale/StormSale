@@ -143,23 +143,29 @@ describe("NistScorecard Component", () => {
     mockUserAddress = "GBBD47IF6LWK7P7MDEV6GL4C5S4UON3PFFVHG4Z377V5GLR7BGBFLA5";
     mockNetwork = "TESTNET";
 
-    vi.spyOn(Web3Hooks, "useWeb3").mockImplementation(() => ({
-      userAddress: mockUserAddress,
-      network: mockNetwork,
-      isConnected: Boolean(mockUserAddress),
-      userRole: "AUDITOR",
-      balance: "100",
-      connectWallet: vi.fn(),
-      disconnectWallet: vi.fn(),
-      openWalletModal: vi.fn(),
-      updateUserRole: vi.fn(),
-    } as any));
+    vi.spyOn(Web3Hooks, "useWeb3").mockImplementation(
+      () =>
+        ({
+          userAddress: mockUserAddress,
+          network: mockNetwork,
+          isConnected: Boolean(mockUserAddress),
+          userRole: "AUDITOR",
+          balance: "100",
+          connectWallet: vi.fn(),
+          disconnectWallet: vi.fn(),
+          openWalletModal: vi.fn(),
+          updateUserRole: vi.fn(),
+        }) as any,
+    );
 
-    vi.spyOn(NotificationContext, "useNotification").mockImplementation(() => ({
-      showNotification: mockShowNotification,
-      notifications: [],
-      dismissNotification: vi.fn(),
-    } as any));
+    vi.spyOn(NotificationContext, "useNotification").mockImplementation(
+      () =>
+        ({
+          showNotification: mockShowNotification,
+          notifications: [],
+          dismissNotification: vi.fn(),
+        }) as any,
+    );
 
     vi.spyOn(ComplianceNistUtils, "fetchLiveNistControls").mockResolvedValue({
       controls: sampleControls,
@@ -175,7 +181,7 @@ describe("NistScorecard Component", () => {
     vi.spyOn(ComplianceNistUtils, "generateCompliancePackJson").mockResolvedValue({
       reportId: "EVAL-TEST-1234",
       framework: "NIST SP 800-53 Rev. 5",
-      auditorAddress: mockUserAddress || "Unattributed (Wallet Not Connected)",
+      auditorAddress: mockUserAddress || "Unattributed (Not Signed In)",
       generatedAt: new Date().toISOString(),
       network: "TESTNET",
       controls: sampleControls,
@@ -567,7 +573,7 @@ describe("NistScorecard Component", () => {
 
     await waitFor(() => {
       expect(ComplianceNistUtils.exportFullCompliancePack).toHaveBeenCalledWith(
-        "Unattributed (Wallet Not Connected)",
+        "Unattributed (Not Signed In)",
         expect.any(Array),
         "TESTNET",
       );

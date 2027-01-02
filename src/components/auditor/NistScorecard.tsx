@@ -145,7 +145,7 @@ export const NistScorecard: React.FC = () => {
   const handleExportFullPack = async () => {
     setIsExporting(true);
     try {
-      const activeAuditor = userAddress || "Unattributed (Wallet Not Connected)";
+      const activeAuditor = userAddress || "Unattributed (Not Signed In)";
       await exportFullCompliancePack(activeAuditor, controls, network);
       showNotification({
         type: "success",
@@ -166,7 +166,7 @@ export const NistScorecard: React.FC = () => {
   // Export PDF only
   const handleExportPdf = async () => {
     try {
-      const activeAuditor = userAddress || "Unattributed (Wallet Not Connected)";
+      const activeAuditor = userAddress || "Unattributed (Not Signed In)";
       const pack = await generateCompliancePackJson(activeAuditor, controls, network);
       exportCompliancePdf(pack);
       showNotification({
@@ -186,7 +186,7 @@ export const NistScorecard: React.FC = () => {
   // Export JSON only
   const handleExportJson = async () => {
     try {
-      const activeAuditor = userAddress || "Unattributed (Wallet Not Connected)";
+      const activeAuditor = userAddress || "Unattributed (Not Signed In)";
       const pack = await generateCompliancePackJson(activeAuditor, controls, network);
       exportCompliancePackJson(pack);
       showNotification({

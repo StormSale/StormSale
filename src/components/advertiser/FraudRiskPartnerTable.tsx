@@ -63,7 +63,9 @@ export const FraudRiskPartnerTable: React.FC = () => {
         <div className="flex items-center gap-2">
           <ShieldAlert className="w-4 h-4 text-amber-500 shrink-0" />
           <span>
-            <strong>Demo Risk Feed Active:</strong> Showing synthetic click-to-conversion anomaly dataset. Connect a production webhook or on-chain event feed to monitor real-time campaign conversions.
+            <strong>Demo Risk Feed Active:</strong> Showing synthetic click-to-conversion anomaly
+            dataset. Connect a production webhook or on-chain event feed to monitor real-time
+            campaign conversions.
           </span>
         </div>
       </div>
@@ -166,7 +168,7 @@ export const FraudRiskPartnerTable: React.FC = () => {
               <Input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search partner or wallet..."
+                placeholder="Search partner or address..."
                 className="h-9 pl-9 text-xs rounded-xl border-slate-200 dark:border-zinc-800"
                 data-testid="input-partner-search"
               />
@@ -195,9 +197,7 @@ export const FraudRiskPartnerTable: React.FC = () => {
         <CardContent className="p-0">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse" data-testid="fraud-risk-table">
-              <caption className="sr-only">
-                Partner fraud risk scores and payout controls
-              </caption>
+              <caption className="sr-only">Partner fraud risk scores and payout controls</caption>
               <thead>
                 <tr className="border-b border-slate-100 dark:border-zinc-800/60 bg-slate-50/50 dark:bg-zinc-950/40 text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                   <th className="py-4 px-6">Affiliate Partner</th>

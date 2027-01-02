@@ -1,9 +1,12 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 import { Buffer } from "buffer";
 globalThis.Buffer = Buffer;
+if (typeof Element !== "undefined") {
+  (Element.prototype as unknown as { animate?: unknown }).animate = undefined;
+}
 
 import React from "react";
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import {
   render,
   renderHook,
@@ -33,7 +36,8 @@ import {
 import { BulkSaleLogModal } from "../components/advertiser/BulkSaleLogModal";
 import { BatchSaleUploader } from "../components/advertiser/BatchSaleUploader";
 import * as stellarMod from "../lib/stellar";
-import { Keypair } from "@stellar/stellar-sdk";
+import { rpcFallbackManager } from "../lib/rpcFallback";
+import { Account, Keypair, SorobanDataBuilder } from "@stellar/stellar-sdk";
 
 vi.mock("../config/stellar", () => ({
   STELLAR_CONFIG: {
@@ -42,7 +46,7 @@ vi.mock("../config/stellar", () => ({
     rpcUrl: "https://soroban-testnet.stellar.org",
     horizonUrl: "https://horizon-testnet.stellar.org",
     explorerUrl: "https://stellar.expert/explorer/testnet",
-    contractId: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    contractId: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
     nativeAsset: "XLM",
     nativeDecimals: 7,
   },
@@ -66,14 +70,15 @@ vi.mock("../lib/stellar", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/stellar")>();
   return {
     ...actual,
-    checkFreighterInstalled: vi.fn().mockResolvedValue(true),
-    connectFreighterWallet: vi
-      .fn()
-      .mockResolvedValue("GBZXN7PIRZGNMHGA728RGRYA7XPO5CFSGSJAA5T6Q5WWC62MWFPZ4ES2"),
     fetchXlmBalance: vi.fn().mockResolvedValue("1000.00"),
     fetchAssetBalances: vi
       .fn()
       .mockResolvedValue({ XLM: "1000.00", USDC: "500.00", EURC: "150.00" }),
+    fetchXlmBalanceWithState: vi.fn().mockResolvedValue({ state: "active", balance: "1000.00" }),
+    fetchAssetBalancesWithState: vi.fn().mockResolvedValue({
+      state: "active",
+      balances: { XLM: "1000.00", USDC: "500.00", EURC: "150.00" },
+    }),
     getTokenAllowanceQuery: vi.fn().mockResolvedValue(2000),
     approveTokenAllowance: vi.fn().mockResolvedValue({ success: true, txHash: "tx_approve_mock" }),
     approveTokenContractCall: vi
@@ -272,7 +277,10 @@ describe("Smart Contract Invocation Batching & Execution Order (#432)", () => {
       const { result } = renderHook(() => useWeb3(), { wrapper });
 
       await act(async () => {
-        await result.current.connectWallet("freighter");
+        await result.current.connectWallet(
+          "passkey",
+          "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        );
       });
 
       // Baseline state
@@ -328,7 +336,10 @@ describe("Smart Contract Invocation Batching & Execution Order (#432)", () => {
       const { result } = renderHook(() => useWeb3(), { wrapper });
 
       await act(async () => {
-        await result.current.connectWallet("freighter");
+        await result.current.connectWallet(
+          "passkey",
+          "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        );
       });
 
       expect(result.current.assetBalances.USDC).toBe("500.00");
@@ -412,8 +423,13 @@ describe("Smart Contract Invocation Batching & Execution Order (#432)", () => {
       const match = validateCancellationConfirmation("Black Friday Sale", batchState.campaignName);
       expect(match.isConfirmed).toBe(true);
 
-      // 3. Contract call execution with mock wallet
-      const res = await cancelBatchSaleContractCall(testAccount, "BATCH_99", 101, "mock");
+      // 3. Contract call execution with mocked Soroban invocation
+      const validAdvertiser = Keypair.random().publicKey();
+      vi.mocked(stellarMod.invokeSorobanMethod).mockResolvedValueOnce({
+        success: true,
+        txHash: "0x" + "c".repeat(64),
+      });
+      const res = await cancelBatchSaleContractCall(validAdvertiser, "BATCH_99", 101, "passkey");
       expect(res.success).toBe(true);
       expect(res.txHash).toMatch(/^0x[0-9a-f]{64}$/);
     });
@@ -425,16 +441,34 @@ describe("Smart Contract Invocation Batching & Execution Order (#432)", () => {
   describe("Acceptance Criteria 3: Progress Bar Indicator for Multi-Step Transaction Flows", () => {
     it("reports all lifecycle progress states across multi-step batch execution", async () => {
       const recordedProgress: BatchExecutionProgress[] = [];
+      const validMerchant = Keypair.random().publicKey();
 
       const sales: SaleItem[] = [
         { id: "S1", campaignId: 101, affiliateAddress: dummyAffiliate, saleAmountXlm: 10 },
         { id: "S2", campaignId: 101, affiliateAddress: dummyAffiliate, saleAmountXlm: 20 },
       ];
 
-      // Mock processBatchChunk to simulate multi-step progress transitions
-      const receipt = await executeBatchSaleLogging(testAccount, sales, "mock", (prog) => {
+      const mockSim = {
+        transactionData: new SorobanDataBuilder().build().toXDR("base64"),
+        minResourceFee: "100",
+        results: [{ auth: [] }],
+      };
+      const mockServer = {
+        getAccount: vi.fn().mockResolvedValue(new Account(validMerchant, "100")),
+        simulateTransaction: vi.fn().mockResolvedValue(mockSim),
+        sendTransaction: vi.fn().mockResolvedValue({ status: "PENDING", hash: "7".repeat(64) }),
+        getTransaction: vi.fn().mockResolvedValue({ status: "SUCCESS" }),
+      };
+      const rpcSpy = vi.spyOn(stellarMod, "getSorobanRpcServer").mockReturnValue(mockServer as any);
+      const signSpy = vi
+        .spyOn(stellarMod, "signWalletTransaction")
+        .mockImplementation(async (xdrStr) => xdrStr);
+
+      const receipt = await executeBatchSaleLogging(validMerchant, sales, "passkey", (prog) => {
         recordedProgress.push({ ...prog });
       });
+      rpcSpy.mockRestore();
+      signSpy.mockRestore();
 
       expect(receipt.success).toBe(true);
       expect(receipt.confirmedCount).toBe(2);
@@ -558,8 +592,16 @@ describe("Smart Contract Invocation Batching & Execution Order (#432)", () => {
         );
       });
 
+      // The queue refreshes the sequence from Soroban RPC before each row.
+      // Fail that lookup fast (the queue proceeds without a sequence) so the
+      // test never depends on live network reachability.
+      const rpcSpy = vi.spyOn(rpcFallbackManager, "getActiveRpcServer").mockReturnValue({
+        getAccount: vi.fn().mockRejectedValue(new Error("offline in tests")),
+      } as unknown as ReturnType<typeof rpcFallbackManager.getActiveRpcServer>);
+      onTestFinished(() => rpcSpy.mockRestore());
+
       // #713: log_sale requires a real wallet connector; connect the
-      // mocked Freighter so rows go through logSaleContractCall.
+      // passkey account so rows go through logSaleContractCall.
       let web3Ref: ReturnType<typeof useWeb3> | null = null;
       const Probe = () => {
         web3Ref = useWeb3();
@@ -578,7 +620,10 @@ describe("Smart Contract Invocation Batching & Execution Order (#432)", () => {
         ),
       );
       await act(async () => {
-        await web3Ref!.connectWallet("freighter");
+        await web3Ref!.connectWallet(
+          "passkey",
+          "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+        );
       });
 
       // Verify initial uploader idle state

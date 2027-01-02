@@ -363,7 +363,7 @@ export const CustomLinksManager = () => {
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search custom slugs, campaigns, wallets..."
+            placeholder="Search custom slugs, campaigns, addresses..."
             className="h-11 pl-10 rounded-xl border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white"
           />
         </div>

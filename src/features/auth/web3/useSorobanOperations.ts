@@ -8,6 +8,8 @@ import {
   decodeSorobanContractError,
   auditSaleContractCall,
   executeSplitContractCall,
+  getSplitContractQuery,
+  type SplitRecipientInput,
   type WalletType,
 } from "../../../lib/stellar";
 import { topUpCampaignEscrowContractCall } from "../../../lib/escrowTopUp";
@@ -35,12 +37,15 @@ interface UseSorobanOperationsParams {
   refreshBalance: (
     address: string,
     overrideConnector?: WalletType,
+    requestId?: number,
   ) => Promise<string | void | undefined>;
   refreshTokenAllowance: (
     spender?: string,
     assetCode?: SupportedEscrowAssetCode,
     ownerAddress?: string,
+    requestId?: number,
   ) => Promise<number>;
+  getAccountGeneration?: () => number;
   executeWithOptimismAndQueue: <T>(
     actionType: string,
     description: string,
@@ -60,20 +65,10 @@ interface UseSorobanOperationsParams {
 const isSandboxConnector = (connector: WalletType | null): connector is "demo" | "mock" =>
   connector === "demo" || connector === "mock";
 
-// Passkey/passphrase sign cryptographically. Legacy wallets also route to the
-// cryptographic contract path, where the signing dispatcher throws honestly
-// for connectors this build cannot sign with — never a fabricated success.
+// Passkey/passphrase are the only real signers (the device key).
 const isCryptographicSigner = (
   connector: WalletType | null,
-): connector is
-  "passkey" | "passphrase" | "freighter" | "albedo" | "xbull" | "ledger" | "walletconnect" =>
-  connector === "passkey" ||
-  connector === "passphrase" ||
-  connector === "freighter" ||
-  connector === "albedo" ||
-  connector === "xbull" ||
-  connector === "ledger" ||
-  connector === "walletconnect";
+): connector is "passkey" | "passphrase" => connector === "passkey" || connector === "passphrase";
 
 export function useSorobanOperations({
   userAddress,
@@ -86,16 +81,52 @@ export function useSorobanOperations({
   setTokenAllowance,
   refreshBalance,
   refreshTokenAllowance,
+  getAccountGeneration,
   executeWithOptimismAndQueue,
 }: UseSorobanOperationsParams) {
+  const boundGeneration = getAccountGeneration?.();
+
+  const assertOriginCurrent = (originGeneration: number | undefined) => {
+    if (
+      originGeneration !== undefined &&
+      getAccountGeneration &&
+      getAccountGeneration() !== originGeneration
+    ) {
+      throw new Error("Active account changed while operation was pending; operation aborted.");
+    }
+  };
+
+  const scheduleGuardedRefresh = (
+    targetAddress: string,
+    originGeneration: number | undefined,
+    delayMs: number,
+    allowanceAssetCode?: SupportedEscrowAssetCode,
+  ) => {
+    setTimeout(() => {
+      if (
+        originGeneration !== undefined &&
+        getAccountGeneration &&
+        getAccountGeneration() !== originGeneration
+      ) {
+        return;
+      }
+      void refreshBalance(targetAddress, undefined, originGeneration);
+      if (allowanceAssetCode) {
+        void refreshTokenAllowance(undefined, allowanceAssetCode, targetAddress, originGeneration);
+      }
+    }, delayMs);
+  };
   const createCampaignOnChain = (
     name: string,
     budgetAmount: number,
     commissionRatePercent: number,
     clearingPeriodSecs: number,
     assetCode: SupportedEscrowAssetCode = "XLM",
+    onSubmitted?: (txHash: string) => void,
   ) => {
-    if (!userAddress) throw new Error("Wallet not connected");
+    if (!userAddress) throw new Error("Not signed in");
+    const originGeneration = boundGeneration;
+    assertOriginCurrent(originGeneration);
 
     return executeWithOptimismAndQueue(
       "create_campaign",
@@ -150,6 +181,7 @@ export function useSorobanOperations({
             budgetAmount,
             connectorType,
             assetCode,
+            onSubmitted,
           );
           if (res.success) {
             void dispatchWebhookEvent("campaign.created", {
@@ -168,10 +200,7 @@ export function useSorobanOperations({
               status: "created",
             });
           }
-          setTimeout(() => {
-            refreshBalance(userAddress);
-            refreshTokenAllowance(undefined, assetCode);
-          }, 1000);
+          scheduleGuardedRefresh(userAddress, originGeneration, 1000, assetCode);
           return res;
         }
 
@@ -180,7 +209,7 @@ export function useSorobanOperations({
         // Read-only/mock connectors must not produce a synthetic campaign
         // ID/hash that downstream code would treat as confirmed.
         throw new Error(
-          `create_campaign requires a connected Stellar wallet (Freighter, Albedo, xBull, Ledger, or Passkey); current connector: ${connectorType ?? "none"}. No escrow was deposited.`,
+          `create_campaign requires a signed-in account (Passkey or Passphrase); current connector: ${connectorType ?? "none"}. No escrow was deposited.`,
         );
       },
       `${budgetAmount} ${assetCode}`,
@@ -194,7 +223,8 @@ export function useSorobanOperations({
     recruiterAddress?: string,
     commissionRatePercent?: number,
   ) => {
-    if (!userAddress) throw new Error("Wallet not connected");
+    if (!userAddress) throw new Error("Not signed in");
+    assertOriginCurrent(boundGeneration);
 
     return executeWithOptimismAndQueue(
       "log_sale",
@@ -215,7 +245,7 @@ export function useSorobanOperations({
           // #713: never fabricate a sale confirmation. log_sale requires a
           // real Stellar wallet that can sign the Soroban invocation.
           throw new Error(
-            `log_sale requires a connected Stellar wallet (Freighter, Albedo, xBull, Ledger, or Passkey); current connector: ${connectorType ?? "none"}.`,
+            `log_sale requires a signed-in account (Passkey or Passphrase); current connector: ${connectorType ?? "none"}.`,
           );
         }
 
@@ -272,7 +302,9 @@ export function useSorobanOperations({
     assetCode?: SupportedEscrowAssetCode,
     payoutAmount?: number,
   ) => {
-    if (!userAddress) throw new Error("Wallet not connected");
+    if (!userAddress) throw new Error("Not signed in");
+    const originGeneration = boundGeneration;
+    assertOriginCurrent(originGeneration);
     if (isAffiliatePaused(userAddress)) {
       throw new Error(
         `Payout claim rejected: Affiliate address ${userAddress} is paused due to fraud risk review.`,
@@ -284,6 +316,7 @@ export function useSorobanOperations({
       );
     }
     await assertNotSanctioned(userAddress, "claim-payout");
+    assertOriginCurrent(originGeneration);
 
     return executeWithOptimismAndQueue(
       "claim_payout",
@@ -320,8 +353,8 @@ export function useSorobanOperations({
               status: "claimed",
             });
           }
-          void refreshBalance(userAddress);
-          setTimeout(() => refreshBalance(userAddress), 1500);
+          void refreshBalance(userAddress, undefined, originGeneration);
+          scheduleGuardedRefresh(userAddress, originGeneration, 1500);
           return res;
         }
 
@@ -369,85 +402,10 @@ export function useSorobanOperations({
     );
   };
 
-  const batchClaimPayoutsOnChain = async (
-    campaigns: ClaimableCampaignItem[],
-    splitPlan?: SplitPlan | null,
-    autoSwap?: AutoSwapConfig | null,
-  ): Promise<BatchClaimReceipt> => {
-    if (!userAddress) throw new Error("Wallet not connected");
-
-    const itemizedClaims: BatchClaimItemReceipt[] = [];
-    let totalClaimedXlm = 0;
-    let lastTxHash = "0x" + "0".repeat(64);
-
-    for (const campaign of campaigns) {
-      try {
-        const result = await executeWithOptimismAndQueue(
-          "claim_payout",
-          `Claim payout for campaign #${campaign.campaignId} (${campaign.claimableXlm} XLM)`,
-          () => ({
-            previousSnapshot: {
-              xlmBalance,
-              assetBalances: { ...assetBalances },
-              tokenAllowance,
-            },
-          }),
-          async (_seq) => {
-            await assertNotSanctioned(userAddress, "claim-payout");
-            const assetCode = campaign.assetCode || "XLM";
-            return await claimPayoutContractCall(
-              userAddress,
-              campaign.campaignId,
-              connectorType ?? "demo",
-              assetCode,
-              campaign.claimableXlm,
-            );
-          },
-          campaign.claimableXlm.toFixed(2) + " XLM",
-        );
-
-        if (result && result.success && result.txHash) {
-          lastTxHash = result.txHash;
-          totalClaimedXlm += campaign.claimableXlm;
-          itemizedClaims.push({
-            campaignId: campaign.campaignId,
-            campaignName: campaign.campaignName,
-            claimedXlm: campaign.claimableXlm,
-            txHash: result.txHash,
-          });
-        } else {
-          console.warn(`[Soroban] Claim failed for campaign #${campaign.campaignId}`);
-        }
-      } catch (err) {
-        console.error(`[Soroban] Error claiming campaign #${campaign.campaignId}:`, err);
-      }
-    }
-
-    if (itemizedClaims.length === 0) {
-      throw new Error("All batch claim operations failed or no campaigns were selected.");
-    }
-
-    return {
-      txHash: lastTxHash,
-      totalClaimedXlm,
-      itemizedClaims,
-      paymentOperationCount: itemizedClaims.length,
-      splitAllocations: splitPlan
-        ? splitPlan.destinations.map((d) => ({
-            label: d.label || d.address,
-            address: d.address,
-            amountXlm: (totalClaimedXlm * d.percentage) / 100,
-          }))
-        : undefined,
-      autoSwapSummary:
-        autoSwap && autoSwap.enabled
-          ? `Swapped proceeds to ${autoSwap.targetToken}`
-          : undefined,
-    };
-  };
-
   const refundCampaignEscrow = async (campaignId: number) => {
-    if (!userAddress) throw new Error("Wallet not connected");
+    if (!userAddress) throw new Error("Not signed in");
+    const originGeneration = boundGeneration;
+    assertOriginCurrent(originGeneration);
 
     return executeWithOptimismAndQueue(
       "refund_escrow",
@@ -470,8 +428,8 @@ export function useSorobanOperations({
             campaignId,
             connectorType,
           );
-          void refreshBalance(userAddress);
-          setTimeout(() => refreshBalance(userAddress), 1500);
+          void refreshBalance(userAddress, undefined, originGeneration);
+          scheduleGuardedRefresh(userAddress, originGeneration, 1500);
           announceCampaignsChanged();
           return res;
         }
@@ -493,7 +451,9 @@ export function useSorobanOperations({
     amount: number,
     assetCode: SupportedEscrowAssetCode = "XLM",
   ) => {
-    if (!userAddress) throw new Error("Wallet not connected");
+    if (!userAddress) throw new Error("Not signed in");
+    const originGeneration = boundGeneration;
+    assertOriginCurrent(originGeneration);
 
     return executeWithOptimismAndQueue(
       "topup_escrow",
@@ -530,10 +490,7 @@ export function useSorobanOperations({
             connectorType,
             assetCode,
           );
-          setTimeout(() => {
-            refreshBalance(userAddress);
-            refreshTokenAllowance(undefined, assetCode);
-          }, 1000);
+          scheduleGuardedRefresh(userAddress, originGeneration, 1000, assetCode);
           announceCampaignsChanged();
           return res;
         }
@@ -569,7 +526,9 @@ export function useSorobanOperations({
     splitPlan?: SplitPlan | null,
     autoSwap?: AutoSwapConfig | null,
   ) => {
-    if (!userAddress) throw new Error("Wallet not connected");
+    if (!userAddress) throw new Error("Not signed in");
+    const originGeneration = boundGeneration;
+    assertOriginCurrent(originGeneration);
     if (isAffiliatePaused(userAddress)) {
       throw new Error(
         `Payout claim rejected: Affiliate address ${userAddress} is paused due to fraud risk review.`,
@@ -581,8 +540,9 @@ export function useSorobanOperations({
       );
     }
     await assertNotSanctioned(userAddress, "batch-claim-payout");
+    assertOriginCurrent(originGeneration);
     const { executeBatchCommissionClaim } = await import("../../../lib/batchClaim");
-    if (!connectorType) throw new Error("Wallet not connected");
+    if (!connectorType) throw new Error("Not signed in");
     const res = await executeBatchCommissionClaim(
       userAddress,
       campaigns,
@@ -591,9 +551,15 @@ export function useSorobanOperations({
       autoSwap,
     );
     if (isSandboxConnector(connectorType)) {
-      setXlmBalance((prev) => (parseFloat(prev || "0") + res.totalClaimedXlm).toFixed(2));
+      if (
+        originGeneration === undefined ||
+        !getAccountGeneration ||
+        getAccountGeneration() === originGeneration
+      ) {
+        setXlmBalance((prev) => (parseFloat(prev || "0") + res.totalClaimedXlm).toFixed(2));
+      }
     } else {
-      setTimeout(() => refreshBalance(userAddress), 1000);
+      scheduleGuardedRefresh(userAddress, originGeneration, 1000);
     }
     return res;
   };
@@ -649,11 +615,11 @@ export function useSorobanOperations({
     },
   });
 
-  const auditSaleOnChain = async (campaignId: number, saleId: string, approved: boolean) => {
-    if (!userAddress) throw new Error("Wallet not connected");
+  const auditSaleOnChain = async (campaignId: number, affiliateAddress: string) => {
+    if (!userAddress) throw new Error("Not signed in");
     return executeWithOptimismAndQueue(
       "audit_sale",
-      `Audit sale ${saleId} on Campaign #${campaignId}`,
+      `Approve sale for ${affiliateAddress.slice(0, 6)}… on Campaign #${campaignId}`,
       () => ({
         previousSnapshot: {
           xlmBalance,
@@ -662,31 +628,22 @@ export function useSorobanOperations({
         },
       }),
       async () => {
-        if (!connectorType) throw new Error("Wallet not connected");
+        if (!connectorType) throw new Error("Not signed in");
         const signerMode: WalletType = isSandboxConnector(connectorType) ? "demo" : connectorType;
-        return auditSaleContractCall(userAddress, campaignId, saleId, approved, signerMode);
+        return auditSaleContractCall(userAddress, campaignId, affiliateAddress, signerMode);
       },
     );
   };
 
-  const executeSplitOnChain = async (campaignId: number, amount: number) => {
-    if (!userAddress) throw new Error("Wallet not connected");
-    return executeWithOptimismAndQueue(
-      "execute_split",
-      `Execute commission split for Campaign #${campaignId}`,
-      () => ({
-        previousSnapshot: {
-          xlmBalance,
-          assetBalances: { ...assetBalances },
-          tokenAllowance,
-        },
-      }),
-      async () => {
-        if (!connectorType) throw new Error("Wallet not connected");
-        const signerMode: WalletType = isSandboxConnector(connectorType) ? "demo" : connectorType;
-        return executeSplitContractCall(userAddress, campaignId, amount, signerMode);
-      },
-    );
+  const executeSplitOnChain = async (
+    assetCode: SupportedEscrowAssetCode,
+    totalAmount: number,
+    recipients: SplitRecipientInput[],
+  ) => {
+    if (!userAddress || !connectorType) {
+      throw new Error("Sign in to execute a split");
+    }
+    return executeSplitContractCall(userAddress, assetCode, totalAmount, recipients, connectorType);
   };
 
   return {
@@ -698,6 +655,7 @@ export function useSorobanOperations({
     batchClaimPayoutsOnChain,
     auditSaleOnChain,
     executeSplitOnChain,
+    getSplitContractQuery,
     factoryContract,
     getCampaignContract,
   };

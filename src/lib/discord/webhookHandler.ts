@@ -53,10 +53,7 @@ export function formatCampaignEmbed(
   affiliateLink?: string,
 ): DiscordEmbed {
   const commissionsStr = campaign.commissionRates
-    .map(
-      (rate) =>
-        `${rate.affiliate}% (${rate.tier ? `Tier ${rate.tier}` : "default"})`,
-    )
+    .map((rate) => `${rate.affiliate}% (${rate.tier ? `Tier ${rate.tier}` : "default"})`)
     .join("\n");
 
   const fields: DiscordEmbedField[] = [
@@ -75,13 +72,13 @@ export function formatCampaignEmbed(
     },
     {
       name: "Start Date",
-      value: new Date(campaign.startDate).toLocaleDateString("en-US"),
+      value: new Date(campaign.startDate).toLocaleDateString("en-US", { timeZone: "UTC" }),
       inline: true,
     },
     {
       name: "End Date",
       value: campaign.endDate
-        ? new Date(campaign.endDate).toLocaleDateString("en-US")
+        ? new Date(campaign.endDate).toLocaleDateString("en-US", { timeZone: "UTC" })
         : "Ongoing",
       inline: true,
     },
@@ -107,9 +104,7 @@ export function formatCampaignEmbed(
 
   return {
     title: `🚀 ${campaign.title}`,
-    description:
-      campaign.description ||
-      "New high-budget campaign launched on StormSale!",
+    description: campaign.description || "New high-budget campaign launched on StormSale!",
     color: 0x1e90ff, // Dodger blue
     fields,
     thumbnail: merchantLogo

@@ -1,20 +1,7 @@
 import React, { useState, useEffect } from "react";
 import QRCode from "qrcode";
-import {
-  Download,
-  Share2,
-  Sparkles,
-  Send,
-  TrendingUp,
-  UserPlus,
-  CheckCircle2,
-} from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-  DialogDescription,
-} from "../ui/dialog";
+import { Download, Share2, Sparkles, Send, TrendingUp, UserPlus, CheckCircle2 } from "lucide-react";
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "../ui/dialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { CopyButton } from "../ui/copy-button";
@@ -75,7 +62,7 @@ export const RecruiterInviteModal: React.FC<RecruiterInviteModalProps> = ({
     }
 
     if (!userAddress) {
-      setBindError("Please connect your wallet first.");
+      setBindError("Sign in with your passkey first.");
       return;
     }
 
@@ -256,7 +243,10 @@ export const RecruiterInviteModal: React.FC<RecruiterInviteModalProps> = ({
                 <span>Passive Earnings Calculator</span>
               </span>
               <span className="text-xs font-bold text-zinc-600 dark:text-zinc-400">
-                Sales Volume: <span className="text-indigo-600 dark:text-indigo-400 font-mono">{simulatedSalesXlm} XLM</span>
+                Sales Volume:{" "}
+                <span className="text-indigo-600 dark:text-indigo-400 font-mono">
+                  {simulatedSalesXlm} XLM
+                </span>
               </span>
             </div>
 
@@ -277,7 +267,8 @@ export const RecruiterInviteModal: React.FC<RecruiterInviteModalProps> = ({
                   Selling Marketer Gets ({10 - overrideRate}%)
                 </span>
                 <span className="text-base font-black text-zinc-900 dark:text-white font-mono">
-                  {simulatedDirectEarned} <span className="text-xs text-indigo-500 font-bold">XLM</span>
+                  {simulatedDirectEarned}{" "}
+                  <span className="text-xs text-indigo-500 font-bold">XLM</span>
                 </span>
               </div>
 
@@ -300,7 +291,7 @@ export const RecruiterInviteModal: React.FC<RecruiterInviteModalProps> = ({
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-extrabold uppercase tracking-wider text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
                 <UserPlus className="w-3.5 h-3.5 text-indigo-600" />
-                <span>Directly Bind a Sub-Affiliate Wallet</span>
+                <span>Directly Bind a Sub-Affiliate Account</span>
               </h4>
               <span className="text-[10px] text-zinc-400">On-Chain Binding</span>
             </div>
@@ -322,9 +313,7 @@ export const RecruiterInviteModal: React.FC<RecruiterInviteModalProps> = ({
             </div>
 
             {bindError && (
-              <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
-                {bindError}
-              </p>
+              <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400">{bindError}</p>
             )}
 
             {bindSuccess && (

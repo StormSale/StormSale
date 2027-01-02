@@ -2,7 +2,8 @@
  * StormSale Team Permission Management & Multi-User Organization Protocol (#154)
  */
 
-import { Keypair, StrKey } from "@stellar/stellar-sdk";
+import { Buffer } from "buffer";
+import { Keypair, StrKey, hash } from "@stellar/stellar-sdk";
 import { getLocalStorage } from "./storage";
 import type {
   OrganizationRole,
@@ -142,7 +143,7 @@ export function generateOrganizationAuthChallenge(
   memberAddress: string,
 ): OrganizationAuthChallenge {
   if (!isValidStellarAddress(memberAddress)) {
-    throw new Error("Invalid Stellar wallet address for organization authentication challenge.");
+    throw new Error("Invalid Stellar account address for the organization verification challenge.");
   }
   const challengeNonce =
     typeof globalThis.crypto !== "undefined" &&
@@ -164,7 +165,10 @@ export function generateOrganizationAuthChallenge(
 }
 
 /**
- * Cryptographically verifies member signature against individual wallet address.
+ * Verifies that `memberAddress` signed `challenge.messageToSign` with its
+ * Ed25519 account key, either over the raw message or per SEP-53
+ * (SHA-256 of "Stellar Signed Message:\n" + message, as the passkey account
+ * signer produces). Only real signatures are accepted.
  */
 export function verifyMemberWalletSignature(
   memberAddress: string,
@@ -183,28 +187,16 @@ export function verifyMemberWalletSignature(
     }
   }
 
-  // 1. Simulated / mock signatures
-  if (
-    signature.startsWith("SIG_") ||
-    signature.startsWith("SIMULATED_") ||
-    signature.startsWith("MOCK_")
-  ) {
-    return signature.includes(memberAddress) || signature.includes("VERIFIED");
-  }
-
-  // 2. Real Ed25519 cryptographic signature check
   try {
     const kp = Keypair.fromPublicKey(memberAddress);
-    const messageBytes = new Uint8Array(Buffer.from(challenge.messageToSign, "utf8"));
-    const sigBytes = new Uint8Array(Buffer.from(signature, "base64"));
-    if (sigBytes.length === 64) {
-      return kp.verify(messageBytes, sigBytes);
-    }
+    const sigBytes = Buffer.from(signature, "base64");
+    if (sigBytes.length !== 64) return false;
+    const raw = Buffer.from(challenge.messageToSign, "utf8");
+    const sep53 = hash(Buffer.from(`Stellar Signed Message:\n${challenge.messageToSign}`, "utf8"));
+    return kp.verify(raw, sigBytes) || kp.verify(sep53, sigBytes);
   } catch {
     return false;
   }
-
-  return false;
 }
 
 export const INITIAL_ORGANIZATION_MEMBERS: TeamMember[] = [

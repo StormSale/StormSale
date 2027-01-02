@@ -1,6 +1,4 @@
 import { useState, useEffect } from "react";
-import { getRole } from "../lib/stellar";
-import { Copy, Check } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { ThemeToggle } from "../components/shared/ThemeToggle";
 import { UserMenu } from "../components/shared/UserMenu";
@@ -8,7 +6,18 @@ import logo from "../assets/logo2.png";
 import { Button } from "../components/ui/button";
 import { useWeb3 } from "../hooks/useWeb3";
 import { useDashboardCache } from "../hooks/useDashboardCache";
-import { Megaphone, Users, Eye, ArrowRight, Shield, CheckCircle2, ShieldAlert } from "lucide-react";
+import {
+  Megaphone,
+  Users,
+  Eye,
+  ArrowRight,
+  Shield,
+  CheckCircle2,
+  ShieldAlert,
+  PlusCircle,
+  Loader2,
+  RefreshCw,
+} from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 interface DashboardProps {
@@ -17,76 +26,48 @@ interface DashboardProps {
 
 export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   const {
+    userAddress,
     userRole,
     updateUserRole,
     isConnected,
     disconnectWallet,
     network,
     xlmBalance,
+    assetBalances,
     connectorType,
-    address,
+    isFundingTestnet,
+    fundingError,
+    requestFriendbotFunding,
   } = useWeb3();
   const { hydrated, persistMetrics, invalidateCache } = useDashboardCache();
   const [expandedRole, setExpandedRole] = useState<string | null>(null);
   const [hoveredRole, setHoveredRole] = useState<string | null>(null);
   const [isSigning, setIsSigning] = useState(false);
-  const [onChainRole, setOnChainRole] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [roleWarning, setRoleWarning] = useState<string | null>(null);
-
-  useEffect(() => {
-    let isMounted = true;
-    async function fetchOnChainRole() {
-      if (!isConnected || !address) {
-        if (isMounted) setOnChainRole(null);
-        return;
-      }
-      try {
-        const roleVal = await getRole(address);
-        if (!isMounted) return;
-        const resolved = String(roleVal).toLowerCase();
-        if (resolved.includes("advertiser") || resolved === "1") setOnChainRole("advertiser");
-        else if (resolved.includes("auditor") || resolved === "2") setOnChainRole("auditor");
-        else setOnChainRole(resolved);
-      } catch (err) {
-        console.error("Failed to fetch on-chain role:", err);
-        if (isMounted) setOnChainRole(null);
-      }
-    }
-    fetchOnChainRole();
-    return () => {
-      isMounted = false;
-    };
-  }, [isConnected, address]);
-
-  const handleCopyAddress = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (address) {
-      navigator.clipboard.writeText(address);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  };
-
-  const handleProtectedAction = (roleId: string) => {
-    if ((roleId === "advertiser" || roleId === "auditor") && onChainRole !== roleId && onChainRole !== "Admin") {
-      setRoleWarning(`Warning: Your address lacks the on-chain ${roleId} role. You may hit Error(Contract, #3) during create_campaign or audit_sale.`);
-    }
-    void handleConfirmRole(roleId);
-  };
 
   // Reconcile cached metrics with live network data (background sync, zero layout shift)
   useEffect(() => {
     if (!hydrated) return;
     const liveMetrics = {
+      userAddress,
       ...(userRole ? { userRole } : {}),
       xlmBalance,
+      assetBalances,
       network,
       isConnected,
       connectorType,
     };
     persistMetrics(liveMetrics);
-  }, [hydrated, isConnected, network, xlmBalance, connectorType, userRole, persistMetrics]);
+  }, [
+    hydrated,
+    isConnected,
+    network,
+    xlmBalance,
+    assetBalances,
+    connectorType,
+    userAddress,
+    userRole,
+    persistMetrics,
+  ]);
 
   // Invalidate cache on wallet disconnect
   useEffect(() => {
@@ -212,13 +193,25 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
 
           <div className="flex items-center space-x-2 sm:space-x-3">
             <ThemeToggle />
+            {isConnected && (
+              <Button
+                onClick={() => onNavigate("funds")}
+                size="sm"
+                data-testid="dashboard-add-money"
+                className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs"
+              >
+                <PlusCircle className="w-3.5 h-3.5 sm:mr-1.5" />
+                <span className="hidden sm:inline">Add money</span>
+                <span className="sr-only sm:hidden">Add money</span>
+              </Button>
+            )}
             {isConnected && <UserMenu onNavigate={onNavigate} />}
             {isConnected && (
               <Button
                 onClick={() => disconnectWallet()}
                 variant="outline"
                 size="sm"
-                aria-label="Disconnect"
+                aria-label="Sign Out"
                 className="h-9 px-3 rounded-xl font-semibold text-xs"
               >
                 Sign Out
@@ -229,6 +222,50 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
       </div>
 
       <div className="container mx-auto px-4 pt-10 sm:pt-14 max-w-5xl">
+        {(isFundingTestnet || fundingError) && (
+          <div
+            data-testid="friendbot-funding-banner"
+            role={fundingError ? "alert" : "status"}
+            className={`mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs sm:text-sm ${
+              fundingError
+                ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
+                : "border-indigo-200 bg-indigo-50 text-indigo-900 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-200"
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              {isFundingTestnet ? (
+                <Loader2
+                  className="h-4 w-4 shrink-0 animate-spin text-indigo-600 dark:text-indigo-400"
+                  aria-hidden="true"
+                />
+              ) : (
+                <ShieldAlert
+                  className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="font-medium">
+                {isFundingTestnet
+                  ? "Funding your Testnet account via Friendbot and waiting for Horizon to confirm your XLM balance..."
+                  : fundingError}
+              </span>
+            </div>
+            {fundingError && !isFundingTestnet && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="dashboard-retry-friendbot"
+                onClick={() => void requestFriendbotFunding()}
+                className="h-8 rounded-lg border-amber-400/60 bg-white/80 px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-zinc-900 dark:text-amber-200 dark:hover:bg-amber-900/40"
+              >
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                Retry Friendbot
+              </Button>
+            )}
+          </div>
+        )}
+
         {/* Title */}
         <div className="mb-8 sm:mb-10">
           <h1 className="text-3xl sm:text-4xl font-black tracking-tighter mb-2 text-zinc-900 dark:text-white">
@@ -238,29 +275,34 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
             Pick how you want to use StormSale today — launch a campaign as an Advertiser or earn
             commissions as an Affiliate.
           </p>
-          {isConnected && address && (
-            <div className="mt-4 p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
-              <div>
-                <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider block mb-0.5">Connected Testnet Account</span>
-                <span className="font-mono text-xs text-zinc-800 dark:text-zinc-200">{address}</span>
         </div>
+
+        {/* Team & Hackathon Split Pay Quick-Launch */}
+        <div className="mb-8">
+          <Card className="border-indigo-500/30 bg-gradient-to-r from-indigo-500/10 via-violet-500/5 to-transparent">
+            <CardContent className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-5">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-indigo-500/15 text-indigo-500">
+                  <Users className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-zinc-900 dark:text-white">
+                    Team Split Pay
+                  </h2>
+                  <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
+                    Distribute XLM, USDC, or EURC hackathon prizes &amp; team payouts in 1 click.
+                  </p>
+                </div>
+              </div>
               <Button
-                variant="outline"
-                size="sm"
-                onClick={handleCopyAddress}
-                className="rounded-xl gap-2 text-xs font-semibold"
+                onClick={() => onNavigate("split")}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white gap-2 shrink-0"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                {copied ? "Copied Address!" : "Copy Address for Admin"}
+                Open Split Pay
+                <ArrowRight className="h-4 w-4" />
               </Button>
-            </div>
-          )}
-          {roleWarning && (
-            <div className="mt-4 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-bold flex items-center justify-between">
-              <span>{roleWarning}</span>
-              <button onClick={() => setRoleWarning(null)} className="ml-3 text-amber-800 dark:text-amber-200 font-black">×</button>
-            </div>
-          )}
+            </CardContent>
+          </Card>
         </div>
 
         {/* Role Cards Grid (2x2 balanced layout: primary roles top, compliance/admin bottom) */}
@@ -304,12 +346,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                         <IconComponent className={`w-7 h-7 ${role.iconColor}`} />
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        {(role.id === "advertiser" || role.id === "auditor") && isConnected && (
-                          <span className={`text-[10px] font-extrabold px-2.5 py-1 rounded-full uppercase tracking-wider ${onChainRole === role.id ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30" : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30"}`}>
-                            {onChainRole === role.id ? "Authorized On-Chain" : "Role Approval Needed"}
-                          </span>
-                        )}
                       {isExpanded ? (
                         <div className="bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-xs font-bold px-3 py-1.5 rounded-full flex items-center">
                           Active Selection
@@ -317,7 +353,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                       ) : (
                         <ArrowRight className="w-5 h-5 text-zinc-300 dark:text-zinc-600 group-hover:text-zinc-900 dark:group-hover:text-white transition-colors" />
                       )}
-                    </div>
                     </div>
 
                     <CardTitle className="text-3xl font-black text-zinc-900 dark:text-white mb-3">
@@ -347,7 +382,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                       <Button
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleProtectedAction(role.id);
+                          void handleConfirmRole(role.id);
                         }}
                         disabled={isSigning}
                         className={`w-full h-12 rounded-xl font-bold text-white shadow-lg ${role.colorClasses.bgHover} ${role.colorClasses.shadowBtn}`}
@@ -386,7 +421,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
                                 <Button
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    handleProtectedAction(role.id);
+                                    void handleConfirmRole(role.id);
                                   }}
                                   disabled={isSigning}
                                   className={`flex-[2] h-12 rounded-xl font-bold text-white shadow-lg ${role.colorClasses.bgHover} ${role.colorClasses.shadowBtn}`}

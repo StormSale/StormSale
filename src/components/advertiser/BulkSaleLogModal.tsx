@@ -171,7 +171,9 @@ export const BulkSaleLogModal: React.FC<BulkSaleLogModalProps> = ({
       }
 
       if (parts.length < 2) {
-        errors.push(`Row ${index + 1}: Expected AffiliateAddress,SaleAmountXlm[,CustomerRef[,CampaignId]]`);
+        errors.push(
+          `Row ${index + 1}: Expected AffiliateAddress,SaleAmountXlm[,CustomerRef[,CampaignId]]`,
+        );
         return;
       }
       if (!StrKey.isValidEd25519PublicKey(affAddr)) {
@@ -241,7 +243,7 @@ export const BulkSaleLogModal: React.FC<BulkSaleLogModalProps> = ({
       id: `BATCH_SALE_${String(i + 1).padStart(3, "0")}`,
       campaignId: defaultCampaignId,
       affiliateAddress: kps[i % 2],
-      saleAmountXlm: Math.round((20 + (i * 3.5) % 80) * 100) / 100,
+      saleAmountXlm: Math.round((20 + ((i * 3.5) % 80)) * 100) / 100,
       customerRef: `ORDER_${1000 + i}`,
     }));
     setSalesList(generated);
@@ -269,8 +271,8 @@ export const BulkSaleLogModal: React.FC<BulkSaleLogModalProps> = ({
     if (!userAddress || !connectorType) {
       showNotification({
         type: "warning",
-        title: "Wallet Not Connected",
-        message: "Connect your Stellar wallet before executing a bulk batch.",
+        title: "Not Signed In",
+        message: "Sign in with your passkey before executing a bulk batch.",
       });
       return;
     }
@@ -310,8 +312,8 @@ export const BulkSaleLogModal: React.FC<BulkSaleLogModalProps> = ({
         finalReceipt.failedCount === 0
           ? "ok"
           : finalReceipt.confirmedCount > 0
-          ? "partial"
-          : "failed";
+            ? "partial"
+            : "failed";
 
       if (receiptState === "ok") {
         showNotification({
@@ -352,7 +354,9 @@ export const BulkSaleLogModal: React.FC<BulkSaleLogModalProps> = ({
       : Math.round(
           ((progress.currentBatchIndex -
             1 +
-            (progress.currentStatus === "confirmed" || progress.currentStatus === "error" ? 1 : 0.5)) /
+            (progress.currentStatus === "confirmed" || progress.currentStatus === "error"
+              ? 1
+              : 0.5)) /
             progress.totalBatches) *
             100,
         )
@@ -411,7 +415,8 @@ export const BulkSaleLogModal: React.FC<BulkSaleLogModalProps> = ({
             {showCsvBox && (
               <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-zinc-800">
                 <p className="text-[11px] text-zinc-500">
-                  Format: <code>AffiliateAddress,SaleAmountXlm[,CustomerRef[,CampaignId]]</code> (one per line)
+                  Format: <code>AffiliateAddress,SaleAmountXlm[,CustomerRef[,CampaignId]]</code>{" "}
+                  (one per line)
                 </p>
                 <textarea
                   value={csvText}
@@ -435,7 +440,10 @@ export const BulkSaleLogModal: React.FC<BulkSaleLogModalProps> = ({
             )}
 
             <form onSubmit={handleAddSale}>
-              <fieldset disabled={isProcessing} className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1">
+              <fieldset
+                disabled={isProcessing}
+                className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1"
+              >
                 <div className="sm:col-span-2">
                   <Input
                     value={newAffiliate}
@@ -538,7 +546,8 @@ export const BulkSaleLogModal: React.FC<BulkSaleLogModalProps> = ({
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-100 dark:border-zinc-800/60">
               <span className="text-xs text-zinc-400 font-medium">Batches Required</span>
               <p className="text-xl font-bold text-indigo-600 dark:text-indigo-400 mt-0.5">
-                {chunks.length} <span className="text-xs font-normal text-zinc-400">(max {MAX_BATCH_SIZE}/tx)</span>
+                {chunks.length}{" "}
+                <span className="text-xs font-normal text-zinc-400">(max {MAX_BATCH_SIZE}/tx)</span>
               </p>
             </div>
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-100 dark:border-zinc-800/60">
@@ -605,9 +614,12 @@ export const BulkSaleLogModal: React.FC<BulkSaleLogModalProps> = ({
             <div className="space-y-4 p-5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/40">
               <div className="flex items-center justify-between text-sm">
                 <div className="flex items-center space-x-2 font-medium text-zinc-900 dark:text-white">
-                  {isProcessing && <RefreshCw className="w-4 h-4 text-indigo-600 motion-safe:animate-spin" />}
+                  {isProcessing && (
+                    <RefreshCw className="w-4 h-4 text-indigo-600 motion-safe:animate-spin" />
+                  )}
                   <span>
-                    Batch {progress?.currentBatchIndex || 1} of {progress?.totalBatches || chunks.length}
+                    Batch {progress?.currentBatchIndex || 1} of{" "}
+                    {progress?.totalBatches || chunks.length}
                   </span>
                   <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-indigo-200/60 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-300 uppercase tracking-wider">
                     {progress?.currentStatus.replace("_", " ")}
@@ -634,7 +646,10 @@ export const BulkSaleLogModal: React.FC<BulkSaleLogModalProps> = ({
               </div>
 
               {progress?.message && (
-                <p aria-live="polite" className="text-xs text-zinc-600 dark:text-zinc-400 font-medium">
+                <p
+                  aria-live="polite"
+                  className="text-xs text-zinc-600 dark:text-zinc-400 font-medium"
+                >
                   {progress.message}
                 </p>
               )}
@@ -677,163 +692,173 @@ export const BulkSaleLogModal: React.FC<BulkSaleLogModalProps> = ({
           )}
 
           {/* FINAL BATCH SUMMARY RECEIPT */}
-          {receipt && (() => {
-            const receiptState: "ok" | "partial" | "failed" =
-              receipt.failedCount === 0
-                ? "ok"
-                : receipt.confirmedCount > 0
-                ? "partial"
-                : "failed";
+          {receipt &&
+            (() => {
+              const receiptState: "ok" | "partial" | "failed" =
+                receipt.failedCount === 0
+                  ? "ok"
+                  : receipt.confirmedCount > 0
+                    ? "partial"
+                    : "failed";
 
-            const containerStyle =
-              receiptState === "ok"
-                ? "bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/40"
-                : receiptState === "partial"
-                ? "bg-amber-50/60 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800/40"
-                : "bg-rose-50/60 dark:bg-rose-950/20 border-rose-200 dark:border-rose-800/40";
+              const containerStyle =
+                receiptState === "ok"
+                  ? "bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/40"
+                  : receiptState === "partial"
+                    ? "bg-amber-50/60 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800/40"
+                    : "bg-rose-50/60 dark:bg-rose-950/20 border-rose-200 dark:border-rose-800/40";
 
-            const headerStyle =
-              receiptState === "ok"
-                ? "text-emerald-800 dark:text-emerald-300"
-                : receiptState === "partial"
-                ? "text-amber-800 dark:text-amber-300"
-                : "text-rose-800 dark:text-rose-300";
+              const headerStyle =
+                receiptState === "ok"
+                  ? "text-emerald-800 dark:text-emerald-300"
+                  : receiptState === "partial"
+                    ? "text-amber-800 dark:text-amber-300"
+                    : "text-rose-800 dark:text-rose-300";
 
-            const badgeStyle =
-              receiptState === "ok"
-                ? "bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200"
-                : receiptState === "partial"
-                ? "bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200"
-                : "bg-rose-100 dark:bg-rose-900/50 text-rose-800 dark:text-rose-200";
+              const badgeStyle =
+                receiptState === "ok"
+                  ? "bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200"
+                  : receiptState === "partial"
+                    ? "bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200"
+                    : "bg-rose-100 dark:bg-rose-900/50 text-rose-800 dark:text-rose-200";
 
-            const headerText =
-              receiptState === "ok"
-                ? "Bulk Execution Verified on Ledger"
-                : receiptState === "partial"
-                ? "Bulk Execution Completed with Partial Errors"
-                : "Bulk Execution Failed";
+              const headerText =
+                receiptState === "ok"
+                  ? "Bulk Execution Verified on Ledger"
+                  : receiptState === "partial"
+                    ? "Bulk Execution Completed with Partial Errors"
+                    : "Bulk Execution Failed";
 
-            const HeaderIcon =
-              receiptState === "ok"
-                ? CheckCircle2
-                : receiptState === "partial"
-                ? AlertTriangle
-                : XCircle;
+              const HeaderIcon =
+                receiptState === "ok"
+                  ? CheckCircle2
+                  : receiptState === "partial"
+                    ? AlertTriangle
+                    : XCircle;
 
-            const iconColor =
-              receiptState === "ok"
-                ? "text-emerald-600"
-                : receiptState === "partial"
-                ? "text-amber-600"
-                : "text-rose-600";
+              const iconColor =
+                receiptState === "ok"
+                  ? "text-emerald-600"
+                  : receiptState === "partial"
+                    ? "text-amber-600"
+                    : "text-rose-600";
 
-            return (
-              <div className={`p-5 rounded-2xl ${containerStyle} border space-y-4`}>
-                <div className="flex items-center justify-between">
-                  <div className={`flex items-center space-x-2 ${headerStyle} font-bold`}>
-                    <HeaderIcon className={`w-5 h-5 ${iconColor}`} />
-                    <span>{headerText}</span>
-                  </div>
-                  <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${badgeStyle}`}>
-                    {receipt.confirmedCount} / {receipt.totalSalesCount} Confirmed
-                  </span>
-                </div>
-
-              {/* Footprint Optimization Statistics */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs pt-1">
-                <div className="p-2.5 rounded-lg bg-white/80 dark:bg-zinc-900/80 border border-emerald-100 dark:border-emerald-900/30">
-                  <span className="text-zinc-500 dark:text-zinc-400">Consolidated Read Keys:</span>
-                  <p className="font-bold text-zinc-800 dark:text-zinc-200 text-sm">
-                    {receipt.footprintStats.consolidatedReadOnlyCount}
-                  </p>
-                </div>
-                <div className="p-2.5 rounded-lg bg-white/80 dark:bg-zinc-900/80 border border-emerald-100 dark:border-emerald-900/30">
-                  <span className="text-zinc-500 dark:text-zinc-400">Redundant Keys Purged:</span>
-                  <p className="font-bold text-emerald-600 dark:text-emerald-400 text-sm">
-                    {receipt.footprintStats.redundantReadKeysPurged}
-                  </p>
-                </div>
-                <div className="p-2.5 rounded-lg bg-white/80 dark:bg-zinc-900/80 border border-emerald-100 dark:border-emerald-900/30 col-span-2 sm:col-span-1">
-                  <span className="text-zinc-500 dark:text-zinc-400">Envelopes Submitted:</span>
-                  <p className="font-bold text-indigo-600 dark:text-indigo-400 text-sm">
-                    {receipt.batchesExecuted}
-                  </p>
-                </div>
-              </div>
-
-              {/* Failed Items List if any */}
-              {receipt.failedCount > 0 && (
-                <div className="space-y-2 pt-2 border-t border-amber-200/60 dark:border-amber-800/40">
-                  <span className="text-xs font-bold text-rose-700 dark:text-rose-400 uppercase tracking-wider">
-                    Failed Sales ({receipt.failedCount})
-                  </span>
-                  <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                    {receipt.itemizedResults
-                      .filter((r) => r.status === "failed")
-                      .map((f) => (
-                        <div
-                          key={f.saleId}
-                          className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-xs flex justify-between items-center"
-                        >
-                          <span className="font-mono font-medium text-rose-900 dark:text-rose-200">
-                            {f.saleId}: {f.affiliateAddress.slice(0, 6)}...{f.affiliateAddress.slice(-4)}
-                          </span>
-                          <span className="text-rose-600 dark:text-rose-400 text-[11px] font-normal">
-                            {f.error || "Simulation reverted"}
-                          </span>
-                        </div>
-                      ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Confirmed Transaction Hashes */}
-              {receipt.transactionHashes.length > 0 && (
-                <div className="space-y-2 pt-2">
-                  <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider">
-                    Confirmed Transaction Envelopes ({receipt.transactionHashes.length})
-                  </span>
-                  {receipt.transactionHashes.map((hash, idx) => (
-                    <div
-                      key={hash}
-                      className="flex items-center justify-between p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs font-mono"
+              return (
+                <div className={`p-5 rounded-2xl ${containerStyle} border space-y-4`}>
+                  <div className="flex items-center justify-between">
+                    <div className={`flex items-center space-x-2 ${headerStyle} font-bold`}>
+                      <HeaderIcon className={`w-5 h-5 ${iconColor}`} />
+                      <span>{headerText}</span>
+                    </div>
+                    <span
+                      className={`text-xs font-semibold px-2.5 py-1 rounded-full ${badgeStyle}`}
                     >
-                      <div className="flex items-center space-x-2 truncate">
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 font-sans font-bold text-zinc-600 dark:text-zinc-400">
-                          Batch #{idx + 1}
-                        </span>
-                        <span className="truncate text-zinc-800 dark:text-zinc-200">{hash}</span>
-                      </div>
-                      <div className="flex items-center space-x-2 shrink-0 ml-2">
-                        <button
-                          type="button"
-                          onClick={() => handleCopyHash(hash)}
-                          aria-label={`Copy transaction hash for batch ${idx + 1}`}
-                          className="p-1 text-zinc-400 hover:text-zinc-600"
-                        >
-                          {copiedHash === hash ? (
-                            <Check className="w-4 h-4 text-emerald-500" />
-                          ) : (
-                            <Copy className="w-4 h-4" />
-                          )}
-                        </button>
-                        <a
-                          href={`${STELLAR_CONFIG.explorerUrl}/tx/${hash}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={`View batch ${idx + 1} transaction on Stellar Explorer`}
-                          className="p-1 text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
-                        >
-                          <ExternalLink className="w-4 h-4" />
-                        </a>
+                      {receipt.confirmedCount} / {receipt.totalSalesCount} Confirmed
+                    </span>
+                  </div>
+
+                  {/* Footprint Optimization Statistics */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs pt-1">
+                    <div className="p-2.5 rounded-lg bg-white/80 dark:bg-zinc-900/80 border border-emerald-100 dark:border-emerald-900/30">
+                      <span className="text-zinc-500 dark:text-zinc-400">
+                        Consolidated Read Keys:
+                      </span>
+                      <p className="font-bold text-zinc-800 dark:text-zinc-200 text-sm">
+                        {receipt.footprintStats.consolidatedReadOnlyCount}
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-white/80 dark:bg-zinc-900/80 border border-emerald-100 dark:border-emerald-900/30">
+                      <span className="text-zinc-500 dark:text-zinc-400">
+                        Redundant Keys Purged:
+                      </span>
+                      <p className="font-bold text-emerald-600 dark:text-emerald-400 text-sm">
+                        {receipt.footprintStats.redundantReadKeysPurged}
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-white/80 dark:bg-zinc-900/80 border border-emerald-100 dark:border-emerald-900/30 col-span-2 sm:col-span-1">
+                      <span className="text-zinc-500 dark:text-zinc-400">Envelopes Submitted:</span>
+                      <p className="font-bold text-indigo-600 dark:text-indigo-400 text-sm">
+                        {receipt.batchesExecuted}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Failed Items List if any */}
+                  {receipt.failedCount > 0 && (
+                    <div className="space-y-2 pt-2 border-t border-amber-200/60 dark:border-amber-800/40">
+                      <span className="text-xs font-bold text-rose-700 dark:text-rose-400 uppercase tracking-wider">
+                        Failed Sales ({receipt.failedCount})
+                      </span>
+                      <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                        {receipt.itemizedResults
+                          .filter((r) => r.status === "failed")
+                          .map((f) => (
+                            <div
+                              key={f.saleId}
+                              className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-xs flex justify-between items-center"
+                            >
+                              <span className="font-mono font-medium text-rose-900 dark:text-rose-200">
+                                {f.saleId}: {f.affiliateAddress.slice(0, 6)}...
+                                {f.affiliateAddress.slice(-4)}
+                              </span>
+                              <span className="text-rose-600 dark:text-rose-400 text-[11px] font-normal">
+                                {f.error || "Simulation reverted"}
+                              </span>
+                            </div>
+                          ))}
                       </div>
                     </div>
-                  ))}
+                  )}
+
+                  {/* Confirmed Transaction Hashes */}
+                  {receipt.transactionHashes.length > 0 && (
+                    <div className="space-y-2 pt-2">
+                      <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider">
+                        Confirmed Transaction Envelopes ({receipt.transactionHashes.length})
+                      </span>
+                      {receipt.transactionHashes.map((hash, idx) => (
+                        <div
+                          key={hash}
+                          className="flex items-center justify-between p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs font-mono"
+                        >
+                          <div className="flex items-center space-x-2 truncate">
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 font-sans font-bold text-zinc-600 dark:text-zinc-400">
+                              Batch #{idx + 1}
+                            </span>
+                            <span className="truncate text-zinc-800 dark:text-zinc-200">
+                              {hash}
+                            </span>
+                          </div>
+                          <div className="flex items-center space-x-2 shrink-0 ml-2">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyHash(hash)}
+                              aria-label={`Copy transaction hash for batch ${idx + 1}`}
+                              className="p-1 text-zinc-400 hover:text-zinc-600"
+                            >
+                              {copiedHash === hash ? (
+                                <Check className="w-4 h-4 text-emerald-500" />
+                              ) : (
+                                <Copy className="w-4 h-4" />
+                              )}
+                            </button>
+                            <a
+                              href={`${STELLAR_CONFIG.explorerUrl}/tx/${hash}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={`View batch ${idx + 1} transaction on Stellar Explorer`}
+                              className="p-1 text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
+                            >
+                              <ExternalLink className="w-4 h-4" />
+                            </a>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          );
-        })()}
+              );
+            })()}
 
           {/* Resource Diagnostic Accordion */}
           <ResourceDiagnosticAccordion className="my-2" />
@@ -854,7 +879,7 @@ export const BulkSaleLogModal: React.FC<BulkSaleLogModalProps> = ({
               ) : !userAddress || !connectorType ? (
                 <div className="flex items-center space-x-2">
                   <Zap className="w-5 h-5" />
-                  <span>Connect Wallet to Execute Bulk Log</span>
+                  <span>Sign In to Execute Bulk Log</span>
                 </div>
               ) : (
                 <div className="flex items-center space-x-2">

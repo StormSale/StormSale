@@ -298,7 +298,7 @@ describe("Custom Short-Link Domain Routing & Cloaked URL Generator (Issue #159)"
           campaignId: "1",
           destinationUrl: "https://merchant.example.com",
         }),
-      ).rejects.toThrow(/Invalid cryptographic wallet identifier/);
+      ).rejects.toThrow(/Invalid account address/);
     });
   });
 
@@ -660,7 +660,7 @@ describe("Custom Short-Link Domain Routing & Cloaked URL Generator (Issue #159)"
 
       // Missing wallet should throw
       await expect(deleteCustomShortLink("delete-test-slug")).rejects.toThrow(
-        "Connect the owning wallet to delete this link.",
+        "Sign in with the account that owns this link to delete it.",
       );
 
       // Re-populate session cache with the link

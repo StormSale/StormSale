@@ -179,7 +179,7 @@ describe("fetchClickStreamEvents", () => {
   it("rejects without calling the API when no wallet is given", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    await expect(fetchClickStreamEvents("  ")).rejects.toThrow("Connect a wallet");
+    await expect(fetchClickStreamEvents("  ")).rejects.toThrow("Sign in to load");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

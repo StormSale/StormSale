@@ -24,7 +24,7 @@ Closes #<!-- Issue number if applicable -->
 - [ ] Unit test suite passes (`npm test`)
 - [ ] No hardcoded secrets or sensitive keys added
 - [ ] Stellar address validation adhered to (RFC 4648 Base32 `G...` keys and `C...` contract IDs)
-- [ ] Freighter wallet connection tested and gracefully handles absent extension
+- [ ] Passkey / passphrase sign-in tested (and the demo account still works)
 - [ ] Responsive design verified across desktop and mobile viewports
 - [ ] Dark / Light theme styling consistent
 

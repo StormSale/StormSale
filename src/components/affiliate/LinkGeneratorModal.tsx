@@ -215,8 +215,8 @@ export const LinkGeneratorModal: React.FC<LinkGeneratorModalProps> = ({
     if (!isValidStellarAddress(affiliateWallet)) {
       showNotification({
         type: "error",
-        title: "Invalid Wallet Address",
-        message: "Cryptographic wallet identifier must be a valid Stellar public key.",
+        title: "Invalid Account Address",
+        message: "The account address must be a valid Stellar public key (G…).",
       });
       return;
     }
@@ -456,13 +456,13 @@ export const LinkGeneratorModal: React.FC<LinkGeneratorModalProps> = ({
                 id={`${baseId}-wallet`}
                 value={affiliateWallet}
                 readOnly
-                placeholder="Connect wallet to continue"
+                placeholder="Sign in to continue"
                 className="h-11 rounded-xl border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900 font-mono text-xs"
               />
               <p className="text-[11px] text-zinc-400">
                 {affiliateWallet
                   ? "Attribution is cryptographically bound to your connected Stellar public key."
-                  : "Connect a Stellar wallet to generate a tracked short link."}
+                  : "Sign in to generate a tracked short link."}
               </p>
             </div>
 

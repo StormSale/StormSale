@@ -58,8 +58,8 @@ export const JoinCampaignButton = () => {
     if (!isConnected || !userAddress) {
       showNotification({
         type: "error",
-        title: "Wallet Not Connected",
-        message: "Please connect your Stellar wallet before joining a campaign.",
+        title: "Not Signed In",
+        message: "Sign in with your passkey before joining a campaign.",
       });
       return;
     }

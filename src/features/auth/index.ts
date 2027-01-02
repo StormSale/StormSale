@@ -3,7 +3,6 @@ export type { OptimisticAction, Web3ContextType } from "./web3/types";
 export { useRpcFallbackState } from "./web3/useRpcFallbackState";
 export { useMultiSigState } from "./web3/useMultiSigState";
 export { useOptimisticTxQueue } from "./web3/useOptimisticTxQueue";
-export { useEvmProvider } from "./web3/useEvmProvider";
 export { useSorobanOperations } from "./web3/useSorobanOperations";
 
 export {

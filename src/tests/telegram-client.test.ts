@@ -1,11 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@stellar/freighter-api", () => ({ signMessage: vi.fn() }));
-
-import { signMessage } from "@stellar/freighter-api";
 import {
   fetchTelegramStatus,
-  freighterSigner,
   notifyTelegramConversion,
   requestTelegramConnectLink,
   signOwnership,
@@ -26,18 +22,6 @@ describe("telegramClient", () => {
     const proof = await signOwnership("mute", W, signer, () => 42);
     expect(proof).toEqual({ wallet: W, action: "mute", timestamp: 42, signature: "c2ln" });
     expect(signer).toHaveBeenCalledWith("StormSale Telegram alerts: mute for GABC at 42", W);
-  });
-
-  it("uses Freighter signMessage and handles both response shapes", async () => {
-    vi.mocked(signMessage).mockResolvedValueOnce({ signedMessage: "YQ==", signerAddress: W });
-    expect(await freighterSigner("m", W)).toBe("YQ==");
-    vi.mocked(signMessage).mockResolvedValueOnce({
-      signedMessage: Buffer.from("a"),
-      signerAddress: W,
-    } as never);
-    expect(await freighterSigner("m", W)).toBe("YQ==");
-    vi.mocked(signMessage).mockResolvedValueOnce({ signedMessage: null, signerAddress: W });
-    await expect(freighterSigner("m", W)).rejects.toThrow("rejected");
   });
 
   it("fetches status and surfaces server errors", async () => {

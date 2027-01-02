@@ -314,7 +314,7 @@ describe("[Test] Validation Schema Fuzzing Suite (#96)", () => {
         const isNameValid = trimmedName.length >= 3 && trimmedName.length <= 64;
         const isCommValid = commVal >= 1 && commVal <= 50;
         const isBudgetValid = budgetVal > 0;
-        const isClearingValid = clearingVal >= 3600;
+        const isClearingValid = Number.isInteger(clearingVal) && clearingVal >= 0;
 
         const expectedSuccess = isNameValid && isCommValid && isBudgetValid && isClearingValid;
         const res = createCampaignSchema.safeParse(payload);
@@ -394,16 +394,16 @@ describe("[Test] Validation Schema Fuzzing Suite (#96)", () => {
       expect(highCommRes.success).toBe(false);
       expect(highCommRes.error?.issues[0].message).toBe("Commission rate cannot exceed 50%");
 
-      // 3. Clearing Period bounds (>= 3600 seconds)
+      // 3. Clearing Period bounds (>= 0 seconds integer)
       const shortClearingRes = createCampaignSchema.safeParse({
         campaignName: "Valid Name",
         commissionRate: "10",
         budget: "1000",
-        clearingPeriod: "1800",
+        clearingPeriod: "-10",
       });
       expect(shortClearingRes.success).toBe(false);
       expect(shortClearingRes.error?.issues[0].message).toBe(
-        "Clearing period must be at least 1 hour (3600 seconds)",
+        "Must be 0 or a positive number of seconds",
       );
 
       // 4. Budget exponent rejection

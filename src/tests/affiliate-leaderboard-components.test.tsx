@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   userAddress: null as string | null,
-  connectorType: "freighter" as string,
+  connectorType: "passkey" as string,
   showNotification: vi.fn(),
   mint: vi.fn(),
 }));
@@ -57,7 +57,7 @@ describe("AffiliateLeaderboard component", () => {
     localStorage.clear();
     vi.clearAllMocks();
     mocks.userAddress = USER;
-    mocks.connectorType = "freighter";
+    mocks.connectorType = "passkey";
   });
 
   afterEach(() => {
@@ -105,7 +105,7 @@ describe("AffiliateLeaderboard component", () => {
     render(<AffiliateLeaderboard />);
     fireEvent.click(screen.getByRole("button", { name: /Mask My Address/ }));
     expect(mocks.showNotification).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Connect Wallet" }),
+      expect.objectContaining({ title: "Sign in with Passkey" }),
     );
   });
 
@@ -122,7 +122,7 @@ describe("MilestoneBadges component", () => {
     localStorage.clear();
     vi.clearAllMocks();
     mocks.userAddress = USER;
-    mocks.connectorType = "freighter";
+    mocks.connectorType = "passkey";
   });
 
   afterEach(() => {
@@ -189,7 +189,7 @@ describe("AffiliateProfileCard component", () => {
     localStorage.clear();
     vi.clearAllMocks();
     mocks.userAddress = USER;
-    mocks.connectorType = "freighter";
+    mocks.connectorType = "passkey";
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   });
 

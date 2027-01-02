@@ -24,12 +24,7 @@ export {
   saveTeamRosters,
   validateRosterRecipients,
 } from "../lib/splitPay";
-export type {
-  SplitPreset,
-  SplitRecipient,
-  TeamRoster,
-  TeamRosterRecipient,
-} from "../lib/splitPay";
+export type { SplitPreset, SplitRecipient, TeamRoster, TeamRosterRecipient } from "../lib/splitPay";
 
 /** Editable form row (percent-based); converted to bps on submit. */
 interface SplitPayRow {
@@ -55,9 +50,10 @@ export function equalShares(count: number): string[] {
 // Named export for upstream tests/imports; default export below for
 // App.tsx's lazy route (m.default). Keep both.
 export function SplitPay() {
-  const { userAddress: publicKey, connectorType, isConnected } = useWeb3();
-  const walletType = connectorType ?? "freighter";
-  const [isPaused, setIsPaused] = useState(false);
+  const { userAddress: publicKey, connectorType, isConnected, isContractPaused } = useWeb3();
+  const walletType = connectorType ?? "passkey";
+  const [queriedPaused, setQueriedPaused] = useState(false);
+  const isPaused = Boolean(isContractPaused) || queriedPaused;
   const [checkingPause, setCheckingPause] = useState(true);
   const [totalAmount, setTotalAmount] = useState("100");
   const [recipients, setRecipients] = useState<SplitPayRow[]>(DEFAULT_TEAMMATES);
@@ -72,7 +68,7 @@ export function SplitPay() {
     setCheckingPause(true);
     isPausedContractQuery()
       .then((paused) => {
-        if (active) setIsPaused(paused);
+        if (active) setQueriedPaused(paused);
       })
       .finally(() => {
         if (active) setCheckingPause(false);
@@ -119,7 +115,7 @@ export function SplitPay() {
 
   const validateForm = (): string | null => {
     if (isPaused) return "Contract is currently paused for maintenance.";
-    if (!isConnected || !publicKey) return "Please connect your Stellar wallet first.";
+    if (!isConnected || !publicKey) return "Sign in with your passkey first.";
     const amount = Number(totalAmount);
     if (!Number.isFinite(amount) || amount <= 0) return "Enter a valid positive XLM amount.";
     if (filledRecipients.length === 0) return "Add at least one teammate address.";
@@ -162,7 +158,7 @@ export function SplitPay() {
         addresses,
         bpsShares,
         amount,
-        walletType ?? "freighter",
+        walletType ?? "passkey",
       );
       setTxHash(res.txHash);
       setReviewing(false);
@@ -189,8 +185,8 @@ export function SplitPay() {
           <div>
             <p className="font-semibold">Maintenance Mode Active</p>
             <p className="text-sm opacity-90">
-              Split Pay is temporarily paused on-chain. Submissions are disabled until the
-              protocol resumes.
+              Split Pay is temporarily paused on-chain. Submissions are disabled until the protocol
+              resumes.
             </p>
           </div>
         </div>
@@ -280,9 +276,7 @@ export function SplitPay() {
             </button>
             <button
               type="button"
-              onClick={() =>
-                setRecipients((prev) => [...prev, { address: "", sharePercent: "0" }])
-              }
+              onClick={() => setRecipients((prev) => [...prev, { address: "", sharePercent: "0" }])}
               className="px-3 py-2 rounded-lg border border-slate-700"
             >
               Add teammate
@@ -325,6 +319,7 @@ export function SplitPay() {
                   type="number"
                   min="0"
                   max="100"
+                  step="any"
                   placeholder="Share %"
                   value={recipient.sharePercent}
                   onChange={(e) => handleRecipientChange(idx, "sharePercent", e.target.value)}

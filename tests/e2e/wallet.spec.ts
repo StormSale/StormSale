@@ -1,10 +1,5 @@
 import { expect, test } from "@playwright/test";
-import {
-  mockBackend,
-  connectWithDemoAccount,
-  visible,
-  DEMO_ADDRESS_SHORT,
-} from "./helpers";
+import { mockBackend, connectWithDemoAccount, visible, DEMO_ADDRESS_SHORT } from "./helpers";
 
 test.describe("Automated Passkey-Only Auth & Dashboard Entry (#775)", () => {
   test.beforeEach(async ({ page }) => {
@@ -42,11 +37,11 @@ test.describe("Automated Passkey-Only Auth & Dashboard Entry (#775)", () => {
     await expect(page.getByRole("heading", { name: "Auditor", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Admin", exact: true })).toBeVisible();
 
-    await page.getByRole("button", { name: "Disconnect" }).first().click();
+    await page.getByRole("button", { name: "Sign Out" }).first().click();
     await expect(visible(page.getByRole("button", { name: /Sign Up \/ Log In/i }))).toBeVisible();
   });
 
-  test("admin emergency kill-switch route access via dashboard role selection", async ({
+  test("admin route is gated: a demo account cannot reach the emergency pause", async ({
     page,
   }) => {
     await connectWithDemoAccount(page);
@@ -55,11 +50,13 @@ test.describe("Automated Passkey-Only Auth & Dashboard Entry (#775)", () => {
     await page.getByRole("heading", { name: "Admin", exact: true }).click();
     await page.getByRole("button", { name: "Enter Admin" }).click();
 
-    await expect(
-      page.getByRole("heading", { name: "Platform Admin Command Center" }),
-    ).toBeVisible();
-    await expect(page.getByText("ADMIN ONLY")).toBeVisible();
-    await expect(page.getByText(/Protocol Normal Operations/i)).toBeVisible();
-    await expect(page.getByRole("button", { name: /Emergency Global Kill-Switch/i })).toBeVisible();
+    // Admin access comes from the contract's Admin role or the backend's admin
+    // list; picking the Admin card cannot self-assign it.
+    await expect(page.getByRole("heading", { name: "Admin access required" })).toBeVisible();
+    await expect(page.getByText(/can't be self-assigned/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: /Pause contract/i })).toHaveCount(0);
+
+    await page.getByRole("button", { name: /Return to dashboard/i }).click();
+    await expect(page.getByRole("heading", { name: "Admin access required" })).toHaveCount(0);
   });
 });

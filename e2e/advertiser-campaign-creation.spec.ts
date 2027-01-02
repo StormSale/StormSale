@@ -6,68 +6,35 @@ test.describe("E2E Advertiser Campaign Creation Journey (#483)", () => {
     await mockBackend(page);
   });
 
-  test("completes 5-step campaign creation wizard and generates shareable link", async ({
+  test("opens the campaign form, fills it, and keeps escrow locked for a demo account", async ({
     page,
   }) => {
     await connectWithDemoAccount(page);
     await assumeRole(page, "Advertiser");
 
-    // Open Campaign Creation Wizard
     const createBtn = visible(page.getByRole("button", { name: "Create Campaign" }));
     await expect(createBtn).toBeVisible();
     await createBtn.click();
 
-    const switchToWizardBtn = page.getByRole("button", { name: /Prefer Step-by-Step Wizard/i });
-    await switchToWizardBtn.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
-    if (await switchToWizardBtn.isVisible()) {
-      await switchToWizardBtn.click();
-    }
-
-    // Step 1: Input details
-    await expect(page.getByRole("heading", { name: /Create Campaign: Step 1/i })).toBeVisible();
-    await page.locator("#wizard-title").fill("Summer Growth Campaign 2026");
+    // The single-page form (no wizard): offer, reward and budget.
+    await expect(page.getByText("Create a campaign", { exact: true })).toBeVisible();
+    await page.getByPlaceholder("e.g., Summer Sale 2024").fill("Summer Growth Campaign 2026");
     await page
-      .locator("#wizard-description")
+      .getByLabel("Campaign Description")
       .fill("High-converting seasonal promotion for premium Web3 services.");
-    await page.locator("#wizard-banner-image").fill("https://example.com/banner.png");
-    await page.locator("#wizard-external-url").fill("https://stormsale.io/promo");
+    await page.getByLabel("Product URL").fill("https://stormsale.io/promo");
+    await page.getByPlaceholder("e.g., 15 for 15%").fill("10");
+    await page.getByPlaceholder("e.g., 1000").fill("1000");
+    await expect(page.getByTestId("campaign-summary")).toBeVisible();
 
-    await page.getByRole("button", { name: /Next: Budget/i }).click();
-
-    // Step 2: Configure budget & commission
-    await expect(page.getByText(/Step 2: Budget/i)).toBeVisible();
-    await page.locator("#wizard-budget").fill("1000");
-    await page.locator("#wizard-commission-rate, #wizard-commission").fill("10");
-    const depthLocator = page.locator("#wizard-referral-depth");
-    const isSelect = await depthLocator.evaluate((el) => el.tagName.toLowerCase() === "select");
-    if (isSelect) {
-      await depthLocator.selectOption("2");
-    } else {
-      await depthLocator.fill("2");
-    }
-
-    await page.getByRole("button", { name: /Next: Escrow/i }).click();
-
-    // Step 3: Mock wallet signature and escrow deposit
-    await expect(page.getByText(/Step 3:.*Escrow/i)).toBeVisible();
-    const signBtn = page.getByRole("button", { name: /Sign & (?:Confirm|Deposit) Escrow/i });
-    await expect(signBtn).toBeVisible();
-    await signBtn.click();
-
-    // Verify confirmation and status
-    await expect(page.getByTestId("escrow-confirmed-box")).toBeVisible();
-    await page.getByRole("button", { name: /Next: Review/i }).click();
-
-    // Step 4: Verify campaign appears with status ACTIVE
-    await expect(page.getByTestId("campaign-status-badge")).toBeVisible();
-    await page.getByRole("button", { name: /Next: Generate.*Link/i }).click();
-
-    // Step 5: Verify shareable affiliate campaign link is generated and functional
-    await expect(
-      page.getByText("Step 5: Shareable Affiliate Campaign Link", { exact: false }),
-    ).toBeVisible();
-    const shareInput = page.getByTestId("shareable-affiliate-link");
-    await expect(shareInput).toBeVisible();
-    await expect(shareInput).toHaveValue(/\/c\/\d+/);
+    // Demo Sandbox accounts hold no verified team seat, so they can fill the
+    // form but never fund an escrow or mint a fake campaign (#698).
+    await expect(page.getByTestId("campaign-create-locked-banner")).toBeVisible();
+    const submit = page.locator(
+      '[data-testid="btn-create-campaign"], [data-testid="btn-approve-and-create"]',
+    );
+    await expect(submit).toBeDisabled();
+    await expect(submit).toContainText(/Action Locked/i);
+    await expect(page.getByTestId("escrow-confirmed-box")).toHaveCount(0);
   });
 });

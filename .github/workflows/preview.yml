@@ -22,11 +22,32 @@ concurrency:
 
 jobs:
   # ---------------------------------------------------------------------------
+  # `secrets` cannot be read in a job-level `if`, so a tiny gate job reports
+  # whether the Vercel token is configured and the jobs below key off that.
+  # ---------------------------------------------------------------------------
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - id: check
+        env:
+          VERCEL_PREVIEW_TOKEN: ${{ secrets.VERCEL_PREVIEW_TOKEN }}
+        run: |
+          if [ -n "$VERCEL_PREVIEW_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::VERCEL_PREVIEW_TOKEN is not set; skipping preview deployment."
+          fi
+
+  # ---------------------------------------------------------------------------
   # Build + deploy an ephemeral preview environment for open PRs.
   # Skipped on external forks where repository secrets are inaccessible.
   # ---------------------------------------------------------------------------
   preview:
-    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository && secrets.VERCEL_PREVIEW_TOKEN != ''
+    needs: gate
+    if: needs.gate.outputs.enabled == 'true' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     environment:
       name: preview/pr-${{ github.event.pull_request.number }}
@@ -136,7 +157,8 @@ jobs:
   # Skipped on external forks where preview environments were not deployed.
   # ---------------------------------------------------------------------------
   teardown:
-    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository && secrets.VERCEL_PREVIEW_TOKEN != ''
+    needs: gate
+    if: needs.gate.outputs.enabled == 'true' && github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
 
     steps:

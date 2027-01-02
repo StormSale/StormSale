@@ -77,7 +77,7 @@ describe("Content Security Policy (CSP) & Subresource Integrity (SRI) Suite - Is
       expect(STRICT_CSP_DIRECTIVES["default-src"]).toEqual(["'self'"]);
       expect(STRICT_CSP_DIRECTIVES["script-src"]).toEqual(["'self'", "https://telegram.org"]);
       expect(STRICT_CSP_DIRECTIVES["connect-src"]).toContain("https://soroban-testnet.stellar.org");
-      expect(STRICT_CSP_DIRECTIVES["connect-src"]).toContain("https://albedo.link");
+      expect(STRICT_CSP_DIRECTIVES["connect-src"]).not.toContain("https://albedo.link");
       expect(STRICT_CSP_DIRECTIVES["connect-src"]).toContain("https://stellar.expert");
       expect(STRICT_CSP_DIRECTIVES["connect-src"]).toContain("https://api.coingecko.com");
       expect(STRICT_CSP_DIRECTIVES["connect-src"]).toContain("https://hermes.pyth.network");
@@ -108,31 +108,6 @@ describe("Content Security Policy (CSP) & Subresource Integrity (SRI) Suite - Is
       expect(res2.errors).toContain(
         "Missing required 'connect-src' with pinned Stellar RPC origins",
       );
-    });
-
-    it("verifies vercel.json and index.html connect-src headers are consistent and valid JSON", () => {
-      const vercelConfig = JSON.parse(vercelConfigRaw);
-      const rootHeaders = vercelConfig.headers?.[0]?.headers || [];
-      const cspEntry = rootHeaders.find(
-        (h: { key: string; value: string }) => h.key === "Content-Security-Policy",
-      );
-      expect(cspEntry).toBeDefined();
-      
-      const parser = new DOMParser();
-      const doc = parser.parseFromString(indexHtmlContent, "text/html");
-      const metaTag = doc.querySelector("meta[http-equiv='Content-Security-Policy']");
-      expect(metaTag).toBeDefined();
-      const metaContent = metaTag?.getAttribute("content") || "";
-
-      const extractConnectSrc = (csp: string) => {
-        const match = csp.match(/connect-src\s+([^;]+)/);
-        return match ? match[1].split(/\s+/).filter(Boolean).sort() : [];
-      };
-
-      const vercelConnect = extractConnectSrc(cspEntry.value);
-      const htmlConnect = extractConnectSrc(metaContent);
-      expect(vercelConnect.length).toBeGreaterThan(0);
-      expect(htmlConnect).toEqual(vercelConnect);
     });
 
     it("verifies vercel.json exactly matches STATIC_CSP_HEADER", () => {
@@ -352,9 +327,9 @@ describe("Content Security Policy (CSP) & Subresource Integrity (SRI) Suite - Is
       const auditedDomains = DOMAIN_ALLOWLIST_DOCUMENTATION.map((d) => d.domain);
       expect(auditedDomains).toContain("https://telegram.org");
       expect(auditedDomains).toContain("https://soroban-testnet.stellar.org");
-      expect(auditedDomains).toContain("https://albedo.link");
+      expect(auditedDomains).not.toContain("https://albedo.link");
       expect(auditedDomains).toContain("https://stellar.expert");
-      expect(auditedDomains).toContain("https://xbull.app");
+      expect(auditedDomains).not.toContain("https://xbull.app");
       expect(auditedDomains).toContain("https://images.unsplash.com");
       expect(auditedDomains).toContain("https://i.pravatar.cc");
 

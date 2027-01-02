@@ -553,7 +553,7 @@ describe("MyCampaignsList — Escrow Monitor & Automated Top-Up Suite (#107)", (
     expect(notifications.showNotification).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "error",
-        title: "Wallet Not Connected",
+        title: "Not Signed In",
       }),
     );
   });

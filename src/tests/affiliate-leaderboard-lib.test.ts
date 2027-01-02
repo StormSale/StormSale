@@ -176,7 +176,11 @@ describe("affiliateLeaderboard lib", () => {
 
     it("keeps explicit weekly/allTime values", () => {
       setUserGrossSales(LONG_ADDRESS, { weekly: 123, monthly: 1000, allTime: 9999 });
-      expect(getUserGrossSales(LONG_ADDRESS)).toEqual({ weekly: 123, monthly: 1000, allTime: 9999 });
+      expect(getUserGrossSales(LONG_ADDRESS)).toEqual({
+        weekly: 123,
+        monthly: 1000,
+        allTime: 9999,
+      });
     });
 
     it("ignores empty-address overrides", () => {
@@ -288,7 +292,9 @@ describe("affiliateLeaderboard lib", () => {
     it("throws when the sales threshold is not met", async () => {
       const addr = "GPOORAFFILIATEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
       setUserGrossSales(addr, { monthly: 10 });
-      await expect(claimMilestoneBadge(addr, "1k", "mock")).rejects.toThrow(/Milestone not reached/);
+      await expect(claimMilestoneBadge(addr, "1k", "mock")).rejects.toThrow(
+        /Milestone not reached/,
+      );
     });
 
     it("returns an existing record without re-minting", async () => {
@@ -319,9 +325,7 @@ describe("affiliateLeaderboard lib", () => {
       const addr = "GFAILUSERAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
       setUserGrossSales(addr, { monthly: 5000 });
       mocks.mintMilestoneBadgeContractCall.mockRejectedValue(new Error("ledger rejected"));
-      await expect(claimMilestoneBadge(addr, "1k", "ledger")).rejects.toThrow(
-        /ledger rejected/,
-      );
+      await expect(claimMilestoneBadge(addr, "1k", "readonly")).rejects.toThrow(/ledger rejected/);
     });
   });
 });

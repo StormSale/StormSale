@@ -45,21 +45,15 @@ export const DOMAIN_ALLOWLIST_DOCUMENTATION = [
     reason: "Official Stellar Development Foundation testnet Friendbot faucet.",
   },
   {
-    domain: "https://albedo.link",
-    directive: "connect-src, frame-src, img-src",
+    domain: "https://testanchor.stellar.org",
+    directive: "connect-src",
     reason:
-      "Albedo web-based wallet integration for user key generation, popup transaction signing, and wallet icon.",
+      "SDF test anchor (testnet SEP-1/10/24/38) for bank deposits and cash-outs. Production anchors listed in VITE_ANCHOR_DOMAINS must be added here too.",
   },
   {
     domain: "https://stellar.expert",
     directive: "connect-src, img-src",
-    reason:
-      "Stellar Expert blockchain explorer API for public transaction verification and Freighter wallet logo asset.",
-  },
-  {
-    domain: "https://xbull.app",
-    directive: "img-src",
-    reason: "xBull wallet brand SVG logo in ConnectWalletModal.",
+    reason: "Stellar Expert blockchain explorer API and links for public transaction verification.",
   },
   {
     domain: "https://images.unsplash.com",
@@ -104,7 +98,7 @@ export const DOMAIN_ALLOWLIST_DOCUMENTATION = [
   {
     domain: "https://public.chainalysis.com",
     directive: "connect-src",
-    reason: "Chainalysis sanctions screening for connected wallet addresses when configured.",
+    reason: "Chainalysis sanctions screening for signed-in account addresses when configured.",
   },
   {
     domain: "https://api.coingecko.com",
@@ -135,7 +129,7 @@ export const TRUSTED_NETWORK_ORIGINS = [
   "https://horizon-testnet.stellar.org",
   "https://horizon.stellar.org",
   "https://friendbot.stellar.org",
-  "https://albedo.link",
+  "https://testanchor.stellar.org",
   "https://stellar.expert",
   "https://mainnet.stellar.blockdaemon.com",
   "https://testnet.stellar.blockdaemon.com",
@@ -165,8 +159,6 @@ export const STRICT_CSP_DIRECTIVES: Record<string, string[]> = {
     "https://images.unsplash.com",
     "https://i.pravatar.cc",
     "https://stellar.expert",
-    "https://albedo.link",
-    "https://xbull.app",
   ],
   "style-src": ["'self'"],
   "style-src-attr": ["'unsafe-inline'"],
@@ -177,7 +169,7 @@ export const STRICT_CSP_DIRECTIVES: Record<string, string[]> = {
   "base-uri": ["'self'"],
   "form-action": ["'self'"],
   "frame-ancestors": ["'none'"],
-  "frame-src": ["'self'", "https://albedo.link"],
+  "frame-src": ["'self'"],
 };
 
 export const DEVELOPMENT_CSP_DIRECTIVES: Record<string, string[]> = {

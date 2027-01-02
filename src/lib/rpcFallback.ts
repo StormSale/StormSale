@@ -136,14 +136,11 @@ export function buildDefaultRpcNodes(): RpcEndpoint[] {
     },
   ];
 
-  // In development environments or localhost, include local standalone node
-  const isDevEnvironment =
-    Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) ||
-    (typeof window !== "undefined" &&
-      (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) ||
-    (typeof process !== "undefined" && process.env?.NODE_ENV === "test");
+  // Gate the local standalone node strictly on build-time dev/test flags so
+  // production bundles never embed http://localhost:8000 (Issue #765).
+  const isDevEnvironment = Boolean(import.meta.env.DEV || import.meta.env.MODE === "test");
 
-  if (isDevEnvironment && Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV)) {
+  if (isDevEnvironment) {
     testnetNodes.push({
       id: "local-node",
       name: "Local Node RPC (Standalone)",
@@ -171,11 +168,8 @@ export function buildDefaultHorizonNodes(): string[] {
     nodes.push("https://horizon.blockdaemon.com");
   } else {
     nodes.push("https://horizon.testnet.stellar.blockdaemon.com");
-    const isDev =
-      Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) ||
-      (typeof window !== "undefined" &&
-        (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"));
-    if (isDev && Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV)) {
+    const isDev = Boolean(import.meta.env.DEV || import.meta.env.MODE === "test");
+    if (isDev) {
       nodes.push("http://localhost:8000");
     }
   }

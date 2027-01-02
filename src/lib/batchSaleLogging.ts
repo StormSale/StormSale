@@ -579,7 +579,7 @@ async function processBatchChunk(
     const { stats } = consolidateFootprint(mockFootprint);
 
     onProgress?.("optimizing_footprint", undefined, "Consolidating Soroban ledger footprint...");
-    onProgress?.("signing", undefined, "Awaiting wallet signature...");
+    onProgress?.("signing", undefined, "Waiting for your passkey…");
     onProgress?.("submitting", undefined, "Broadcasting transaction to Stellar network...");
 
     const txHash = generateMockTxHash();
@@ -712,8 +712,12 @@ async function processBatchChunk(
     // Proceed to assemble and submit valid items
     const preparedTx = assembleBatchTransaction(recoveryTx, recoverySimToAssemble).build();
 
-    onProgress?.("signing", undefined, "Waiting for wallet signature...");
-    const signedXdr = await signWalletTransaction(preparedTx.toXDR(), walletType);
+    onProgress?.("signing", undefined, "Waiting for your passkey…");
+    const signedXdr = await signWalletTransaction(
+      preparedTx.toXDR(),
+      walletType,
+      advertiserAddress,
+    );
     const signedTx = TransactionBuilder.fromXDR(signedXdr, STELLAR_CONFIG.networkPassphrase);
 
     onProgress?.("submitting", undefined, "Submitting optimized batch transaction...");
@@ -780,8 +784,8 @@ async function processBatchChunk(
   const assembledTx = assembleBatchTransaction(preliminaryTx, simToAssemble).build();
 
   // 3. Sign & Submit
-  onProgress?.("signing", undefined, "Awaiting wallet signature...");
-  const signedXdr = await signWalletTransaction(assembledTx.toXDR(), walletType);
+  onProgress?.("signing", undefined, "Waiting for your passkey…");
+  const signedXdr = await signWalletTransaction(assembledTx.toXDR(), walletType, advertiserAddress);
   const signedTx = TransactionBuilder.fromXDR(signedXdr, STELLAR_CONFIG.networkPassphrase);
 
   onProgress?.("submitting", undefined, "Submitting batch transaction...");
@@ -837,7 +841,7 @@ export interface ExecuteBatchSaleLoggingOptions {
 export async function executeBatchSaleLogging(
   advertiserAddress: string,
   sales: SaleItem[],
-  walletTypeOrOptions: WalletType | ExecuteBatchSaleLoggingOptions = "freighter",
+  walletTypeOrOptions: WalletType | ExecuteBatchSaleLoggingOptions = "passkey",
   onProgressCallback?: BatchProgressCallback,
 ): Promise<BatchSaleSummaryReceipt> {
   validateSaleItems(sales);
@@ -854,7 +858,7 @@ export async function executeBatchSaleLogging(
   const onProgress = options.onProgress ?? onProgressCallback;
 
   if (walletType === "readonly") {
-    throw new Error("Read-only wallet cannot sign batch transactions.");
+    throw new Error("Watch-only sessions cannot sign batch transactions.");
   }
 
   if (walletType !== "demo") {

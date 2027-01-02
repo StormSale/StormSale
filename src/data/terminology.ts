@@ -106,7 +106,7 @@ export const TERMINOLOGY_DICTIONARY: Record<string, TerminologyItem> = {
     aliases: ["allowance", "token approval", "token allowance", "spender permission"],
     category: "smart-contracts",
     shortDefinition:
-      "The on-chain authorization granting the escrow smart contract permission to debit a specific token quota from the advertiser's wallet.",
+      "The on-chain authorization granting the escrow smart contract permission to debit a specific token quota from the advertiser's account.",
     fullDefinition:
       "Following the SEP-41 token standard, advertisers must approve an allowance before the campaign contract can draw down funds to establish the escrow pool. This ensures non-custodial wallet security without granting open-ended access to total balances.",
     examples: ["Approving 1,000 XLM for Campaign #4", "Revoking spender allowance"],
@@ -144,29 +144,6 @@ export const TERMINOLOGY_DICTIONARY: Record<string, TerminologyItem> = {
     fullDefinition:
       "StormSale packages on-chain transaction hashes, role-based access events, and cryptographic signatures into verifiable compliance archives adhering to AICPA SOC 2 Type II trust services criteria.",
     examples: ["Exporting quarterly compliance archive", "Audit hash verification"],
-  },
-  ledger_bridge: {
-    id: "ledger_bridge",
-    term: "Ledger Hardware Bridge",
-    aliases: ["ledger", "hardware wallet", "webhid", "ledger bridge"],
-    category: "security",
-    shortDefinition:
-      "Direct browser-to-hardware communication channel via WebHID for signing transactions in cold storage.",
-    fullDefinition:
-      "The Ledger bridge provides direct integration with physical hardware devices (Ledger Nano S/X/Plus) via the WebHID API, guaranteeing that private keys never enter memory on the host computer.",
-    examples: ["Cold-storage advertiser funding", "High-value auditor verification"],
-  },
-  walletconnect: {
-    id: "walletconnect",
-    term: "WalletConnect",
-    aliases: ["walletconnect", "wc", "mobile wallet link"],
-    category: "stellar",
-    shortDefinition:
-      "An open standard bridging desktop decentralized applications with mobile crypto wallets through encrypted QR relays.",
-    fullDefinition:
-      "WalletConnect establishes an encrypted peer-to-peer session between the StormSale dApp and mobile Stellar wallets (such as LOBSTR or xBull). Transactions are approved directly on the user's mobile device.",
-    learnMoreUrl: "https://walletconnect.com",
-    examples: ["Scanning QR code from mobile wallet", "Cross-device session persistence"],
   },
   slippage: {
     id: "slippage",

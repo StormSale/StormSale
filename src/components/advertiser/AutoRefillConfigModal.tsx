@@ -87,7 +87,7 @@ export const AutoRefillConfigModal: React.FC<AutoRefillConfigModalProps> = ({
         campaignId,
         amountXlm: refillAmount,
         callerAddress: userAddress || "GDX7...MOCK",
-        walletType: (connectorType as any) || "freighter",
+        walletType: connectorType || "passkey",
       });
 
       if (result.success) {
@@ -150,7 +150,8 @@ export const AutoRefillConfigModal: React.FC<AutoRefillConfigModalProps> = ({
           <div className="mb-6 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-3 text-xs text-amber-700 dark:text-amber-400 font-semibold">
             <Lock className="w-5 h-5 shrink-0 text-amber-500" />
             <span>
-              Restricted View ({currentRole}): Escrow deposits and threshold modifications require Finance or Admin permissions.
+              Restricted View ({currentRole}): Escrow deposits and threshold modifications require
+              Finance or Admin permissions.
             </span>
           </div>
         )}

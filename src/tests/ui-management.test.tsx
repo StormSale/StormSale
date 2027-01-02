@@ -10,8 +10,6 @@ import { UserMenu } from "../components/shared/UserMenu";
 import { Header } from "../components/shared/Header";
 import { EscrowReserveIndicator } from "../components/advertiser/EscrowReserveIndicator";
 
-const mockVerifyFreighterNetwork = vi.hoisted(() => vi.fn());
-
 const mockWeb3: {
   userAddress: string | null;
   userRole: string | null;
@@ -26,7 +24,7 @@ const mockWeb3: {
     latencyMs: number | null;
   };
   network: string;
-  connectorType: "freighter" | "mock" | null;
+  connectorType: "passkey" | "mock" | null;
   isStellarNetwork: boolean;
   updateUserRole: ReturnType<typeof vi.fn>;
   disconnectWallet: ReturnType<typeof vi.fn>;
@@ -43,7 +41,7 @@ const mockWeb3: {
   multiSigInfo: null,
   activeRpcEndpoint: { name: "Primary RPC", status: "healthy", type: "primary", latencyMs: 28 },
   network: "TESTNET",
-  connectorType: "freighter",
+  connectorType: "passkey",
   isStellarNetwork: true,
   updateUserRole: vi.fn().mockResolvedValue(undefined),
   disconnectWallet: vi.fn(),
@@ -58,9 +56,6 @@ vi.mock("../hooks/useWeb3", () => ({
 }));
 
 vi.mock("../lib/escrowAutoRefill", () => ({}));
-vi.mock("../lib/networkVerification", () => ({
-  verifyFreighterNetwork: mockVerifyFreighterNetwork,
-}));
 
 vi.mock("../hooks/useTelegram", () => ({
   useTelegram: () => ({ isTelegram: false, user: null, platform: "web" }),
@@ -75,7 +70,6 @@ beforeEach(() => {
   window.history.replaceState({}, "", "/");
   window.localStorage.clear();
   mockWeb3.updateUserRole.mockResolvedValue(true);
-  mockVerifyFreighterNetwork.mockResolvedValue({ network: "TESTNET", isStellarNetwork: true });
   Object.assign(mockWeb3, {
     userAddress: "GABCDEF1234567890",
     userRole: "ADVERTISER",
@@ -90,7 +84,7 @@ beforeEach(() => {
       latencyMs: 28,
     },
     network: "TESTNET",
-    connectorType: "freighter",
+    connectorType: "passkey",
     isStellarNetwork: true,
   });
 });
@@ -438,35 +432,33 @@ describe("UI management components", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("renders connected header controls and switches to Stellar when prompted", async () => {
+  it("renders connected header controls with the network badge", async () => {
     mockWeb3.isMultiSigAccount = true;
     mockWeb3.multiSigInfo = { signers: ["G1", "G2"] };
     mockWeb3.isStellarNetwork = false;
-    mockVerifyFreighterNetwork.mockResolvedValue({ network: "PUBLIC", isStellarNetwork: false });
+    mockWeb3.network = "FUTURENET";
     const view = render(
       <TooltipProvider>
         <Header onNavigate={vi.fn()} />
       </TooltipProvider>,
     );
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Verify wallet network" })[0]);
-    await waitFor(() => expect(mockVerifyFreighterNetwork).toHaveBeenCalled());
-    expect(
-      screen.getAllByRole("status").some((el) => el.textContent?.includes("Wallet is on PUBLIC")),
-    ).toBe(true);
+    // Passkey accounts sign for the app's network: a badge, not a wallet switch.
+    expect(screen.getAllByLabelText("Stellar Futurenet").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/wallet network/i)).toBeNull();
     expect(screen.getByRole("button", { name: /Multi-Sig \(2\)/ })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Menu" }));
-    expect(screen.getByText("CONNECTED WALLET")).toBeTruthy();
+    expect(screen.getByText("SIGNED IN AS")).toBeTruthy();
     fireEvent.click(screen.getByText("Multi-Sig Escrow Approvals").closest("button")!);
     expect(mockWeb3.openMultiSigModal).toHaveBeenCalledOnce();
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Menu" }));
     fireEvent.click(screen.getAllByRole("link", { name: "About Us" })[1]);
-    await waitFor(() => expect(screen.queryByText("CONNECTED WALLET")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("SIGNED IN AS")).toBeNull());
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Menu" }));
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect Wallet" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign Out" }));
     expect(mockWeb3.disconnectWallet).toHaveBeenCalledOnce();
     act(() => {
       mockWeb3.isConnected = false;
@@ -477,8 +469,8 @@ describe("UI management components", () => {
         </TooltipProvider>,
       );
     });
-    await waitFor(() => expect(screen.queryByText("CONNECTED WALLET")).toBeNull());
-    expect(screen.queryByRole("button", { name: "Disconnect Wallet" })).toBeNull();
+    await waitFor(() => expect(screen.queryByText("SIGNED IN AS")).toBeNull());
+    expect(screen.queryByRole("button", { name: "Sign Out" })).toBeNull();
   });
 
   it("shows passkey sign-in and passphrase recovery actions when disconnected in desktop and mobile navigation", () => {

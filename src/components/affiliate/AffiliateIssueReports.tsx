@@ -259,7 +259,7 @@ const AffiliateIssueReportsForWallet: React.FC<
     setFieldErrors({});
 
     if (!userAddress) {
-      setSubmitError("Connect your affiliate wallet before submitting a report.");
+      setSubmitError("Sign in before submitting a report.");
       return;
     }
 

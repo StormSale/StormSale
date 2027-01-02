@@ -83,7 +83,7 @@ export const ContractTTLRestorer: React.FC<ContractTTLRestorerProps> = ({
 
     try {
       if (!userAddress) {
-        throw new Error("Connect your wallet before extending contract TTL.");
+        throw new Error("Sign in before extending contract TTL.");
       }
       const sim = await simulateExtendContractTTL(
         contractAddress,
@@ -107,7 +107,7 @@ export const ContractTTLRestorer: React.FC<ContractTTLRestorerProps> = ({
         contractId: contractAddress,
         callerAddress: userAddress,
         extendToLedgers: extendTargetLedgers,
-        walletType: (connectorType as any) || "freighter",
+        walletType: connectorType || "passkey",
       });
 
       if (result.success) {
@@ -214,8 +214,8 @@ export const ContractTTLRestorer: React.FC<ContractTTLRestorerProps> = ({
           role="alert"
           className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 text-amber-800 dark:text-amber-300 text-xs sm:text-sm"
         >
-          <strong>Stale TTL data:</strong> {loadError} The TTL below is the last
-          successfully loaded snapshot.
+          <strong>Stale TTL data:</strong> {loadError} The TTL below is the last successfully loaded
+          snapshot.
         </div>
       )}
       {/* Alert Banner when TTL requires restoration (< 10,000 ledgers) */}

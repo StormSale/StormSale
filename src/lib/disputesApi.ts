@@ -84,7 +84,8 @@ export function validateDisputeInput(input: NewDisputeInput): string | null {
   if (!Number.isInteger(campaignId) || campaignId < 0 || campaignId > 4_294_967_295) {
     return "Enter the numeric on-chain campaign ID.";
   }
-  if (!STELLAR_ACCOUNT.test(input.affiliate.trim())) return "Connect a valid Stellar wallet.";
+  if (!STELLAR_ACCOUNT.test(input.affiliate.trim()))
+    return "Sign in with a valid StormSale account.";
   if (!TX_HASH.test(input.txHash.trim())) {
     return "Enter the 64-character transaction hash of the sale.";
   }

@@ -298,7 +298,7 @@ describe("[Advertiser] Automated Escrow Top-Up Logic (#107)", () => {
       ).rejects.toThrow("Top-up amount must be greater than zero");
 
       await expect(topUpCampaignEscrowContractCall("", 1, 1000, "mock")).rejects.toThrow(
-        "Wallet not connected",
+        "Not signed in",
       );
     });
   });

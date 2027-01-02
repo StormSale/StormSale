@@ -265,7 +265,7 @@ describe("Stellar Multi-Signature & SEP-0030 Campaign Escrow Approvals (#122)", 
 
       const res = await coSignTransaction(
         tx.toXDR(),
-        "mock",
+        "demo",
         multiSigAccountConfig,
         Networks.TESTNET,
       );
@@ -400,7 +400,49 @@ describe("Stellar Multi-Signature & SEP-0030 Campaign Escrow Approvals (#122)", 
       expect(html).toContain("Registered Account Signers");
       expect(html).toContain("Export &amp; SEP-0030 Share");
       expect(html).toContain("Import &amp; Co-Sign XDR");
-      expect(html).toContain("Sign with Connected Wallet");
+      expect(html).toContain("Sign with Your Passkey");
+    });
+
+    it("rethrows Horizon failures when throwOnError is set and forwards explicit co-signer address", async () => {
+      const { vi } = await import("vitest");
+      const stellarMod = await import("../lib/stellar");
+
+      const origEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = "production";
+      const freshAddr = Keypair.random().publicKey();
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockRejectedValueOnce(new Error("Horizon offline"));
+      try {
+        await expect(
+          inspectMultiSigAccount(freshAddr, "https://horizon-testnet.stellar.org", {
+            throwOnError: true,
+          }),
+        ).rejects.toThrow(/Horizon offline/);
+      } finally {
+        process.env.NODE_ENV = origEnv;
+        fetchSpy.mockRestore();
+      }
+
+      const tx = buildSampleTx();
+      const signed = TransactionBuilder.fromXDR(tx.toXDR(), Networks.TESTNET);
+      signed.sign(coSignerKey);
+      const signSpy = vi
+        .spyOn(stellarMod, "signWalletTransaction")
+        .mockResolvedValueOnce(signed.toXDR());
+      try {
+        const res = await coSignTransaction(
+          tx.toXDR(),
+          "passkey",
+          multiSigAccountConfig,
+          Networks.TESTNET,
+          coSignerKey.publicKey(),
+        );
+        expect(signSpy).toHaveBeenCalledWith(tx.toXDR(), "passkey", coSignerKey.publicKey());
+        expect(res.currentWeight).toBeGreaterThanOrEqual(1);
+      } finally {
+        signSpy.mockRestore();
+      }
     });
   });
 });

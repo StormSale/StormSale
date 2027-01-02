@@ -79,9 +79,9 @@ export const EventStreamStatusPill: React.FC<EventStreamStatusPillProps> = ({
 
       <span className="font-semibold">{statusConfig.label}</span>
 
-      {showLedger && (
+      {showLedger && lastLedger > 0 && (
         <span className="text-[10px] opacity-75 font-mono border-l border-current/20 pl-1.5">
-          {lastLedger > 0 ? `L#${lastLedger}` : "Connected"}
+          L#{lastLedger}
         </span>
       )}
 

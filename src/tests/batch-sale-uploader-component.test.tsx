@@ -273,13 +273,13 @@ describe("BatchSaleUploader component", () => {
     expect(screen.getByText("Log Batch On-Chain (3)")).toBeDefined();
   });
 
-  it("opens the wallet modal instead of logging when disconnected", async () => {
+  it("warns to sign in instead of logging when disconnected", async () => {
     web3.isConnected = false;
     const { container } = renderUploader();
     await uploadFile(container, "orders.csv", SMALL_CSV);
 
     fireEvent.click(screen.getByText("Log Batch On-Chain (2)"));
-    expect(web3.openWalletModal).toHaveBeenCalled();
+    expect(await screen.findByText("Sign In Required")).toBeDefined();
     expect(web3.logSaleOnChain).not.toHaveBeenCalled();
   });
 
@@ -418,7 +418,9 @@ describe("BatchSaleUploader component", () => {
     expect(within(rowFor("ORD-A")).queryByTitle("View on Stellar Expert")).toBeNull();
     // Decoded Soroban contract error surfaced per row
     expect(
-      within(rowFor("ORD-B")).getByText("Campaign escrow has insufficient remaining budget. Use Top Up Budget to add funds, then retry."),
+      within(rowFor("ORD-B")).getByText(
+        "Campaign escrow has insufficient remaining budget. Use Top Up Budget to add funds, then retry.",
+      ),
     ).toBeDefined();
     expect(screen.getByText("Retry Failed Rows (2)")).toBeDefined();
   });
@@ -434,7 +436,11 @@ describe("BatchSaleUploader component", () => {
     expect(
       await screen.findByText("On-Chain Batch Logging Complete", {}, { timeout: 3000 }),
     ).toBeDefined();
-    expect(within(rowFor("ORD-A")).getByText("Campaign not found on-chain. Verify the campaign ID and try again.")).toBeDefined();
+    expect(
+      within(rowFor("ORD-A")).getByText(
+        "Campaign not found on-chain. Verify the campaign ID and try again.",
+      ),
+    ).toBeDefined();
     expect(within(rowFor("ORD-B")).getByText("Confirmed")).toBeDefined();
   });
 
