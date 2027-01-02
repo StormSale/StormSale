@@ -15,7 +15,7 @@ import { isBackendConfigured } from "../../lib/backendSession";
 import { fetchPaymentsConfig, type PaymentsConfig } from "../../lib/paymentsApi";
 import { useAccountSigner } from "./useAccountSigner";
 import { BalancePlate } from "./BalancePlate";
-import { takeRequestedFundsTab, type FundsTab } from "./plateTheme";
+import { subscribeFundsTab, takeRequestedFundsTab, type FundsTab } from "./plateTheme";
 import { cn } from "../../lib/utils";
 import { AnchorRamp } from "./sections/AnchorRamp";
 import { CardTopUp } from "./sections/CardTopUp";
@@ -50,6 +50,9 @@ export function FundsPage({ onBack }: { onBack?: () => void }) {
   );
   const [config, setConfig] = useState<PaymentsConfig | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
+
+  // The card on this page can request a tab while Funds is already mounted.
+  useEffect(() => subscribeFundsTab(setTab), []);
 
   useEffect(() => {
     if (!isBackendConfigured()) return;

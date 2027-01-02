@@ -25,12 +25,18 @@ import { navigateTo } from "../../lib/appNavigation";
 import { cn } from "../../lib/utils";
 import { plateTheme, requestFundsTab, type FundsTab, type PlateTheme } from "./plateTheme";
 import { SendDialog } from "./SendDialog";
+import { copyToClipboard } from "../../components/ui/copy-button";
 
 const ASSET_ORDER = ["USDC", "EURC"] as const;
 
+/** Shown while the real balance is unknown (the provider's loading marker, or none). */
+export const BALANCE_PENDING = "—";
+
 function formatAmount(value: string | undefined, digits = 2): string {
+  if (value === undefined || value.trim() === "") return BALANCE_PENDING;
   const n = Number(value);
-  if (!Number.isFinite(n)) return "0.00";
+  // Non-numeric values (e.g. the provider's "—" while loading) are not zero.
+  if (!Number.isFinite(n)) return BALANCE_PENDING;
   return n.toLocaleString(undefined, {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
@@ -44,8 +50,8 @@ function plateNumber(address: string): string {
 
 interface CardPlateProps {
   address: string;
-  xlm: string;
-  assets: Record<string, string>;
+  xlm: string | undefined;
+  assets: Partial<Record<string, string>>;
   theme: PlateTheme;
   hidden: boolean;
   network: string;
@@ -185,12 +191,12 @@ export function BalancePlate({ role, className, compact = false }: BalancePlateP
   const web3 = useSafeWeb3();
   const [hidden, setHidden] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
 
   if (!web3?.isConnected || !web3.userAddress) return null;
   const { userAddress, refreshBalances, isRefreshingBalance } = web3;
-  const xlmBalance = web3.xlmBalance ?? "0";
-  const assetBalances = web3.assetBalances ?? { XLM: xlmBalance, USDC: "0", EURC: "0" };
+  const xlmBalance = web3.xlmBalance;
+  const assetBalances: Partial<Record<string, string>> = web3.assetBalances ?? {};
   const theme = plateTheme(role ?? web3.userRole);
   const network = STELLAR_CONFIG.network === "PUBLIC" ? "Mainnet" : "Testnet";
 
@@ -200,13 +206,10 @@ export function BalancePlate({ role, className, compact = false }: BalancePlateP
   };
 
   const copyAddress = async () => {
-    try {
-      await navigator.clipboard.writeText(userAddress);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      /* clipboard blocked: the full address is still in the tooltip */
-    }
+    // Falls back to execCommand when the Clipboard API is missing or blocked.
+    const ok = await copyToClipboard(userAddress);
+    setCopyState(ok ? "copied" : "failed");
+    if (ok) setTimeout(() => setCopyState("idle"), 1500);
   };
 
   const actions = [
@@ -274,14 +277,40 @@ export function BalancePlate({ role, className, compact = false }: BalancePlateP
             >
               {hidden ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
             </IconButton>
-            <IconButton label={copied ? "Address copied" : "Copy address"} onClick={copyAddress}>
-              {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+            <IconButton
+              label={copyState === "copied" ? "Address copied" : "Copy address"}
+              onClick={() => void copyAddress()}
+            >
+              {copyState === "copied" ? (
+                <Check className="h-4 w-4" />
+              ) : (
+                <Copy className="h-4 w-4" />
+              )}
             </IconButton>
             <IconButton label="Refresh balances" onClick={() => void refreshBalances?.()}>
               <RefreshCw className={cn("h-4 w-4", isRefreshingBalance && "animate-spin")} />
             </IconButton>
           </div>
         </div>
+
+        {copyState === "failed" && (
+          <div
+            role="alert"
+            data-testid="plate-copy-failed"
+            className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            <p className="font-semibold">
+              Couldn't copy automatically. Select and copy your address:
+            </p>
+            <input
+              readOnly
+              value={userAddress}
+              aria-label="Your account address"
+              onFocus={(e) => e.currentTarget.select()}
+              className="mt-2 w-full rounded-lg border border-amber-200 bg-white px-2 py-1.5 font-mono text-[11px] text-zinc-900 dark:border-amber-900 dark:bg-zinc-950 dark:text-zinc-100"
+            />
+          </div>
+        )}
 
         <motion.button
           type="button"
@@ -358,7 +387,6 @@ export function BalancePlate({ role, className, compact = false }: BalancePlateP
           open={sendOpen}
           onOpenChange={setSendOpen}
           theme={theme}
-          balances={{ XLM: xlmBalance, USDC: assetBalances.USDC, EURC: assetBalances.EURC }}
           onSent={() => void refreshBalances?.()}
         />
       )}

@@ -13,17 +13,31 @@ vi.mock("../hooks/useWeb3", () => ({
   useWeb3: () => web3.value,
 }));
 
-const sendMock = vi.hoisted(() => ({ sendPayment: vi.fn() }));
+const sendMock = vi.hoisted(() => ({
+  preparePayment: vi.fn(),
+  submitPayment: vi.fn(),
+  resolvePendingPayment: vi.fn(),
+  fetchSpendableBalances: vi.fn(),
+}));
 vi.mock("../features/funds/send", async (orig) => ({
   ...(await orig<typeof import("../features/funds/send")>()),
-  sendPayment: sendMock.sendPayment,
+  ...sendMock,
 }));
+
+const clip = vi.hoisted(() => ({ copyToClipboard: vi.fn() }));
+vi.mock("../components/ui/copy-button", () => clip);
 
 vi.mock("../lib/stellar", () => ({ signWalletTransaction: vi.fn(async (x: string) => x) }));
 
 import { BalancePlate } from "../features/funds/BalancePlate";
 import { NAVIGATE_EVENT } from "../lib/appNavigation";
-import { FUNDS_TAB_KEY } from "../features/funds/plateTheme";
+import {
+  FUNDS_TAB_KEY,
+  requestFundsTab,
+  subscribeFundsTab,
+  type FundsTab,
+} from "../features/funds/plateTheme";
+import { UnclearSubmitError, type PreparedPayment } from "../features/funds/send";
 
 const refreshBalances = vi.fn(async () => {});
 
@@ -41,10 +55,34 @@ function signIn(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function prepared(summary: PreparedPayment["summary"], hash = "deadbeef"): PreparedPayment {
+  return { xdr: "AAAA", hash, validUntil: 2_000_000_000, summary };
+}
+
+async function openSend(role = "affiliate", compact = false) {
+  render(<BalancePlate role={role} compact={compact} />);
+  fireEvent.click(screen.getByTestId("plate-send"));
+  return screen.findByTestId("send-dialog");
+}
+
+function fill(to: string, amount: string) {
+  fireEvent.change(screen.getByLabelText("Recipient"), { target: { value: to } });
+  fireEvent.change(screen.getByLabelText("Amount"), { target: { value: amount } });
+}
+
 beforeEach(() => {
   sessionStorage.clear();
   refreshBalances.mockClear();
-  sendMock.sendPayment.mockReset();
+  Object.values(sendMock).forEach((m) => m.mockReset());
+  sendMock.fetchSpendableBalances.mockResolvedValue({
+    XLM: "1248.4998",
+    USDC: "42.0051",
+    EURC: "0.0049",
+  });
+  sendMock.preparePayment.mockImplementation(async (i) =>
+    prepared({ to: i.to, amount: i.amount, assetCode: i.assetCode }),
+  );
+  clip.copyToClipboard.mockReset();
   signIn();
 });
 
@@ -62,7 +100,7 @@ describe("BalancePlate", () => {
     expect(plate.textContent).toContain("StormSale · Advertiser");
     expect(plate.textContent).toContain("1,250.50");
     expect(plate.textContent).toContain("42.00");
-    expect(plate.textContent).toContain(`${USER.slice(0, 4)}`);
+    expect(plate.textContent).toContain(USER.slice(0, 4));
 
     fireEvent.click(screen.getByRole("button", { name: "Hide balances" }));
     expect(plate.textContent).not.toContain("1,250.50");
@@ -70,10 +108,23 @@ describe("BalancePlate", () => {
     expect(plate.textContent).toContain("1,250.50");
   });
 
-  it("uses the signed-in role when none is given, and tolerates missing balances", () => {
-    signIn({ userRole: "ADMIN", xlmBalance: undefined, assetBalances: undefined });
+  it("keeps the loading marker instead of showing a zero balance", () => {
+    signIn({
+      userRole: "ADMIN",
+      xlmBalance: "—",
+      assetBalances: { XLM: "—", USDC: "—", EURC: "" },
+    });
     render(<BalancePlate />);
-    expect(screen.getByTestId("balance-plate").className).toMatch(/from-rose-600/);
+    const plate = screen.getByTestId("balance-plate");
+    expect(plate.className).toMatch(/from-rose-600/);
+    expect(plate.textContent).not.toContain("0.00");
+    expect(plate.textContent).toContain("—");
+  });
+
+  it("tolerates a session with no balance data yet", () => {
+    signIn({ xlmBalance: undefined, assetBalances: undefined });
+    render(<BalancePlate />);
+    expect(screen.getByTestId("balance-plate").textContent).not.toContain("0.00");
   });
 
   it("opens the Funds page on the chosen tab", () => {
@@ -92,24 +143,47 @@ describe("BalancePlate", () => {
     window.removeEventListener(NAVIGATE_EVENT, onNav);
   });
 
+  it("tells an already-open Funds page to switch tab, and consumes the request", () => {
+    const tabs: FundsTab[] = [];
+    const unsubscribe = subscribeFundsTab((t) => tabs.push(t));
+    requestFundsTab("add");
+    expect(tabs).toEqual(["add"]);
+    expect(sessionStorage.getItem(FUNDS_TAB_KEY)).toBeNull();
+    window.dispatchEvent(new CustomEvent("stormsale:funds-tab", { detail: "bogus" }));
+    unsubscribe();
+    requestFundsTab("swap");
+    expect(tabs).toEqual(["add"]);
+  });
+
   it("refreshes and copies the address", async () => {
-    const writeText = vi.fn(async () => {});
-    Object.assign(navigator, { clipboard: { writeText } });
+    clip.copyToClipboard.mockResolvedValue(true);
     render(<BalancePlate role="auditor" />);
     fireEvent.click(screen.getByRole("button", { name: "Refresh balances" }));
     expect(refreshBalances).toHaveBeenCalled();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Copy address" }));
     });
-    expect(writeText).toHaveBeenCalledWith(USER);
+    expect(clip.copyToClipboard).toHaveBeenCalledWith(USER);
     expect(screen.getByRole("button", { name: "Address copied" })).toBeTruthy();
   });
 
-  it("sends money from the Send dialog and refreshes balances", async () => {
-    sendMock.sendPayment.mockResolvedValue("deadbeef");
-    render(<BalancePlate role="affiliate" />);
-    fireEvent.click(screen.getByTestId("plate-send"));
-    const dialog = await screen.findByTestId("send-dialog");
+  it("shows a selectable address when copying fails", async () => {
+    clip.copyToClipboard.mockResolvedValue(false);
+    render(<BalancePlate role="auditor" />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Copy address" }));
+    });
+    expect(screen.getByTestId("plate-copy-failed").textContent).toMatch(/Couldn't copy/);
+    const field = screen.getByLabelText("Your account address") as HTMLInputElement;
+    expect(field.value).toBe(USER);
+    fireEvent.focus(field);
+    expect(screen.queryByRole("button", { name: "Address copied" })).toBeNull();
+  });
+
+  it("sends with exact spendable balances and shows the submitted payment", async () => {
+    let release!: (hash: string) => void;
+    sendMock.submitPayment.mockImplementation(() => new Promise<string>((r) => (release = r)));
+    const dialog = await openSend();
 
     // Validation shows after the first submit attempt.
     fireEvent.click(screen.getByTestId("send-submit"));
@@ -117,14 +191,20 @@ describe("BalancePlate", () => {
 
     fireEvent.click(screen.getByRole("radio", { name: "USDC" }));
     fireEvent.change(screen.getByLabelText("Recipient"), { target: { value: RECIPIENT } });
-    fireEvent.click(screen.getByRole("button", { name: /Max 42 USDC/ }));
-    expect((screen.getByLabelText("Amount") as HTMLInputElement).value).toBe("42");
+    // Max is the exact Horizon amount, not the rounded card value.
+    fireEvent.click(await screen.findByRole("button", { name: "Max 42.0051 USDC" }));
+    expect((screen.getByLabelText("Amount") as HTMLInputElement).value).toBe("42.0051");
     fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10,5" } });
     fireEvent.change(screen.getByLabelText(/Memo/), { target: { value: "thanks" } });
     fireEvent.click(screen.getByTestId("send-submit"));
 
-    await screen.findByTestId("send-success");
-    expect(sendMock.sendPayment).toHaveBeenCalledWith(
+    // Fields are locked while the payment is in flight.
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Recipient") as HTMLInputElement).closest("fieldset")!.disabled,
+      ).toBe(true),
+    );
+    expect(sendMock.preparePayment).toHaveBeenCalledWith(
       expect.objectContaining({
         from: USER,
         to: RECIPIENT,
@@ -133,6 +213,9 @@ describe("BalancePlate", () => {
         memo: "thanks",
       }),
     );
+    await act(async () => release("deadbeef"));
+
+    await screen.findByTestId("send-success");
     expect(refreshBalances).toHaveBeenCalled();
     expect(dialog.textContent).toContain("Sent 10.5 USDC");
     expect(screen.getByRole("link", { name: /View transaction/ }).getAttribute("href")).toContain(
@@ -145,35 +228,101 @@ describe("BalancePlate", () => {
     await waitFor(() => expect(screen.queryByTestId("send-dialog")).toBeNull());
   });
 
-  it("keeps an XLM reserve and reports send failures", async () => {
-    sendMock.sendPayment.mockRejectedValue(new Error("tx_failed"));
-    render(<BalancePlate role="admin" compact />);
-    fireEvent.click(screen.getByTestId("plate-send"));
-    await screen.findByTestId("send-dialog");
-    expect(screen.getByRole("button", { name: /Max 1249 XLM/ })).toBeTruthy();
-
-    fireEvent.change(screen.getByLabelText("Recipient"), { target: { value: RECIPIENT } });
-    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "5" } });
+  it("accepts a tiny balance the rounded card value would hide", async () => {
+    sendMock.submitPayment.mockResolvedValue("tiny");
+    await openSend();
+    fireEvent.click(screen.getByRole("radio", { name: "EURC" }));
+    await screen.findByRole("button", { name: "Max 0.0049 EURC" });
+    fill(RECIPIENT, "0.0049");
     fireEvent.click(screen.getByTestId("send-submit"));
-    expect((await screen.findByRole("alert")).textContent).toContain("tx_failed");
+    await screen.findByTestId("send-success");
+  });
+
+  it("reports failures and clears the error when the details change", async () => {
+    sendMock.preparePayment.mockRejectedValue(new Error("The recipient can't receive USDC yet"));
+    await openSend("admin", true);
+    fill(RECIPIENT, "5");
+    fireEvent.click(screen.getByTestId("send-submit"));
+    expect((await screen.findByRole("alert")).textContent).toContain("can't receive USDC");
+    fireEvent.click(screen.getByRole("radio", { name: "XLM" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says when the spendable balance can't be loaded", async () => {
+    sendMock.fetchSpendableBalances.mockRejectedValue(new Error("down"));
+    await openSend();
+    expect(await screen.findByRole("button", { name: "Balance unavailable" })).toBeTruthy();
+  });
+
+  it("after an unclear result, resubmits the same envelope instead of paying twice", async () => {
+    const first = prepared({ to: RECIPIENT, amount: "5", assetCode: "XLM" }, "h1");
+    sendMock.preparePayment.mockResolvedValueOnce(first);
+    sendMock.submitPayment
+      .mockRejectedValueOnce(new UnclearSubmitError(first))
+      .mockResolvedValueOnce("h1");
+    sendMock.resolvePendingPayment.mockResolvedValue("retry");
+    await openSend();
+    fill(RECIPIENT, "5");
+    fireEvent.click(screen.getByTestId("send-submit"));
+
+    await screen.findByTestId("send-pending");
+    expect((await screen.findByRole("alert")).textContent).toMatch(/couldn't confirm/);
+    // Locked, and closing is refused while the envelope is unresolved.
+    expect(
+      (screen.getByLabelText("Amount") as HTMLInputElement).closest("fieldset")!.disabled,
+    ).toBe(true);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(screen.getByTestId("send-dialog")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Check payment status" }));
+    await screen.findByTestId("send-success");
+    expect(sendMock.preparePayment).toHaveBeenCalledTimes(1);
+    expect(sendMock.submitPayment).toHaveBeenNthCalledWith(2, first);
+  });
+
+  it("confirms an unclear payment that had already applied", async () => {
+    const first = prepared({ to: RECIPIENT, amount: "3", assetCode: "XLM" }, "h2");
+    sendMock.preparePayment.mockResolvedValueOnce(first);
+    sendMock.submitPayment.mockRejectedValueOnce(new UnclearSubmitError(first));
+    sendMock.resolvePendingPayment.mockResolvedValue("applied");
+    await openSend();
+    fill(RECIPIENT, "3");
+    fireEvent.click(screen.getByTestId("send-submit"));
+    fireEvent.click(await screen.findByRole("button", { name: "Check payment status" }));
+    expect((await screen.findByTestId("send-success")).textContent).toContain("Sent 3 XLM");
+    expect(sendMock.submitPayment).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["expired", /expired without going through/],
+    ["failed", /failed on the network/],
+  ])("releases the form when the unclear payment %s", async (status, message) => {
+    const first = prepared({ to: RECIPIENT, amount: "4", assetCode: "XLM" }, "h3");
+    sendMock.preparePayment.mockResolvedValueOnce(first);
+    sendMock.submitPayment.mockRejectedValueOnce(new UnclearSubmitError(first));
+    sendMock.resolvePendingPayment.mockResolvedValue(status);
+    await openSend();
+    fill(RECIPIENT, "4");
+    fireEvent.click(screen.getByTestId("send-submit"));
+    fireEvent.click(await screen.findByRole("button", { name: "Check payment status" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(message);
+    expect(screen.queryByTestId("send-pending")).toBeNull();
+    expect(
+      (screen.getByLabelText("Amount") as HTMLInputElement).closest("fieldset")!.disabled,
+    ).toBe(false);
   });
 
   it("explains that demo sessions can't send", async () => {
     signIn({ connectorType: "mock" });
-    render(<BalancePlate role="advertiser" />);
-    fireEvent.click(screen.getByTestId("plate-send"));
-    await screen.findByTestId("send-dialog");
+    await openSend("advertiser");
     expect(screen.getByText(/can't sign payments/)).toBeTruthy();
     expect((screen.getByTestId("send-submit") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("closes from the success screen with Done", async () => {
-    sendMock.sendPayment.mockResolvedValue("cafe");
-    render(<BalancePlate role="advertiser" />);
-    fireEvent.click(screen.getByTestId("plate-send"));
-    await screen.findByTestId("send-dialog");
-    fireEvent.change(screen.getByLabelText("Recipient"), { target: { value: RECIPIENT } });
-    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "2" } });
+    sendMock.submitPayment.mockResolvedValue("cafe");
+    await openSend("advertiser");
+    fill(RECIPIENT, "2");
     fireEvent.click(screen.getByTestId("send-submit"));
     await screen.findByTestId("send-success");
     fireEvent.click(screen.getByRole("button", { name: "Done" }));

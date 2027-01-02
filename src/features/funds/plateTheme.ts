@@ -74,6 +74,8 @@ export function plateTheme(role?: string | null): PlateTheme {
 
 /** Lets a link pick which Funds tab opens (Add money vs Cash out vs Swap). */
 export const FUNDS_TAB_KEY = "stormsale:funds-tab";
+/** Fired with the tab as `detail`, so a Funds page that is already open switches too. */
+export const FUNDS_TAB_EVENT = "stormsale:funds-tab";
 export type FundsTab = "add" | "cashout" | "swap" | "history";
 
 export function requestFundsTab(tab: FundsTab): void {
@@ -82,6 +84,23 @@ export function requestFundsTab(tab: FundsTab): void {
   } catch {
     /* storage unavailable: Funds opens on its default tab */
   }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<FundsTab>(FUNDS_TAB_EVENT, { detail: tab }));
+  }
+}
+
+/** Calls `onTab` whenever a tab is requested while the caller is mounted. */
+export function subscribeFundsTab(onTab: (tab: FundsTab) => void): () => void {
+  const handler = (event: Event) => {
+    const tab = (event as CustomEvent<unknown>).detail;
+    if (tab === "add" || tab === "cashout" || tab === "swap" || tab === "history") {
+      // Consumed here, so a later mount doesn't reuse it.
+      takeRequestedFundsTab();
+      onTab(tab);
+    }
+  };
+  window.addEventListener(FUNDS_TAB_EVENT, handler);
+  return () => window.removeEventListener(FUNDS_TAB_EVENT, handler);
 }
 
 export function takeRequestedFundsTab(): FundsTab | null {
